@@ -1,6 +1,6 @@
 # Straw — Software Design Document
 
-Dec 24, 2026 · Version 0.6 (draft)
+Dec 24, 2026 · Version 0.7 (draft)
 
 ## 1. Introduction
 
@@ -1148,7 +1148,7 @@ abstract final class AppPages {
 ├─ data/        NativeDb.kt, TaskEntity.kt, TaskDao.kt, TaskRepository.kt, ConfigStore.kt, InfoCache.kt
 ├─ queue/       QueueStarter.kt, DownloadWorker.kt, TaskScheduler.kt, TaskStateMachine.kt,
 │               RetryPolicy.kt, NetworkMonitor.kt, TaskEventBus.kt, ProgressThrottle.kt
-├─ pipeline/    TaskRunner.kt, InfoFetcher.kt, YtInfo.kt, FormatResolver.kt, DownloadPlan.kt,
+├─ pipeline/    TaskRunner.kt, YtDlpRunner.kt, InfoFetcher.kt, YtInfo.kt, FormatResolver.kt, DownloadPlan.kt,
 │               YtDlpArgs.kt, ProgressParser.kt, PartDownloader.kt, Processor.kt, SpaceChecker.kt
 ├─ media/       Remuxer.kt, AudioTranscoder.kt, OpusDecoder.kt, LameEncoder.kt, WebmAudioReader.kt,
 │               MuxerSupport.kt, SubtitleConverter.kt, ThumbnailSaver.kt  (D-11, 7.5)
@@ -1444,6 +1444,8 @@ class TaskScheduler(
     val abr: Double? = null,
     val protocol: String? = null,
     @SerialName("has_drm") val hasDrm: Boolean? = null,
+    @SerialName("audio_channels") val audioChannels: Int? = null,
+    @SerialName("language_preference") val languagePreference: Int? = null,   // higher = original track
 )
 @Serializable data class YtSub(val ext: String, val name: String? = null)
 @Serializable data class YtEntry(
@@ -1453,35 +1455,46 @@ class TaskScheduler(
     val availability: String? = null,    // 'private', 'needs_auth', …
 )
 
+// pipeline/YtDlpRunner.kt — one yt-dlp process. Awaits engineReady (failure → E99), adds
+// YtDlpArgs.common + extraArgs() (JsChallengeBridge) + args and --cache-dir as an option.
+// The blocking execute() runs in its own scope, so a timeout (→ E99) or cancel kills the
+// process (destroyProcessById) at once instead of waiting for it. Non-zero exit → ErrorMapper.
+class YtDlpRunner(engineReady: Deferred<Unit>, cacheDir: File, extraArgs: () -> List<String> = { emptyList() }) {
+    suspend fun run(args: List<String>, timeoutMs: Long? = null, onLine: ((String) -> Unit)? = null): String  // stdout
+}
+
 // pipeline/InfoFetcher.kt (SRS-INF-01, IF-09, DL-22)
-class InfoFetcher(private val cache: InfoCache) {
+class InfoFetcher(private val ytdlp: YtDlpRunner, private val cache: InfoCache) {
     /** yt-dlp -J; returns parsed info and the cache token of the raw JSON. Timeout 30 s → E99. */
-    suspend fun fetch(url: String): Pair<YtInfo, String>
+    suspend fun fetch(url: String, timeoutMs: Long = 30_000): Pair<YtInfo, String>
     /** Flat list page: --flat-playlist -J --playlist-items <offset+1>-<offset+limit>. */
     suspend fun fetchEntries(url: String, offset: Int, limit: Int): Pair<List<YtEntry>, Boolean>
-    /** Cached JSON if fresh, otherwise fetch again. */
+    /** Cached JSON if fresh, otherwise fetch again (90 s timeout: nobody waits on screen). */
     suspend fun forTask(task: TaskEntity): Pair<YtInfo, File>
 }
 
 // pipeline/FormatResolver.kt (SRS-FMT-01…09, DL-20) — pure, no Android imports
+// av1InMp4 = MuxerSupport.mp4Accepts("av01"), passed in so the resolver stays pure.
 object FormatResolver {
-    fun videoOptions(info: YtInfo): List<VideoOption>
+    fun videoOptions(info: YtInfo, av1InMp4: Boolean): List<VideoOption>
     fun audioOptions(info: YtInfo): List<AudioOption>
     fun subtitles(info: YtInfo): List<SubtitleTrack>
-    /** Throws StrawError(E03) if only DRM formats exist, E01 if no usable format. */
-    fun plan(info: YtInfo, choice: FormatChoice, subtitleLangs: List<String>): DownloadPlan
+    /** Throws StrawError E03 (DRM), E11 (live or upcoming), E01 (no usable format). */
+    fun plan(info: YtInfo, choice: FormatChoice, subtitleLangs: List<String>, av1InMp4: Boolean): DownloadPlan
 }
 
 // pipeline/DownloadPlan.kt
-enum class PartRole { SINGLE, VIDEO, AUDIO }
+enum class PartRole(val stem: String) { SINGLE("s"), VIDEO("v"), AUDIO("a") }   // work-dir file stem
 data class PartSpec(val role: PartRole, val formatId: String, val ext: String, val estimatedBytes: Long?)
 sealed interface Processing {
     data object None : Processing                                     // the single part is the file
-    data object Rewrap : Processing                                   // HLS part (MPEG-TS) → MP4, stream copy
+    data object Rewrap : Processing                                   // HLS part (MPEG-TS) → MP4 or M4A, stream copy
     data class Merge(val container: Container, val convertAudioToAac: Boolean) : Processing
     data class ConvertAudio(val to: AudioTarget) : Processing
 }
-enum class Container(val ext: String, val mime: String) { MP4("mp4", "video/mp4"), WEBM("webm", "video/webm") }
+enum class Container(val ext: String, val mime: String, val label: String) {
+    MP4("mp4", "video/mp4", "MP4"), WEBM("webm", "video/webm", "WebM")
+}
 enum class AudioTarget(val ext: String, val mime: String) {
     AAC_128("m4a", "audio/mp4"), MP3_192("mp3", "audio/mpeg")
 }
@@ -1848,6 +1861,8 @@ class Notifications(private val ctx: Context) : TaskNotifier {
 
 **Size of a format:** `filesize ?: filesize_approx ?: (tbr * 1000 / 8 * duration)` when `tbr` and `duration` are known, else null.
 
+**Audio candidates:** audio-only formats, without `drc` in the id and with at most 2 channels. Ties are broken by `language_preference` (the original track first: some sites offer dubbed tracks), then `abr`.
+
 **Best audio for MP4/M4A:** audio-only with `acodec` starting `mp4a`, highest `abr`. If none, best Opus (highest `abr`), which then needs conversion to AAC 128 kbps.
 
 **Best audio for WebM:** best Opus, else best Vorbis. MediaMuxer cannot put AAC in WebM, so a VP9 format with no Opus or Vorbis audio on the site is skipped.
@@ -1858,14 +1873,16 @@ class Notifications(private val ctx: Context) : TaskNotifier {
 
 1. If a progressive MP4 with H.264 + AAC exists at that height → plan `SINGLE`, no processing (SRS-FMT-08). If that format's protocol is `m3u8`/`m3u8_native`, yt-dlp writes MPEG-TS without FFmpeg, so the plan gets `Processing.Rewrap`.
 2. Else take the video-only format with the lowest codec rank, then highest `tbr`. Use AV1 only if no rank 0–2 format exists at that height (SRS-FMT-09).
-3. Pair it with the best audio for its container → plan `VIDEO + AUDIO`, `Merge(container, convertAudioToAac = container is MP4 and audio is not AAC)`.
+3. Pair it with the best audio for its container → plan `VIDEO + AUDIO`, `Merge(container, convertAudioToAac = container is MP4 and audio is not AAC)`. If no video-only format pairs, a progressive file of another codec at that height is saved as it is (HLS only for H.264 or HEVC, with Rewrap).
 4. `estimatedBytes` = video size + audio size (null if both unknown). `codecLabel` from the rank. `mayNotPlayOnOldPhones` = AV1.
 
 **Choosing a height for a FormatChoice:** `maxHeight == null` → the highest option. Otherwise the highest option ≤ `maxHeight`; if none, the lowest option (SRS-FMT-06, PL-01).
 
-**Audio options.** M4A: best AAC → `Processing.None` (saved as downloaded), or best Opus → `ConvertAudio(AAC_128)`. MP3: best audio for MP3 → `ConvertAudio(MP3_192)`; `estimatedBytes = duration × 24 000`. An audio-only MP3 format on the site is saved as it is.
+**Audio options.** M4A: best AAC → `Processing.None` (saved as downloaded; `Rewrap` if it is HLS), or best Opus → `ConvertAudio(AAC_128)`, `estimatedBytes = duration × 16 000`. MP3: best audio for MP3 → `ConvertAudio(MP3_192)`; `estimatedBytes = duration × 24 000`. An audio-only MP3 format on the site is saved as it is. If the site has no audio-only stream, MP3 decodes the audio track of the smallest progressive file (part `SINGLE`); M4A is then not offered.
 
-**Direct links.** `extractorKey == "Generic"` with one progressive http/https format → plan `SINGLE` with `useAria2c = true` (SRS-DL-20). Every other site uses yt-dlp's own downloader.
+**Direct links.** `extractorKey == "Generic"` with one progressive http/https format → plan `SINGLE` with `useAria2c = true` (SRS-DL-20), saved with its own extension; codec label `Original` and height 0 when unknown, label e.g. `'MP4'`. Every other site uses yt-dlp's own downloader. Measured: a direct MP4 link resolves in 6 s.
+
+**Subtitle list.** Uploaded subtitles first, then automatic captions for languages with none; never `live_chat`. YouTube lists about 150 machine translations of its automatic captions and marks the original track with an `-orig` key (`en-orig`, "English (Original)"); when any `-orig` key exists, only those automatic tracks are offered.
 
 **Thumbnail and subtitles.** The thumbnail is always fetched for the library (`ThumbnailSaver`), never embedded. Chosen subtitles are saved beside the video as `<name>.<lang>.srt` (SRS-STO-05); nothing is embedded (D-11).
 
@@ -1958,7 +1975,7 @@ Checked top to bottom on the engine's stderr (case-insensitive); the first match
 | 2 | `this live event will begin`, `is live`, `premieres in` | E11 |
 | 3 | `sign in to confirm your age`, `age-restricted`, `inappropriate for some users` | E08 |
 | 4 | `private video`, `login required`, `sign in to view`, `members-only`, `requires authentication`, `this content isn't available` with `login` | E02 |
-| 5 | `not available in your country`, `geo restricted`, `geo-restricted`, `blocked it in your country` | E04 |
+| 5 | `not available in your country`, `made this video available in your country`, `geo restricted`, `geo-restricted`, `blocked it in your country` | E04 |
 | 6 | `http error 429`, `too many requests`, `confirm you're not a bot` | E09 |
 | 7 | `no space left on device`, `errno 28` | E06 |
 | 8 | `unable to download webpage` with `getaddrinfo` / `name or service not known` / `network is unreachable`, `no address associated with hostname`, `[errno 7]`, `connection reset`, `timed out` | E05 |
@@ -2103,7 +2120,7 @@ sequenceDiagram
 - `ShareActivity`: `theme="@style/Theme.Straw.Translucent"`, `taskAffinity=""`, `excludeFromRecents="true"`, `launchMode="singleTask"`, intent filter `ACTION_SEND` + `text/plain` (SRS-SW-01). It spawns its engine with `DartEntrypoint(bundlePath, "package:straw/share_main.dart", "shareMain")` (a name alone is only looked up in `main.dart`) and `setAutomaticallyRegisterPlugins(false)`, registering only Drift/sqlite, path_provider and Pigeon, so `libmpv` and audio_service are not loaded (S-05). Its window background draws a native sheet placeholder so a cold open (3–4 s on a budget phone) shows something at once.
 - `<service android:name="androidx.work.impl.foreground.SystemForegroundService" android:foregroundServiceType="dataSync" tools:node="merge" />`.
 - `InstallResultReceiver` (not exported).
-- Debug builds only (`src/debug`): exported `DebugEnqueueReceiver`, which queues a task from adb (`am broadcast -n io.github.shajed99.straw/.debug.DebugEnqueueReceiver --es url <url> [--ei height 720] [--es audio mp3|m4a]`) to test the native engine without Flutter. Android blocks it while the app is force-stopped; open the app once first.
+- Debug builds only (`src/debug`): exported `DebugEnqueueReceiver`, which queues a task from adb (`am broadcast -n io.github.shajed99.straw/.debug.DebugEnqueueReceiver --es url <url> [--ei height 720] [--es audio mp3|m4a]`) to test the native engine without Flutter; with `--es info <url> [--el timeout <ms>]` it logs the fetched info, options and plans (tag `Straw`). Android blocks it while the app is force-stopped; open the app once first.
 - `FileProvider` is not needed: shared files are MediaStore or SAF URIs; on API 26–28 the file is shared through its MediaStore URI after scanning.
 
 **network_security_config.xml:** `cleartextTrafficPermitted="false"` for the base config (SRS-COM-01). Video sites served over plain HTTP are fetched by yt-dlp's Python stack, which this setting does not govern (SRS-COM-02).
@@ -2185,3 +2202,4 @@ Other findings: the Wi-Fi used had flaky DNS (`[Errno 7] No address associated w
 | 0.4 | 2026-12-24 | D-11: no FFmpeg. Media step with MediaMuxer, MediaCodec, libopus, LAME and `WebmAudioReader` (`media/` package, `libstrawmedia.so`); outputs built in the work dir and copied in (`OutputTarget.commit`); D-05: VP9 saved as WebM; no embedded subtitles or cover art; thumbnails and subtitles converted in Kotlin; space multiplier 2.1 for every task; `FfmpegRunner`, `FfmpegCommands` and `MediaStoreDirect` removed. S-07 passes, S-09 added. |
 | 0.5 | 2026-12-24 | 7.4 as built: `TaskRepository` lock, `setAttempt`, `liveProgress`, error and retry rules in `transition`; `ProgressThrottle` spec; `TaskStateMachine.terminal` and `running`; `NetworkMonitor` capability rules; `TaskEventBus` never suspends. |
 | 0.6 | 2026-12-24 | 7.4 worker as built: `TaskRun`/`TaskOutcome` and `TaskNotifier` interfaces; `TaskScheduler` takes config and network flows, has `offer()`, no `StoppedBySystem`; `DownloadWorker` runs as a plain job when the foreground service is refused (measured on Android 15); `QueueStarter` skips while a loop is accepting; `ServiceLocator.recovered`. `TaskRunner` implements `TaskRun`. Debug enqueue receiver (section 10). |
+| 0.7 | 2026-12-24 | Pipeline first part as built: `YtDlpRunner` (process killed on timeout or cancel); `InfoFetcher` takes the runner, task info timeout 90 s; `FormatResolver` takes `av1InMp4`; 8.1: audio language preference, no surround or DRC audio, progressive fallback, M4A HLS rewrap, MP3 from a progressive file, direct-link labels, YouTube `-orig` caption rule; 8.6: YouTube's "uploader has not made this video available in your country" is E04. YouTube info measured at 11–23 s without the V8 solver on the reference phone. |

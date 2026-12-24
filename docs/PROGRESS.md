@@ -4,7 +4,7 @@ Last updated: 2026-12-24
 
 The work plan for v1.0 is a tree of phases, done top to bottom; each phase depends on the ones above it. Section numbers (§) point to [SDD.md](SDD.md); FR numbers point to [BRD.md](BRD.md).
 
-**Now:** Phase 3 (native download engine): the pipeline, starting with InfoFetcher and FormatResolver.
+**Now:** Phase 3 (native download engine): the pipeline's download half: PartDownloader, ProgressParser, SpaceChecker, then TaskRunner.
 
 Legend: `[x]` done · `[ ]` not started · *(Should)* may slip to v1.1
 
@@ -50,10 +50,14 @@ Legend: `[x]` done · `[ ]` not started · *(Should)* may slip to v1.1
   - [x] On the phone with a debug enqueue receiver: with Straw on screen the worker gets the foreground service; from the background Android 15 refuses it and the worker runs as a plain job
   - [ ] Until the pipeline exists, every task fails with E99 ("pipeline not built yet")
 - [ ] Pipeline: InfoFetcher → FormatResolver → PartDownloader → Processor → SpaceChecker → TaskRunner (§7.5, §8)
+  - [x] YtInfo, DownloadPlan, FormatResolver, YtDlpArgs, YtDlpRunner, InfoCache, InfoFetcher; 33 new JVM tests (46 in all)
+  - [x] On the phone: YouTube info in 11–23 s (V8 solver not yet wired), options and plans as designed; a direct MP4 link in 6 s with aria2c; the 30 s timeout kills yt-dlp
+  - [ ] PartDownloader, ProgressParser, SpaceChecker, Processor, TaskRunner
 - [ ] Media step: bring the S-09 `media/` classes and `libstrawmedia.so` (LAME, Opus) to main; add MuxerSupport, SubtitleConverter, ThumbnailSaver (§7.5, §8.7)
   - [ ] Check HLS rewrap (MPEG-TS → MP4), the MuxerSupport probe on Android 8–13, and `.srt` files beside videos in MediaStore
 - [ ] Storage: OutputTarget (MediaStoreItem, LegacyFile, SafDocument), FileNamer, cleanup (§7.6)
-- [ ] Errors: ErrorMapper maps engine errors to E01–E11 and E99 (§7.7)
+- [x] Errors: ErrorMapper maps engine errors to E01–E11 and E99 (§7.7), with stderr samples in tests
+  - [ ] Grow the samples as real messages are seen
 - [ ] Engine update: EngineManager, EngineUpdater for yt-dlp, FR-10 (§7.8)
 - [ ] Bridge: StrawHostApi implementation, ShareActivity, event stream (§7.9)
 - [ ] Notifications: progress, done, failed, time limit (§7.10)
@@ -107,3 +111,4 @@ Legend: `[x]` done · `[ ]` not started · *(Should)* may slip to v1.1
 | 2026-12-24 | Room DAO tests pass on the Xiaomi (5/5); the app starts without errors. Phase 2 done. |
 | 2026-12-24 | Phase 3 queue classes built: TaskRepository (one lock for every status change, progress throttled to 2 events a second and a database write every 5 s), state machine, retry policy, network monitor, event bus. INTERNET and ACCESS_NETWORK_STATE added to the manifest. 13 JVM tests and 13 phone tests pass. |
 | 2026-12-24 | Phase 3 worker built: TaskScheduler (stop reasons decide the next status; `offer()` stops piling workers onto the chain), DownloadWorker, QueueStarter, Notifications (channels, summary, done, failed, time limit), `MainActivity.onResume` restart, a debug-only enqueue receiver. 20 phone tests pass. Measured: a foreground start from the background is refused on Android 15, so the worker falls back to a plain job. |
+| 2026-12-24 | Pipeline first part built: format resolver, yt-dlp argument builder and runner, info cache and fetcher, ErrorMapper. On the phone, YouTube info takes 11–23 s and resolves as designed. Fixed: the timeout waited for yt-dlp to exit (46 s) instead of killing it; YouTube offered ~150 auto-translated subtitle languages, now only the original. |

@@ -6,12 +6,15 @@ import android.util.Log
 import com.yausername.aria2c.Aria2c
 import com.yausername.youtubedl_android.YoutubeDL
 import io.github.shajed99.straw.data.ConfigStore
+import io.github.shajed99.straw.data.InfoCache
 import io.github.shajed99.straw.data.NativeDb
 import io.github.shajed99.straw.data.TaskEntity
 import io.github.shajed99.straw.data.TaskRepository
 import io.github.shajed99.straw.errors.ErrorCode
 import io.github.shajed99.straw.errors.StrawError
 import io.github.shajed99.straw.notify.Notifications
+import io.github.shajed99.straw.pipeline.InfoFetcher
+import io.github.shajed99.straw.pipeline.YtDlpRunner
 import io.github.shajed99.straw.queue.NetworkMonitor
 import io.github.shajed99.straw.queue.QueueStarter
 import io.github.shajed99.straw.queue.TaskEventBus
@@ -24,6 +27,7 @@ import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
+import java.io.File
 
 /**
  * Manual wiring for the native layer (SDD 7.2, D-09). Singletons are added here as
@@ -46,6 +50,12 @@ object ServiceLocator {
     lateinit var notifications: Notifications
         private set
     lateinit var scheduler: TaskScheduler
+        private set
+    lateinit var infoCache: InfoCache
+        private set
+    lateinit var ytdlp: YtDlpRunner
+        private set
+    lateinit var info: InfoFetcher
         private set
     val clock: Clock = Clock.SYSTEM
     val dispatchers = AppDispatchers()
@@ -74,6 +84,10 @@ object ServiceLocator {
         network = NetworkMonitor(app)
         notifications = Notifications(app).also { it.createChannels() }
         scheduler = TaskScheduler(tasks, config.changes, network.state, ::runnerFor, notifications)
+        infoCache = InfoCache(File(app.cacheDir, "info"), clock)
+        // JsChallengeBridge.ytDlpArgs() joins extraArgs with the engine work (D-10).
+        ytdlp = YtDlpRunner(engineReady, File(app.cacheDir, "ytdlp"))
+        info = InfoFetcher(ytdlp, infoCache)
 
         scope.launch {
             try {
@@ -92,6 +106,7 @@ object ServiceLocator {
             // A process that died mid-download left tasks Downloading; put them back in the queue.
             val moved = tasks.recoverAfterProcessStart()
             if (moved > 0) Log.i(TAG, "recovered $moved task(s) to Queued")
+            infoCache.deleteOlderThan()
         }
         scope.launch {
             recovered.await()
