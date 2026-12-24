@@ -1,6 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 
+// Spike branch only: keeps the S-05 entry points in the AOT snapshot.
+export 'spike/s05.dart';
+
 /// Placeholder entry point. The real start-up (bootstrap, AppBinding, AppPages)
 /// is described in docs/SDD.md section 6.1 and replaces this once built.
 void main() {

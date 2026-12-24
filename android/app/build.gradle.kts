@@ -30,6 +30,24 @@ android {
         versionName = flutter.versionName
     }
 
+    packaging {
+        // youtubedl-android runs Python, FFmpeg and aria2c from nativeLibraryDir,
+        // so native libraries must be extracted at install time.
+        jniLibs {
+            useLegacyPackaging = true
+            // These are zip archives named .so so Android installs them; strip cannot read them.
+            keepDebugSymbols += "**/*.zip.so"
+        }
+    }
+
+    // Spike branch only: the spike harness also builds into profile APKs (real timings).
+    sourceSets {
+        getByName("profile") {
+            java.srcDir("src/debug/kotlin")
+            manifest.srcFile("src/debug/AndroidManifest.xml")
+        }
+    }
+
     buildTypes {
         release {
             // TODO: Add your own signing config for the release build.
@@ -41,4 +59,13 @@ android {
 
 flutter {
     source = "../.."
+}
+
+dependencies {
+    val ytdl = "0.18.1"
+    implementation("io.github.junkfood02.youtubedl-android:library:$ytdl")
+    implementation("io.github.junkfood02.youtubedl-android:ffmpeg:$ytdl")
+    implementation("io.github.junkfood02.youtubedl-android:aria2c:$ytdl")
+    implementation("androidx.work:work-runtime-ktx:2.12.0")
+    implementation("androidx.javascriptengine:javascriptengine:1.1.1")
 }
