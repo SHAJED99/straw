@@ -31,12 +31,20 @@ android {
     }
 
     packaging {
-        // youtubedl-android runs Python, FFmpeg and aria2c from nativeLibraryDir,
+        // youtubedl-android runs Python and aria2c from nativeLibraryDir,
         // so native libraries must be extracted at install time.
         jniLibs {
             useLegacyPackaging = true
             // These are zip archives named .so so Android installs them; strip cannot read them.
             keepDebugSymbols += "**/*.zip.so"
+        }
+    }
+
+    // LAME MP3 encoder (src/main/cpp), see SDD 7.5.
+    externalNativeBuild {
+        cmake {
+            path = file("src/main/cpp/CMakeLists.txt")
+            version = "3.22.1"
         }
     }
 
@@ -64,7 +72,6 @@ flutter {
 dependencies {
     val ytdl = "0.18.1"
     implementation("io.github.junkfood02.youtubedl-android:library:$ytdl")
-    implementation("io.github.junkfood02.youtubedl-android:ffmpeg:$ytdl")
     implementation("io.github.junkfood02.youtubedl-android:aria2c:$ytdl")
     implementation("androidx.work:work-runtime-ktx:2.12.0")
     implementation("androidx.javascriptengine:javascriptengine:1.1.1")

@@ -11,7 +11,6 @@ import android.view.WindowManager
 import android.widget.ScrollView
 import android.widget.TextView
 import com.yausername.aria2c.Aria2c
-import com.yausername.ffmpeg.FFmpeg
 import com.yausername.youtubedl_android.YoutubeDL
 import com.yausername.youtubedl_android.YoutubeDLRequest
 import com.yausername.youtubedl_android.YoutubeDLResponse
@@ -55,6 +54,7 @@ class SpikeActivity : Activity() {
                     "S03" -> s03()
                     "S04" -> s04()
                     "S06" -> s06()
+                    "S09" -> S09(this, ::log).run()
                     "INFO" -> engineInfo()
                     "INFOV" -> infoVerbose()
                     else -> log("unknown spike $which")
@@ -77,7 +77,6 @@ class SpikeActivity : Activity() {
 
     private fun initEngine() {
         YoutubeDL.init(applicationContext)
-        FFmpeg.init(applicationContext)
         Aria2c.init(applicationContext)
     }
 
