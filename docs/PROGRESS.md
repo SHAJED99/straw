@@ -4,7 +4,7 @@ Last updated: 2026-12-24
 
 The work plan for v1.0 is a tree of phases, done top to bottom; each phase depends on the ones above it. Section numbers (§) point to [SDD.md](SDD.md); FR numbers point to [BRD.md](BRD.md).
 
-**Now:** Phase 1, spike S-01.
+**Now:** Decide how to bring the APK under 60 MB (S-07), then Phase 2.
 
 Legend: `[x]` done · `[ ]` not started · *(Should)* may slip to v1.1
 
@@ -14,16 +14,19 @@ Legend: `[x]` done · `[ ]` not started · *(Should)* may slip to v1.1
 - [x] Flutter scaffold (Android only, minSdk 26, GetX, Drift, Pigeon dependencies)
 - [x] Git and GitHub: `SHAJED99/straw` (private), commits use the noreply email
 
-## 1. Spikes (§14, on a throw-away branch)
+## 1. Spikes (§14, branch `spike/engine`)
 
-- [ ] S-01 Two yt-dlp processes at once, and resume of `.part` files
-- [ ] S-02 Run the bundled FFmpeg directly (MP3, AAC, subtitles, cover art)
-- [ ] S-03 Replace yt-dlp with a checksum-verified download
-- [ ] S-04 FFmpeg writes straight into a pending MediaStore file (API 30+)
-- [ ] S-05 Second Flutter engine: share sheet opens in under 1 s, and both engines share Drift in WAL mode
-- [ ] S-06 The worker survives swipe-away on Xiaomi and Samsung; Android 15 time limit
-- [ ] S-07 Release APK under 60 MB per ABI
-- [ ] Record the results in SDD §14 and change the design where a spike fails
+- [x] S-01 Two yt-dlp processes at once, and resume of `.part` files — pass
+- [x] S-02 Run the bundled FFmpeg directly (MP3, AAC, subtitles, cover art) — pass
+- [x] S-03 Replace yt-dlp with a checksum-verified download — pass
+- [x] S-04 FFmpeg writes straight into a pending MediaStore file (API 30+) — pass, after opening the item first
+- [x] S-05 Second Flutter engine and shared Drift — Drift pass; warm open 0.5–0.7 s pass; cold open 3–4 s on a budget phone (mitigations in SDD §10)
+- [x] S-06 Worker survives swipe-away (Xiaomi) and Android 15 time limit — pass
+  - [ ] Repeat on a Samsung phone, and on Xiaomi on battery with battery saver
+- [ ] S-07 Release APK under 60 MB per ABI — **fail**: arm64 66.6 MB, v7a 59.0 MB, x86_64 70.4 MB
+  - [ ] **Decision needed:** how to get under 60 MB (options in the Log below)
+- [x] S-08 (added) YouTube info took 45 s (QuickJS) — fixed with a V8 solver, now 11–13 s (SDD D-10)
+- [x] Record the results in SDD §14 and change the design where a spike fails
 
 ## 2. Foundations
 
@@ -85,3 +88,4 @@ Legend: `[x]` done · `[ ]` not started · *(Should)* may slip to v1.1
 | Date | What changed |
 | --- | --- |
 | 2026-12-24 | Docs written; Flutter scaffold created; first commit pushed to `SHAJED99/straw` |
+| 2026-12-24 | Spikes S-01–S-08 run on a Xiaomi phone (Android 15). SDD 0.3 records results. S-07 failed: APK size options are (a) drop aria2c (−4.9 MB) and swap media_kit for an ExoPlayer-based player (−5.4 MB): arm64 ≈ 57 MB, x86_64 ≈ 61 MB; (b) build a minimal FFmpeg (BRD's planned mitigation, about −25 MB, more work); (c) raise the limit. |
