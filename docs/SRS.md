@@ -1,6 +1,6 @@
 # Straw — Software Requirements Specification
 
-Dec 24, 2026 · Version 0.2 (draft)
+Dec 24, 2026 · Version 0.3 (draft)
 
 ## 1. Introduction
 
@@ -10,7 +10,7 @@ This SRS states the testable software requirements for Straw v1.0, an Android vi
 
 ### 1.2 Scope
 
-Straw receives a video link shared from another Android app (or pasted), lets the user pick a format, downloads the media in the background with yt-dlp and FFmpeg, and saves it to device storage. It includes a download queue, a library, a player, in-app updates of the download engine and of the app itself. It is free, open source (GPL-3.0-or-later) and distributed only through GitHub Releases.
+Straw receives a video link shared from another Android app (or pasted), lets the user pick a format, downloads the media in the background with yt-dlp, joins or converts it with Android's media tools, and saves it to device storage. It includes a download queue, a library, a player, in-app updates of the download engine and of the app itself. It is free, open source (GPL-3.0-or-later) and distributed only through GitHub Releases.
 
 ### 1.3 Related documents
 
@@ -27,7 +27,8 @@ When this SRS and the PRD disagree on user-facing wording or layout, the PRD win
 
 | Term | Meaning |
 | --- | --- |
-| Engine | yt-dlp running on the embedded Python runtime, packaged by the youtubedl-android library, together with FFmpeg and aria2c |
+| Engine | yt-dlp running on the embedded Python runtime, packaged by the youtubedl-android library, together with aria2c |
+| Media step | Straw's own code that joins video and audio (Android MediaMuxer) and converts audio (LAME for MP3, MediaCodec for AAC); no FFmpeg |
 | Task | One download job: one media item in one chosen format |
 | Terminal state | Task state Completed or Cancelled |
 | ABI | CPU type of the phone: arm64-v8a, armeabi-v7a or x86_64 |
@@ -39,7 +40,7 @@ When this SRS and the PRD disagree on user-facing wording or layout, the PRD win
 Each requirement is written as "The system shall …" and has:
 
 - **ID** `SRS-<AREA>-<nn>`. IDs are never reused; a removed requirement is marked *Deleted*.
-- **Priority** inherited from the BRD requirement it traces to: Must, Should or Could.
+- **Priority** inherited from the BRD requirement it traces to: Must, Should or Could. **Won't** marks a behaviour v1.0 deliberately leaves out.
 - **Verification**: **T** test (automated or manual), **D** demonstration on a device, **I** inspection of code, config or release, **A** analysis or measurement.
 
 ## 2. Overall description
@@ -52,7 +53,7 @@ flowchart LR
     Other["Other Android apps<br/>(share a link)"]
     subgraph Straw["Straw app"]
         FL["Flutter UI and logic"]
-        NA["Native layer<br/>engine, FFmpeg, download service"]
+        NA["Native layer<br/>engine, media step, download service"]
     end
     Sites["Video sites"]
     GH["GitHub<br/>Straw releases, yt-dlp releases, Issues"]
@@ -104,7 +105,7 @@ Straw has no server of its own. It talks only to the video site a user asks for 
 | ID | Constraint |
 | --- | --- |
 | C-01 | UI and app logic in Flutter (stable channel) and Dart; Android-specific code in Kotlin. |
-| C-02 | Extraction and download through the youtubedl-android library (yt-dlp, Python, FFmpeg, aria2c). |
+| C-02 | Extraction and download through the youtubedl-android library (yt-dlp, Python, aria2c). No FFmpeg: joining and converting use Android's media APIs, LAME and libopus (SDD D-11). |
 | C-09 | The download queue is stored and run by the native layer so it works while no Flutter engine is running; the design is in the SDD. |
 | C-03 | All dependencies must be open source with GPL-3.0-compatible licences. No proprietary SDKs, no Google Play services, no Firebase. |
 | C-04 | No analytics, crash reporting, advertising or tracking code of any kind. |
@@ -236,9 +237,9 @@ The full contract (every method, class, field and type) is defined in [SDD.md se
 | ID | Requirement | Pri. | Ver. |
 | --- | --- | --- | --- |
 | SRS-FMT-01 | The video list shall show each distinct height the site offers, highest first, with an estimated size equal to the video stream size plus the best matching audio size; if neither size is known it shall show "size unknown". | Must | T |
-| SRS-FMT-02 | Video output shall always be MP4. For each height the video codec shall be chosen in the order H.264, HEVC, VP9, AV1; the row shall show the codec when it is not H.264. | Must | T |
-| SRS-FMT-03 | When video and audio are separate streams, the system shall merge them with FFmpeg into one file without re-encoding. | Must | T |
-| SRS-FMT-04 | Audio M4A shall be saved without re-encoding; audio MP3 shall be encoded by FFmpeg at 192 kbps CBR. | Must | T |
+| SRS-FMT-02 | Video output shall be MP4, except that VP9 video shall be saved as WebM. For each height the video codec shall be chosen in the order H.264, HEVC, VP9, AV1, using AV1 only where the phone can store it in MP4; the row shall show the codec when it is not H.264, and the container when it is WebM. | Must | T |
+| SRS-FMT-03 | When video and audio are separate streams, the system shall merge them into one file without re-encoding. | Must | T |
+| SRS-FMT-04 | Audio M4A shall be saved without re-encoding; audio MP3 shall be encoded at 192 kbps CBR. | Must | T |
 | SRS-FMT-05 | The default format from Settings shall be pre-selected; the first-run default is best video up to 1080p, MP4. | Must | T |
 | SRS-FMT-06 | With Quick download on, the system shall skip the format sheet and queue the default format; if the default height is missing it shall use the next lower available height, or the lowest offered if none is lower. | Must | T |
 | SRS-FMT-07 | Opus or Vorbis audio shall never be stored in MP4 or M4A. When M4A is chosen, or a video is merged, and the site offers no AAC audio, the system shall convert the audio to AAC at 128 kbps and show the stage "Converting". | Must | T |
@@ -260,7 +261,7 @@ Task states and allowed transitions are those in the PRD state diagram.
 | SRS-DL-07 | Network errors shall be retried 3 times with waits of 5 s, 30 s and 2 min before the task becomes Failed. | Must | T |
 | SRS-DL-08 | With Wi-Fi only on, tasks shall start only on an unmetered network, and active tasks shall move to WaitingForNetwork when the network becomes metered. | Should | T |
 | SRS-DL-09 | Task state shall be persisted on every status change; after process death or reboot, Downloading, Processing and WaitingForNetwork tasks shall be restored to Queued, Queued, Paused and Failed tasks shall keep their state, and the queue shall resume. | Must | T |
-| SRS-DL-10 | Before starting a task the system shall check that free space is at least the estimated size × 2.1 when the task needs processing (merge, conversion or embedding), or × 1.1 when it does not, and fail with E06 otherwise, saying how much space to free. | Must | T |
+| SRS-DL-10 | Before starting a task the system shall check that free space is at least the estimated size × 2.1 (the parts plus the finished file or its copy), and fail with E06 otherwise, saying how much space to free. | Must | T |
 | SRS-DL-11 | Partial downloads shall be kept in app-private storage. A file in the final location shall be hidden from other apps until it is complete (MediaStore `IS_PENDING`, or a hidden temporary name on Android 8–9), and hidden leftovers shall be deleted at the next app start. | Must | I, T |
 | SRS-DL-12 | Cancel shall stop the task and delete its partial and temporary files within 5 s. | Must | T |
 | SRS-DL-13 | When Android stops background downloads for its time limit (Android 15+), the system shall save progress, move active tasks to Queued without losing downloaded data, and post a notification "Downloads paused by Android's time limit. Open Straw to continue."; the queue shall resume when the user opens Straw. | Must | T |
@@ -268,7 +269,7 @@ Task states and allowed transitions are those in the PRD state diagram.
 | SRS-DL-15 | On completion the system shall post a notification that opens the file in the player. | Must | D |
 | SRS-DL-16 | When video and audio are separate streams, the system shall download them at the same time. | Must | T |
 | SRS-DL-17 | For sites that serve media in fragments, the system shall download up to 4 fragments of each stream at once. | Must | T |
-| SRS-DL-18 | Merged and converted output shall be written straight into the final file where Android allows it, instead of being written to a temporary file and copied. | Should | I, T |
+| SRS-DL-18 | Merged and converted output shall be built in Straw's private folder and then copied into its final location, which stays hidden from other apps until the copy is complete. | Must | I, T |
 | SRS-DL-19 | Downloaded parts shall be deleted as soon as the final file is saved. Parts of a Failed task shall be kept so Retry does not download them again, and deleted on Cancel or Remove. | Must | T |
 | SRS-DL-20 | A multi-connection downloader (aria2c) shall be used only for direct file links (no site-specific extractor); all other sites shall use yt-dlp's own downloader. | Should | T |
 | SRS-DL-21 | On low-RAM phones (Android low-RAM flag or under 3 GB RAM) the parts of a task shall be downloaded one after the other. | Must | T |
@@ -282,8 +283,8 @@ Task states and allowed transitions are those in the PRD state diagram.
 | SRS-STO-02 | On API 26–28, the system shall save to the public Movies/Straw or Music/Straw folder and register the file with the media scanner. | Must | T |
 | SRS-STO-03 | If a custom folder is set, the system shall save there through the persisted SAF permission; if the permission is lost, it shall save to the default folder and tell the user. | Should | T |
 | SRS-STO-04 | File names shall be `{title}.{ext}`, with control characters and `\ / : * ? " < > |` removed, leading and trailing spaces and dots trimmed, and the title cut to 120 characters; on a clash ` (2)`, ` (3)`, … shall be added before the extension. An empty title shall become the video id. | Must | T |
-| SRS-STO-05 | Chosen subtitles shall be embedded where the container supports them, otherwise saved beside the file as `.srt` with the same base name. | Should | T |
-| SRS-STO-06 | The thumbnail shall be embedded as cover art in M4A and MP3 files, and in MP4 files whenever they are merged or remuxed. A ready-made MP4 shall not be remuxed only to add cover art. | Should | T |
+| SRS-STO-05 | Chosen subtitles shall be saved beside the video as `.srt` files with the same base name plus the language code (`name.en.srt`), converted from WebVTT when the site offers no SRT. | Should | T |
+| SRS-STO-06 | Cover art shall not be embedded in saved files in v1.0 (Straw has no FFmpeg, SDD D-11); the library and player show the saved thumbnail instead. | Won't | I |
 
 ### 4.7 Library (FR-08)
 
@@ -303,7 +304,7 @@ Task states and allowed transitions are those in the PRD state diagram.
 | SRS-PLY-01 | The player shall play MP4, MKV, WebM, M4A and MP3 files with play/pause, seek, ±10 s and speed 0.5–2.0× in 0.25 steps. | Should | T |
 | SRS-PLY-02 | The player shall save the position every 5 s and on exit, and resume from it unless it is within 5 s of the end. | Should | T |
 | SRS-PLY-03 | Audio files shall keep playing in the background with a media-session notification. | Should | D |
-| SRS-PLY-04 | The player shall show embedded subtitles and `.srt` files with the same base name, with an on/off control. | Should | T |
+| SRS-PLY-04 | The player shall show `.srt` files saved beside the video (`name.srt` or `name.<lang>.srt`), and subtitles inside files from elsewhere, with an on/off control. | Should | T |
 
 ### 4.9 Multi-video links and subtitles (FR-12, FR-13)
 
@@ -362,7 +363,7 @@ Task states and allowed transitions are those in the PRD state diagram.
 | ID | Requirement | Pri. | Ver. |
 | --- | --- | --- | --- |
 | SRS-ABT-01 | About shall show app version, engine version, licence (GPL-3.0-or-later), a link to the repository and **Report a problem**. | Should | D |
-| SRS-ABT-02 | About shall list the licences of all Dart packages and of the native components (youtubedl-android, yt-dlp, Python, FFmpeg, aria2c). | Should | I |
+| SRS-ABT-02 | About shall list the licences of all Dart packages and of the native components (youtubedl-android, yt-dlp, Python, aria2c, LAME, Opus). | Should | I |
 
 ### 4.15 Deferred (FR-17)
 
@@ -447,6 +448,6 @@ All data is stored on the device. Nothing is synced. Each kind of data has one o
 
 ## 9. Open questions
 
-- [x] MKV fallback or always MP4: always MP4 (SRS-FMT-02, 07, 09). Decided 2026-12-24.
+- [x] MKV fallback or always MP4: always MP4 (SRS-FMT-02, 07, 09). Decided 2026-12-24. Changed the same day with SDD D-11: VP9 video is saved as WebM, because Android's muxer cannot store VP9 in MP4.
 - [x] Reference mid-range phone: defined in 2.4. Decided 2026-12-24.
 - [ ] Spike results (SDD section 14) may change SRS-DL-16, 18 and 20; update this SRS if a spike fails.

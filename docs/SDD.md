@@ -1,6 +1,6 @@
 # Straw — Software Design Document
 
-Dec 24, 2026 · Version 0.3 (draft)
+Dec 24, 2026 · Version 0.4 (draft)
 
 ## 1. Introduction
 
@@ -51,7 +51,7 @@ flowchart TB
         WK["DownloadWorker<br/>(WorkManager, foreground dataSync)"]
         SCH["TaskScheduler"]
         RUN["TaskRunner<br/>InfoFetcher → FormatResolver →<br/>PartDownloader → Processor → OutputTarget"]
-        ENG["youtubedl-android<br/>yt-dlp · Python · FFmpeg · aria2c"]
+        ENG["youtubedl-android<br/>yt-dlp · Python · aria2c<br/>+ media step: MediaMuxer, libopus, LAME"]
         UPD["EngineUpdater · ApkDownloader · ApkInstaller"]
         API --> REPO --> RM
         API --> SCH
@@ -90,12 +90,13 @@ Each piece of data has exactly one owner. Others read it only through the owner'
 | D-01 | Flutter–native contract generated with **Pigeon** from one file (`pigeons/straw_api.dart`). | Type-safe on both sides; no hand-written map parsing. |
 | D-02 | The **queue lives in native code** (Room), not in Drift. | See 2.2. The BRD's earlier "Drift for the queue" is replaced. |
 | D-03 | Share sheet is a **separate translucent `ShareActivity`** running a second Flutter engine (`shareMain`) from a `FlutterEngineGroup`. | The user stays in the app they shared from (SRS-INP-03); a group engine starts fast and shares memory. S-05: warm open 0.5–0.7 s; cold open 3–4 s on a budget phone, so the share engine registers only the plugins it needs and the window shows a native placeholder at once (7.9). |
-| D-04 | **Straw runs the download pipeline itself**: separate yt-dlp processes for the video part and the audio part (in parallel), then Straw's own FFmpeg command. | Parallel parts (SRS-DL-16), output written straight to the final file (SRS-DL-18), one place to embed thumbnails and subtitles. Confirmed by S-01 and S-02. |
-| D-05 | Video output is **always MP4**. Codec order H.264 → HEVC → VP9 → AV1. Opus audio is never put in MP4 or M4A; it is converted to AAC 128 kbps. | Closes the MKV question; widest playback support. |
+| D-04 | **Straw runs the download pipeline itself**: separate yt-dlp processes for the video part and the audio part (in parallel), then Straw's own media step (D-11). | Parallel parts (SRS-DL-16) and one place that builds the final file. Confirmed by S-01 and S-09. |
+| D-05 | Video output is **MP4, except VP9 video, which is saved as WebM**. Codec order H.264 → HEVC → VP9 → AV1; AV1 only where the phone's MediaMuxer accepts it in MP4 (`MuxerSupport`). Opus audio is never put in MP4 or M4A; it is converted to AAC 128 kbps. No MKV. | MP4 plays everywhere. Android's MediaMuxer cannot put VP9 or Opus in MP4 (S-09), and VP9 is the only codec some sites offer above 1080p. With the default 1080p cap YouTube always has H.264, so WebM appears only for higher qualities or sites without H.264. |
 | D-06 | The worker **exits when it has nothing to run**. If all remaining tasks wait for a network, it schedules a new worker with a network constraint. | No foreground service while idle (SRS-NFR-11); keeps the Android 15 six-hour budget. |
 | D-07 | yt-dlp reads the **saved info JSON** (`--load-info-json`) instead of extracting the page again, if the info is under 30 minutes old. | One extraction per task even with parallel parts; fewer requests means fewer rate limits. |
 | D-08 | Format choice is sent as an **abstract choice** (kind, max height, audio format), resolved by `FormatResolver` in Kotlin at download time. | The same code makes the rows in the sheet and the real download; works for multi-video items whose formats are not known when queued. |
 | D-09 | **GetX** for state, dependency injection and navigation in Dart, used under the rules in 6.7. Manual wiring (`ServiceLocator`) in Kotlin. | The maintainer's choice; GetX is fast to write. The rules keep it type-safe and testable. |
+| D-11 | **No FFmpeg.** Merging uses Android's MediaExtractor and MediaMuxer (stream copy). MP3 is encoded by LAME 3.100 and Opus is decoded by libopus 1.4, both built from source into `libstrawmedia.so`; Opus WebM parts are read by Straw's own `WebmAudioReader`. AAC is encoded (and decoded, when the source is AAC) by MediaCodec. Every output is built in the work dir and then copied into its final place. Thumbnails become JPEG with `Bitmap`; subtitles become SRT with `SubtitleConverter`. | S-07: FFmpeg was 33.8 MB of a 66.6 MB APK. Without it the APK is 32.8 MB (arm64) and processing is as fast as FFmpeg (S-09). Lost: subtitles and cover art inside files (subtitles are saved beside the video instead) and live recording, which v1.0 does not offer. Android's own decoders run in another process (about 1 ms per packet) and its WebM reader is slow (0.33 ms per packet), hence libopus and the own reader. MediaMuxer writes many small blocks, which is ten times slower through MediaProvider than to a private file, hence build-then-copy. |
 | D-10 | YouTube's JavaScript challenges are solved in **V8 through `androidx.javascriptengine`** (WebView's sandboxed JS engine) by a yt-dlp plugin (`strawv8`) that sends the solver script to `JsChallengeBridge` on 127.0.0.1. The parsed player is cached (`--cache-dir`). QuickJS stays as yt-dlp's fallback. | S-08: QuickJS takes ~34 s per info call on a budget phone, which breaks SRS-IF-09 (30 s timeout). V8 takes 3 s, 0.4 s with the cache; the whole info call drops from 45 s to 11–13 s. |
 
 ## 3. Repository layout
@@ -159,6 +160,8 @@ straw/
 ├─ android/app/src/main/
 │  ├─ AndroidManifest.xml
 │  ├─ assets/straw_jsc.py          yt-dlp plugin `strawv8` (D-10), copied to filesDir at start-up
+│  ├─ cpp/                         libstrawmedia.so (D-11): CMakeLists.txt, straw_lame_jni.c, straw_opus_jni.c,
+│  │                               lame/ (LAME 3.100 encoder sources, LGPL), opus/ (Opus 1.4, BSD-3), each with its COPYING
 │  ├─ res/xml/network_security_config.xml, data_extraction_rules.xml, backup_rules.xml
 │  └─ kotlin/<pkg path>/           see 7.1
 ├─ android/app/src/test/           Kotlin unit tests (JUnit)
@@ -182,7 +185,9 @@ Use the latest stable version of each when the project is scaffolded, and record
 | Dart | audio_service | Background audio and media notification | MIT |
 | Dart | url_launcher | Open GitHub pages in the browser | BSD-3 |
 | Dart | flutter_localizations, intl | Localisation | BSD-3 |
-| Kotlin | youtubedl-android (library, ffmpeg, aria2c) | Engine | GPL-3.0 |
+| Kotlin | youtubedl-android (library, aria2c; not the ffmpeg module) | Engine | GPL-3.0 |
+| C (NDK) | LAME 3.100, encoder sources only, vendored in `cpp/lame` | MP3 encoding (D-11) | LGPL-2.0-or-later |
+| C (NDK) | Opus 1.4, vendored in `cpp/opus` (built with its own CMake, static) | Opus decoding (D-11) | BSD-3-Clause |
 | Kotlin | androidx.work:work-runtime-ktx (2.12 or later: handles the Android 15 `dataSync` timeout) | Background queue | Apache-2.0 |
 | Kotlin | androidx.javascriptengine | V8 sandbox for YouTube JS challenges (D-10) | Apache-2.0 |
 | Kotlin | androidx.room (runtime, ktx, compiler via KSP) | Task database | Apache-2.0 |
@@ -222,9 +227,9 @@ enum TaskStage {
   preparing,        // fetching info, resolving format, checking space
   downloading,      // media parts are downloading
   waitingToRetry,   // network error, waiting 5 s / 30 s / 2 min
-  merging,          // FFmpeg stream copy (merge or embed)
-  converting,       // FFmpeg audio conversion (MP3, or Opus → AAC)
-  saving,           // finalising MediaStore / SAF / copy
+  merging,          // stream copy into one file (MediaMuxer), or HLS rewrap
+  converting,       // audio conversion (MP3, or Opus → AAC)
+  saving,           // copying into MediaStore / SAF / public folder
 }
 
 enum InstallStart { started, scheduledWhenIdle, needsPermission }
@@ -1141,8 +1146,9 @@ abstract final class AppPages {
 ├─ queue/       QueueStarter.kt, DownloadWorker.kt, TaskScheduler.kt, TaskStateMachine.kt,
 │               RetryPolicy.kt, NetworkMonitor.kt, TaskEventBus.kt, ProgressThrottle.kt
 ├─ pipeline/    TaskRunner.kt, InfoFetcher.kt, YtInfo.kt, FormatResolver.kt, DownloadPlan.kt,
-│               YtDlpArgs.kt, ProgressParser.kt, PartDownloader.kt, Processor.kt,
-│               FfmpegRunner.kt, FfmpegCommands.kt, SpaceChecker.kt
+│               YtDlpArgs.kt, ProgressParser.kt, PartDownloader.kt, Processor.kt, SpaceChecker.kt
+├─ media/       Remuxer.kt, AudioTranscoder.kt, OpusDecoder.kt, LameEncoder.kt, WebmAudioReader.kt,
+│               MuxerSupport.kt, SubtitleConverter.kt, ThumbnailSaver.kt  (D-11, 7.5)
 ├─ storage/     OutputTarget.kt, OutputTargetFactory.kt, FileNamer.kt, MediaStoreGateway.kt,
 │               SafGateway.kt, PendingCleanup.kt
 ├─ errors/      ErrorCode.kt, StrawError.kt, ErrorMapper.kt
@@ -1169,13 +1175,13 @@ object ServiceLocator {
     val scheduler: TaskScheduler
     val engine: EngineManager
     val notifications: Notifications
-    /** Completes when YoutubeDL, FFmpeg and Aria2c are initialised (first run unpacks Python). */
+    /** Completes when YoutubeDL and Aria2c are initialised (first run unpacks Python). */
     val engineReady: Deferred<Unit>
     fun init(app: Application)
 }
 ```
 
-`init` order: create the singletons, create notification channels, then on `Dispatchers.IO`: `YoutubeDL.getInstance().init(app)`, `FFmpeg.getInstance().init(app)`, `Aria2c.getInstance().init(app)` (first run unpacks Python and FFmpeg: ~7 s on a budget phone, ~0.2 s afterwards), `engine.syncBundled()`, copy `assets/straw_jsc.py` to `filesDir/ytdlp-plugins/straw/yt_dlp_plugins/extractor/` → complete `engineReady`; `tasks.recoverAfterProcessStart()` (SRS-DL-09); `PendingCleanup.run()`; `PendingInstall.cleanStale()`; if `tasks.hasWork()` → `QueueStarter.ensureRunning()`.
+`init` order: create the singletons, create notification channels, then on `Dispatchers.IO`: `YoutubeDL.getInstance().init(app)`, `Aria2c.getInstance().init(app)` (first run unpacks Python: under 7 s on a budget phone, ~0.1 s afterwards), `engine.syncBundled()`, copy `assets/straw_jsc.py` to `filesDir/ytdlp-plugins/straw/yt_dlp_plugins/extractor/` → complete `engineReady`; `tasks.recoverAfterProcessStart()` (SRS-DL-09); `PendingCleanup.run()`; `PendingInstall.cleanStale()`; if `tasks.hasWork()` → `QueueStarter.ensureRunning()`.
 
 Every pipeline call awaits `engineReady` first. A failed initialisation fails tasks with E99 and the raw cause.
 
@@ -1416,28 +1422,29 @@ object FormatResolver {
 enum class PartRole { SINGLE, VIDEO, AUDIO }
 data class PartSpec(val role: PartRole, val formatId: String, val ext: String, val estimatedBytes: Long?)
 sealed interface Processing {
-    data object None : Processing
-    data object Remux : Processing                                   // embed cover and/or subtitles only
-    data class Merge(val convertAudioToAac: Boolean) : Processing     // video + audio → MP4
+    data object None : Processing                                     // the single part is the file
+    data object Rewrap : Processing                                   // HLS part (MPEG-TS) → MP4, stream copy
+    data class Merge(val container: Container, val convertAudioToAac: Boolean) : Processing
     data class ConvertAudio(val to: AudioTarget) : Processing
 }
+enum class Container(val ext: String, val mime: String) { MP4("mp4", "video/mp4"), WEBM("webm", "video/webm") }
 enum class AudioTarget(val ext: String, val mime: String) {
-    AAC_128("m4a", "audio/mp4"), MP3_192("mp3", "audio/mpeg"), COPY_M4A("m4a", "audio/mp4")
+    AAC_128("m4a", "audio/mp4"), MP3_192("mp3", "audio/mpeg")
 }
 data class DownloadPlan(
     val parts: List<PartSpec>,          // 1 (SINGLE or AUDIO) or 2 (VIDEO + AUDIO)
     val processing: Processing,
-    val outputExt: String,              // 'mp4' | 'm4a' | 'mp3'
+    val outputExt: String,              // 'mp4' | 'webm' | 'm4a' | 'mp3'
     val outputMime: String,
     val kind: MediaKind,
-    val embedThumbnail: Boolean,
     val subtitleLangs: List<String>,
     val estimatedBytes: Long?,
     val useAria2c: Boolean,
     val label: String,                  // '1080p · H.264 · MP4'
 ) {
     val needsProcessing: Boolean get() = processing != Processing.None
-    val spaceMultiplier: Double get() = if (needsProcessing) 2.1 else 1.1   // SRS-DL-10
+    /** SRS-DL-10. Every output is copied from the work dir, so even an unprocessed file needs room twice. */
+    val spaceMultiplier: Double get() = 2.1
 }
 
 // pipeline/YtDlpArgs.kt — pure builders, unit tested
@@ -1445,7 +1452,7 @@ object YtDlpArgs {
     fun info(url: String): List<String>
     fun entries(url: String, offset: Int, limit: Int): List<String>
     fun part(infoJson: File, part: PartSpec, outDir: File, useAria2c: Boolean, fragments: Int = 4): List<String>
-    fun extras(infoJson: File, outDir: File, thumbnail: Boolean, subtitleLangs: List<String>): List<String>
+    fun extras(infoJson: File, outDir: File, subtitleLangs: List<String>): List<String>
     const val PROGRESS_PREFIX = "[straw]"
 }
 
@@ -1469,32 +1476,78 @@ class PartDownloader(private val ytdl: YoutubeDL) {
 }
 data class DownloadedParts(val media: Map<PartRole, File>, val thumbnail: File?, val subtitles: Map<String, File>)
 
-// pipeline/FfmpegCommands.kt — pure builders, unit tested
-object FfmpegCommands {
-    fun merge(video: File, audio: File, thumb: File?, subs: Map<String, File>, convertAudioToAac: Boolean,
-              meta: Meta, out: String): List<String>
-    fun convertAudio(audio: File, thumb: File?, target: AudioTarget, meta: Meta, out: String): List<String>
-    fun remux(input: File, thumb: File?, subs: Map<String, File>, meta: Meta, out: String): List<String>
-    data class Meta(val title: String, val artist: String?)
+// ---- media/ (D-11). Code from S-09 on branch spike/engine; timings are for a 10.5-minute
+// track on the budget test phone (Snapdragon 680), profile build.
+
+// media/Remuxer.kt — MediaExtractor → MediaMuxer, no re-encoding, samples interleaved by time.
+// 1080p H.264 + AAC (279 MB) 13–15 s; VP9 + Opus → WebM (88 MB) 23 s; AV1 + AAC → MP4 (76 MB) 9.5 s.
+object Remuxer {
+    data class Input(val file: File, val mimePrefix: String)        // "video/" or "audio/"
+    /** Writes the first matching track of every input to [out] (a seekable private file).
+     *  [format] is a MediaMuxer.OutputFormat. Checks [cancelled] between samples. */
+    fun mux(inputs: List<Input>, out: FileDescriptor, format: Int,
+            onProgress: (Double) -> Unit = {}, cancelled: () -> Boolean = { false })
 }
 
-// pipeline/FfmpegRunner.kt (confirmed by S-02)
-// ffmpegPath = <nativeLibraryDir>/libffmpeg.so; the process gets
-// LD_LIBRARY_PATH = <noBackupFilesDir>/youtubedl-android/packages/ffmpeg/usr/lib:…/packages/python/usr/lib.
-// Measured on a budget phone, 10-minute 720p video: merge with copy 0.9 s, AAC encode 24 s, MP3 encode 24 s.
-class FfmpegRunner(private val ffmpegPath: File, private val libDirs: List<File>) {
-    /** Runs the bundled FFmpeg binary with args + '-progress pipe:1 -nostats'.
-     *  Reports percent from out_time_us / durationSec. Non-zero exit → StrawError(E10, stderr tail). */
-    suspend fun run(args: List<String>, durationSec: Long?, onPercent: (Double) -> Unit)
-    fun stop()
+// media/AudioTranscoder.kt
+object AudioTranscoder {
+    /** First audio track → 16-bit interleaved PCM. Opus WebM: WebmAudioReader + OpusDecoder in
+     *  process (3.9 s); other Opus: MediaExtractor + OpusDecoder; anything else: MediaCodec (27 s for AAC). */
+    fun decode(file: File, onFormat: (sampleRate: Int, channels: Int) -> Unit,
+               onPcm: (pcm: ShortArray, frames: Int, ptsUs: Long) -> Unit, onProgress: (Double) -> Unit = {})
+    /** MP3 CBR through LAME, quality 3 (LAME's default). From Opus 26.7 s, from AAC 43.9 s. */
+    fun toMp3(input: File, out: OutputStream, kbps: Int, quality: Int = 3, onProgress: (Double) -> Unit = {})
+    /** AAC-LC in M4A through MediaCodec + MediaMuxer. From Opus 43.7 s. */
+    fun toAac(input: File, out: FileDescriptor, kbps: Int, onProgress: (Double) -> Unit = {})
 }
 
-// pipeline/Processor.kt
-class Processor(private val ffmpeg: FfmpegRunner) {
-    /** Applies plan.processing, writing to target.writePath(). For Processing.None it moves or
-     *  copies the single part into the target. */
-    suspend fun process(plan: DownloadPlan, parts: DownloadedParts, target: OutputTarget,
-                        meta: FfmpegCommands.Meta, durationSec: Long?, onPercent: (Double) -> Unit)
+// media/OpusDecoder.kt, media/LameEncoder.kt — JNI to libstrawmedia.so (mono or stereo only)
+class OpusDecoder(channels: Int) : Closeable {     // always 48 kHz; pre-skip from OpusHead bytes 10–11
+    val pcm: ShortArray
+    fun decode(packet: ByteBuffer, len: Int): Int   // frames per channel
+}
+class LameEncoder(sampleRate: Int, channels: Int, kbps: Int, quality: Int = 3) : Closeable {
+    fun encode(pcm: ShortArray, frames: Int): Pair<ByteArray, Int>
+    fun flush(): Pair<ByteArray, Int>
+}
+
+// media/WebmAudioReader.kt — single-track audio WebM, read front to back (EBML).
+// 31,730 packets in 0.35 s where Android's Matroska extractor takes 10.4 s.
+class WebmAudioReader(file: File) : Closeable {
+    class Unsupported(msg: String) : Exception(msg)  // more than one track, laced blocks → use MediaExtractor
+    val codecId: String; val codecPrivate: ByteArray?; val channels: Int; val sampleRate: Double
+    val durationUs: Long; val timeUs: Long
+    fun readPacket(buf: ByteBuffer): Int             // −1 at the end
+}
+
+// media/MuxerSupport.kt
+object MuxerSupport {
+    /** Whether this phone's MediaMuxer takes [videoCodec] ('av01', 'hvc1', …) in MP4. Probed once by adding
+     *  a track with that MIME type to a muxer on a scratch file; cached in ConfigStore per Android build. */
+    fun mp4Accepts(videoCodec: String): Boolean
+}
+
+// media/SubtitleConverter.kt — pure, unit tested
+object SubtitleConverter {
+    /** WebVTT → SRT: drops the header, NOTE/STYLE/REGION blocks and cue settings, renumbers cues,
+     *  turns '.' into ',' in times, strips tags except <i> <b> <u>. */
+    fun vttToSrt(vtt: String): String
+}
+
+// media/ThumbnailSaver.kt
+object ThumbnailSaver {
+    /** Any image yt-dlp wrote (WebP, JPEG, PNG) → JPEG quality 90, longest side at most 1280 px. */
+    fun toJpeg(input: File, out: File)
+}
+
+// pipeline/Processor.kt (8.7)
+class Processor(private val muxerSupport: MuxerSupport) {
+    /** Applies plan.processing and returns the finished file in workDir ('out.<ext>', or the
+     *  single part itself for Processing.None). Deletes the parts it consumed once the output is
+     *  complete, so the copy into the target needs no more room than the parts did.
+     *  Any exception from the media classes → StrawError(E10, message). */
+    suspend fun process(plan: DownloadPlan, parts: DownloadedParts, workDir: File,
+                        onPercent: (Double) -> Unit): File
 }
 
 // pipeline/SpaceChecker.kt (SRS-DL-10)
@@ -1525,26 +1578,24 @@ class TaskRunner(
 ### 7.6 Storage classes
 
 ```kotlin
-// storage/OutputTarget.kt (SRS-STO-01…04, DL-11, DL-18) (MediaStoreDirect confirmed by S-04)
+// storage/OutputTarget.kt (SRS-STO-01…04, DL-11, DL-18)
+// Every target receives a finished file from the work dir and copies it in 1 MB blocks
+// (279 MB in 0.4 s into a MediaStore item, S-09). Nothing else writes into shared storage.
 sealed interface OutputTarget {
     val displayName: String
     val mime: String
-    /** Path FFmpeg or the copy step writes to. */
-    fun writePath(): String
-    /** Makes the file visible (IS_PENDING = 0, rename, or copy to SAF). Returns the final file. */
-    suspend fun finalize(): FinalFile
-    /** Deletes whatever was written (pending item, temp file). */
+    /** Copies [file] in, then makes it visible (IS_PENDING = 0, rename, or nothing for SAF). */
+    suspend fun commit(file: File, onPercent: (Double) -> Unit): FinalFile
+    /** Deletes whatever was created (pending item, hidden file, SAF document). */
     suspend fun abort()
 
-    /** API 30+, default folder: MediaStore item inserted with IS_PENDING = 1, written through its file path
-     *  (MediaColumns.DATA, a '.pending-…' name). The backing file does not exist until opened, and FFmpeg
-     *  creating it fails with EEXIST and loses access to the item, so create() first calls
-     *  contentResolver.openFileDescriptor(uri, "rw").close(). */
-    class MediaStoreDirect(val uri: Uri, val path: String, ...) : OutputTarget
-    /** API 26–28, default folder: hidden '.<name>.part' in Movies/Straw or Music/Straw, renamed on finalize. */
+    /** API 29+, default folder: MediaStore item inserted with IS_PENDING = 1, written through
+     *  contentResolver.openFileDescriptor(uri, "w"). */
+    class MediaStoreItem(val uri: Uri, ...) : OutputTarget
+    /** API 26–28, default folder: hidden '.<name>.part' in Movies/Straw or Music/Straw, renamed, then scanned. */
     class LegacyFile(val partFile: File, val finalFile: File, ...) : OutputTarget
-    /** API 29, SAF custom folders, or fallback: write to workDir/out.<ext>, then copy to the URI on finalize. */
-    class CopyOnFinalize(val tempFile: File, val destination: Destination, ...) : OutputTarget
+    /** Custom folder: a SAF document created in the chosen tree. */
+    class SafDocument(val uri: Uri, ...) : OutputTarget
 }
 data class FinalFile(val uri: String, val displayName: String, val mime: String, val sizeBytes: Long)
 
@@ -1565,7 +1616,6 @@ object FileNamer {
 // storage/MediaStoreGateway.kt
 class MediaStoreGateway(private val resolver: ContentResolver) {
     fun insertPending(kind: MediaKind, displayName: String, mime: String): Uri   // RELATIVE_PATH Movies/Straw | Music/Straw
-    fun pathOf(uri: Uri): String?                                                 // MediaColumns.DATA
     fun publish(uri: Uri, sizeBytes: Long)                                        // IS_PENDING = 0
     fun delete(uri: Uri): Boolean
     fun nameExists(kind: MediaKind, displayName: String): Boolean
@@ -1576,6 +1626,7 @@ class MediaStoreGateway(private val resolver: ContentResolver) {
 class SafGateway(private val ctx: Context) {
     fun hasPermission(treeUri: String): Boolean
     fun createFile(treeUri: String, displayName: String, mime: String): Uri
+    fun createSibling(treeUri: String, displayName: String, mime: String): Uri   // subtitles next to the video
     fun nameExists(treeUri: String, displayName: String): Boolean
 }
 
@@ -1736,32 +1787,36 @@ class Notifications(private val ctx: Context) {
 
 ### 8.1 Format resolution (`FormatResolver`)
 
-**Usable formats.** Drop formats with `has_drm == true`, `ext == "mhtml"`, `protocol` starting with `mhtml`, or `vcodec == "none" && acodec == "none"`. If every format had DRM, or `_has_drm` is true for the item, throw E03. If nothing is left, throw E01.
+**Usable formats.** Drop formats with `has_drm == true`, `ext == "mhtml"`, `protocol` other than `https`, `http`, `m3u8`, `m3u8_native` or `http_dash_segments` (yt-dlp needs FFmpeg for the rest, D-11), or `vcodec == "none" && acodec == "none"`. If every format had DRM, or `_has_drm` is true for the item, throw E03. If nothing is left, throw E01.
 
 **Classes.** Progressive: `vcodec != none && acodec != none`. Video-only: `vcodec != none && acodec == none`. Audio-only: `vcodec == none && acodec != none`. A missing `vcodec` or `acodec` counts as present.
 
-**Codec rank** (lower is better for MP4): `avc1`/`h264` = 0, `hev1`/`hvc1`/`h265` = 1, `vp09`/`vp9` = 2, `av01` = 3, anything else = 9 (used only if nothing else exists at that height).
+**Codec rank and container** (lower rank is better): `avc1`/`h264` = 0 → MP4, `hev1`/`hvc1`/`h265` = 1 → MP4, `vp09`/`vp9` = 2 → WebM, `av01` = 3 → MP4, used only if `MuxerSupport.mp4Accepts("av01")`. Any other codec is used only as a progressive file needing no processing (D-05).
 
 **Size of a format:** `filesize ?: filesize_approx ?: (tbr * 1000 / 8 * duration)` when `tbr` and `duration` are known, else null.
 
-**Best audio for MP4/M4A:** audio-only with `acodec` starting `mp4a`, highest `abr`. If none, best Opus/Vorbis (highest `abr`), which then needs conversion to AAC 128 kbps.
+**Best audio for MP4/M4A:** audio-only with `acodec` starting `mp4a`, highest `abr`. If none, best Opus (highest `abr`), which then needs conversion to AAC 128 kbps.
+
+**Best audio for WebM:** best Opus, else best Vorbis. MediaMuxer cannot put AAC in WebM, so a VP9 format with no Opus or Vorbis audio on the site is skipped.
+
+**Best audio for MP3:** best Opus (fastest to decode, S-09), else best AAC, else any audio-only format.
 
 **Video options.** For each distinct `height` (≤ 4320) among progressive and video-only formats, highest first:
 
-1. If a progressive MP4 with H.264 + AAC exists at that height → plan `SINGLE`, no processing (SRS-FMT-08).
+1. If a progressive MP4 with H.264 + AAC exists at that height → plan `SINGLE`, no processing (SRS-FMT-08). If that format's protocol is `m3u8`/`m3u8_native`, yt-dlp writes MPEG-TS without FFmpeg, so the plan gets `Processing.Rewrap`.
 2. Else take the video-only format with the lowest codec rank, then highest `tbr`. Use AV1 only if no rank 0–2 format exists at that height (SRS-FMT-09).
-3. Pair it with the best audio → plan `VIDEO + AUDIO`, `Merge(convertAudioToAac = audio is not AAC)`.
+3. Pair it with the best audio for its container → plan `VIDEO + AUDIO`, `Merge(container, convertAudioToAac = container is MP4 and audio is not AAC)`.
 4. `estimatedBytes` = video size + audio size (null if both unknown). `codecLabel` from the rank. `mayNotPlayOnOldPhones` = AV1.
 
 **Choosing a height for a FormatChoice:** `maxHeight == null` → the highest option. Otherwise the highest option ≤ `maxHeight`; if none, the lowest option (SRS-FMT-06, PL-01).
 
-**Audio options.** M4A: best AAC → `COPY_M4A`, or best Opus → `AAC_128`. MP3: best audio of any codec → `MP3_192`; `estimatedBytes = duration × 24 000`.
+**Audio options.** M4A: best AAC → `Processing.None` (saved as downloaded), or best Opus → `ConvertAudio(AAC_128)`. MP3: best audio for MP3 → `ConvertAudio(MP3_192)`; `estimatedBytes = duration × 24 000`. An audio-only MP3 format on the site is saved as it is.
 
 **Direct links.** `extractorKey == "Generic"` with one progressive http/https format → plan `SINGLE` with `useAria2c = true` (SRS-DL-20). Every other site uses yt-dlp's own downloader.
 
-**Thumbnail and subtitles.** `embedThumbnail = true` for M4A and MP3 and whenever FFmpeg runs for MP4. Subtitles in MP4 are embedded as `mov_text`. If no FFmpeg step would run but subtitles are chosen, the plan uses `Processing.Remux` for video (SRS-STO-05, 06).
+**Thumbnail and subtitles.** The thumbnail is always fetched for the library (`ThumbnailSaver`), never embedded. Chosen subtitles are saved beside the video as `<name>.<lang>.srt` (SRS-STO-05); nothing is embedded (D-11).
 
-**Label.** `'<height>p · <codecLabel> · MP4'`, `'M4A'`, `'M4A · AAC 128 kbps'`, `'MP3 · 192 kbps'`.
+**Label.** `'<height>p · <codecLabel> · MP4'` or `'<height>p · VP9 · WebM'`, `'M4A'`, `'M4A · AAC 128 kbps'`, `'MP3 · 192 kbps'`.
 
 ### 8.2 Task run (`TaskRunner.run`)
 
@@ -1772,31 +1827,31 @@ flowchart TD
     B --> C{isLive / DRM?}
     C -- yes --> F1["Failed E11 / E03"]
     C -- no --> D["FormatResolver.plan → setPlan"]
-    D --> E{"SpaceChecker:<br/>free ≥ estimate × 1.1,<br/>or × 2.1 with processing"}
+    D --> E{"SpaceChecker:<br/>free ≥ estimate × 2.1"}
     E -- no --> F2["Failed E06 (+ bytes to free)"]
     E -- yes --> G["stage DOWNLOADING<br/>PartDownloader: video and audio in parallel,<br/>4 fragments each; extras (thumb, subs)"]
     G -- network error --> R{"attempt < 3?"}
     R -- yes --> RW["stage WAITING_TO_RETRY<br/>wait 5 s / 30 s / 2 min"] --> G
     R -- no --> F3["Failed E05"]
     G -- network lost --> W["WAITING_FOR_NETWORK<br/>(partial files kept)"]
-    G --> H["OutputTargetFactory.create → setOutput"]
-    H --> I{plan.processing}
-    I -- None --> J["stage SAVING<br/>move or copy the single file"]
-    I -- Merge / Remux --> K["status PROCESSING, stage MERGING<br/>FFmpeg stream copy into target"]
-    I -- ConvertAudio --> L["status PROCESSING, stage CONVERTING<br/>FFmpeg AAC 128 / MP3 192 into target"]
-    K --> M
-    L --> M
-    J --> M["stage SAVING: target.finalize()"]
-    M --> N["Delete work dir parts<br/>keep thumb as files/thumbs/&lt;id&gt;.jpg"]
+    G --> I{plan.processing}
+    I -- None --> H
+    I -- Merge / Rewrap --> K["status PROCESSING, stage MERGING<br/>Remuxer into workDir/out.ext"]
+    I -- ConvertAudio --> L["status PROCESSING, stage CONVERTING<br/>AudioTranscoder AAC 128 / MP3 192<br/>into workDir/out.ext"]
+    K --> H
+    L --> H
+    H["OutputTargetFactory.create → setOutput<br/>stage SAVING: target.commit(file)"]
+    H --> N["Save subtitles beside the file (SRT)<br/>keep thumb as files/thumbs/&lt;id&gt;.jpg<br/>delete work dir"]
     N --> O(["COMPLETED → notification"])
-    K -- FFmpeg error --> F4["Failed E10; parts kept for Retry"]
+    K -- media error --> F4["Failed E10; parts kept for Retry"]
+    L -- media error --> F4
 ```
 
 Rules:
 
-- Work dir: `filesDir/tasks/<taskId>/` (private, SRS-DL-11). Files: `v.<ext>`, `a.<ext>`, `s.<ext>` (single), `thumb.jpg`, `sub.<lang>.srt`, `out.<ext>` (CopyOnFinalize only).
+- Work dir: `filesDir/tasks/<taskId>/` (private, SRS-DL-11). Files: `v.<ext>`, `a.<ext>`, `s.<ext>` (single), `extra.<ext>` (thumbnail and subtitles as yt-dlp wrote them), `thumb.jpg`, `sub.<lang>.srt`, `out.<ext>` (processed output).
 - Progress: `downloaded = Σ part downloaded`, `total = Σ part total` (null if any is unknown and no estimate exists), `speed = Σ speed`, `eta = (total − downloaded) / speed`.
-- On any failure after `setOutput`, call `target.abort()`. Parts stay until Completed, Cancel or Remove, so Retry does not download again when the parts are complete.
+- On any failure after `setOutput`, call `target.abort()`. Parts stay until processing has finished (or until Cancel or Remove), so Retry does not download again when the parts are complete; a finished `out.<ext>` is reused by Retry.
 - Pause: stop processes, keep the work dir. Cancel: stop processes, `target.abort()`, delete the work dir within 5 s (SRS-DL-12).
 - Low-RAM phones (`DeviceInfo.isLowRam`): parts run one after the other (SRS-DL-21).
 
@@ -1834,9 +1889,9 @@ Every call also gets `--no-warnings --newline --no-mtime --socket-timeout 20`, t
 | `info(url)` | `-J --no-playlist --flat-playlist --playlist-end 50 <url>` |
 | `entries(url, o, l)` | `-J --flat-playlist --playlist-items <o+1>-<o+l> <url>` |
 | `part(json, p, dir, aria2c)` | `--load-info-json <json> -f <p.formatId> -o <dir>/<v|a|s>.%(ext)s --continue --part -N 4 --fixup never --progress-template "download:[straw] %(progress.downloaded_bytes)s/%(progress.total_bytes)s/%(progress.total_bytes_estimate)s/%(progress.speed)s/%(progress.eta)s"` plus, when `aria2c`, `--downloader aria2c --downloader-args "aria2c:-x 4 -s 4 -k 1M"` |
-| `extras(json, dir, thumb, langs)` | `--load-info-json <json> --skip-download -o <dir>/extra.%(ext)s` plus `--write-thumbnail --convert-thumbnails jpg` and/or `--write-subs --write-auto-subs --sub-langs <langs> --convert-subs srt` |
+| `extras(json, dir, langs)` | `--load-info-json <json> --skip-download -o <dir>/extra.%(ext)s --write-thumbnail` plus, with subtitles, `--write-subs --write-auto-subs --sub-langs <langs> --sub-format srt/vtt/best`. No `--convert-*` options: they need FFmpeg; `ThumbnailSaver` and `SubtitleConverter` do the conversion. |
 
-`--fixup never`: without it yt-dlp runs its own FFmpeg pass on DASH M4A parts (`a.temp.m4a`, seen in S-01); Straw's FFmpeg step handles the container. Format selection skips audio formats whose id contains `drc` and audio with more than 2 channels.
+`--fixup never`: without it yt-dlp tries its own FFmpeg pass on parts (`a.temp.m4a`, seen in S-01); Straw's media step handles the container. youtubedl-android still passes `--ffmpeg-location` to the missing `libffmpeg.so`, so yt-dlp prints "ffmpeg-location … does not exist" and "ffmpeg not found" warnings; they are harmless because Straw always passes explicit format ids, and `ErrorMapper` ignores them. Format selection skips audio formats whose id contains `drc` and audio with more than 2 channels.
 
 A single video URL's info call returns the full formats. For a list, `--flat-playlist` returns the entries without formats; each entry is resolved again when its task starts.
 
@@ -1858,30 +1913,31 @@ Checked top to bottom on the engine's stderr (case-insensitive); the first match
 | 10 | `unsupported url`, `no video formats found`, `no media found` | E01 |
 | 11 | anything else | E99 |
 
-FFmpeg non-zero exit is E10. `fromThrowable`: `UnknownHostException`, `SocketTimeoutException`, `ConnectException` → E05; `ErrnoException(ENOSPC)` or an IOException containing "ENOSPC" → E06; anything else → E99. The patterns are a starting set; tests hold real stderr samples for each code and grow as new messages are seen.
+An exception from the media step (MediaMuxer, MediaCodec, libopus, LAME, `WebmAudioReader`) is E10. `fromThrowable`: `UnknownHostException`, `SocketTimeoutException`, `ConnectException` → E05; `ErrnoException(ENOSPC)` or an IOException containing "ENOSPC" → E06; anything else → E99. The patterns are a starting set; tests hold real stderr samples for each code and grow as new messages are seen.
 
-### 8.7 FFmpeg commands (`FfmpegCommands`)
+### 8.7 Media step (`Processor.process`)
 
-All commands start with `-hide_banner -y -nostdin` and set `-metadata title=<title>` and, if known, `-metadata artist=<uploader>`. No source URL is written into the file.
+All outputs go to `workDir/out.<ext>` through a `RandomAccessFile` descriptor, because MediaMuxer seeks back to finish the file and writes many small blocks: straight into a MediaStore item an audio-only remux took 33 s, into a private file 3.6 s (S-09). No title, artist or source URL is written into the file.
 
-| Builder | Core arguments |
+| Processing | Steps |
 | --- | --- |
-| `merge` | `-i v -i a [-i thumb.jpg] [-i sub.<lang>.srt …] -map 0:v:0 -map 1:a:0 [-map 2 -disposition:v:1 attached_pic] [-map 3.. -c:s mov_text -metadata:s:s:N language=<lang>] -c:v copy -c:a copy` or `-c:a aac -b:a 128k` when converting |
-| `convertAudio` MP3 | `-i a [-i thumb.jpg] -map 0:a:0 [-map 1 -c:v copy -disposition:v attached_pic -id3v2_version 3] -c:a libmp3lame -b:a 192k` (CBR) |
-| `convertAudio` AAC 128 | `-i a [-i thumb.jpg] -map 0:a:0 [-map 1 -c:v copy -disposition:v attached_pic] -c:a aac -b:a 128k` |
-| `convertAudio` COPY_M4A | Same as AAC 128 with `-c:a copy` (cover-art remux only) |
-| `remux` | `-i s [-i thumb.jpg] [-i subs…] -map 0 [cover and subtitle maps as merge] -c copy` |
+| `None` | Return the single part. |
+| `Rewrap` | `Remuxer.mux([s video, s audio], out.mp4, MPEG_4)`: MediaExtractor reads MPEG-TS, the muxer writes MP4. |
+| `Merge(MP4, false)` | `Remuxer.mux([v video, a audio], out.mp4, MPEG_4)`. |
+| `Merge(MP4, true)` | `AudioTranscoder.toAac(a, a.m4a, 128)`, then as above with `a.m4a`. Stage CONVERTING, then MERGING. |
+| `Merge(WEBM, _)` | `Remuxer.mux([v video, a audio], out.webm, WEBM)`; audio is Opus or Vorbis (8.1). |
+| `ConvertAudio(MP3_192)` | `AudioTranscoder.toMp3(a, out.mp3, 192)`; quality 3. |
+| `ConvertAudio(AAC_128)` | `AudioTranscoder.toAac(a, out.m4a, 128)`. |
 
-MP4 cover art: `-map <thumb> -c:v copy -disposition:v:1 attached_pic` (confirmed in S-02).
+Progress comes from the presentation time of the samples written against the duration. Pause and Cancel set the `cancelled` flag; the step stops between samples and deletes `out.<ext>`. Container support measured in S-09 (Android 15): MP4 takes H.264, AV1 and AAC, but not VP9 or Opus; WebM takes VP9 and Opus, but not AV1.
 
 ### 8.8 Output target choice (`OutputTargetFactory.create`)
 
 | Condition | Target |
 | --- | --- |
-| Custom folder set and permission valid | `CopyOnFinalize` to a SAF document |
+| Custom folder set and permission valid | `SafDocument` |
 | Custom folder set, permission lost | Default folder (rows below) and the user is told (SRS-STO-03) |
-| API 30+ | `MediaStoreDirect` (S-04; open the item once before FFmpeg writes) |
-| API 29 | `CopyOnFinalize` to a pending MediaStore item |
+| API 29+ | `MediaStoreItem` (pending until the copy is done) |
 | API 26–28 | `LegacyFile` in the public folder, then media scanner |
 
 Name: `FileNamer.unique(FileNamer.sanitize(title, id), ext) { nameExists(it) }`.
@@ -1897,7 +1953,7 @@ Name: `FileNamer.unique(FileNamer.sanitize(title, id), ext) { nameExists(it) }`.
 
 ### 8.10 Space check (`SpaceChecker.check`)
 
-`required = (plan.estimatedBytes ?: 0) × plan.spaceMultiplier`. Checked against `StatFs(workDir).availableBytes` and, if the target is on another volume (SAF on an SD card), against that volume for `estimatedBytes × 1.1`. With an unknown estimate the check passes and an ENOSPC during the download is mapped to E06.
+`required = (plan.estimatedBytes ?: 0) × plan.spaceMultiplier` (2.1: the parts, then the processed file or the copy, never three at once, because `Processor` deletes the parts before the copy). Checked against `StatFs(workDir).availableBytes` and, if the target is on another volume (SAF on an SD card), against that volume for `estimatedBytes × 1.1`. With an unknown estimate the check passes and an ENOSPC during the download is mapped to E06.
 
 ### 8.11 Update checks
 
@@ -1943,7 +1999,7 @@ sequenceDiagram
     participant S as TaskScheduler
     participant R as TaskRunner
     participant P as PartDownloader
-    participant X as Processor/FFmpeg
+    participant X as Processor (media/)
     participant T as OutputTarget
     participant B as TaskEventBus
     participant D as Dart TaskRepository/LibraryRepository
@@ -1952,9 +2008,9 @@ sequenceDiagram
     R->>P: download(plan) (video ∥ audio)
     P-->>B: progress (≤ 2/s)
     B-->>D: taskEvents
+    R->>X: process(plan, parts, workDir) → out file
     R->>T: create (pending)
-    R->>X: process(plan, parts, target)
-    R->>T: finalize()
+    R->>T: commit(out file)
     R-->>S: Completed
     S-->>B: status COMPLETED
     B-->>D: completed event
@@ -2000,7 +2056,7 @@ sequenceDiagram
 
 **Backup:** database files, `files/tasks/`, `cacheDir` and SharedPreferences `straw_native` are excluded (SRS-DATA-02).
 
-**Gradle:** `minSdk 26`, `targetSdk` latest stable, ABI splits `arm64-v8a`, `armeabi-v7a`, `x86_64`, R8 with keep rules for youtubedl-android and Pigeon classes. `packaging.jniLibs.useLegacyPackaging = true` (the Gradle form of `extractNativeLibs`) and `keepDebugSymbols += "**/*.zip.so"`: youtubedl-android ships zip archives named `lib*.zip.so`, which `llvm-strip` cannot read.
+**Gradle:** `minSdk 26`, `targetSdk` latest stable, ABI splits `arm64-v8a`, `armeabi-v7a`, `x86_64`, R8 with keep rules for youtubedl-android and Pigeon classes. `packaging.jniLibs.useLegacyPackaging = true` (the Gradle form of `extractNativeLibs`) and `keepDebugSymbols += "**/*.zip.so"`: youtubedl-android ships zip archives named `lib*.zip.so`, which `llvm-strip` cannot read. `externalNativeBuild.cmake` builds `src/main/cpp/CMakeLists.txt` (CMake 3.22.1, the NDK Flutter pins) with `-O2`, `--gc-sections` and 16 KB page alignment. Only the `library` and `aria2c` youtubedl-android modules are included.
 
 ## 11. Build and release
 
@@ -2033,7 +2089,9 @@ sequenceDiagram
 | `library_repository_test.dart` | Dart unit (in-memory Drift) | SRS-LIB-01…04, import hand-over |
 | `migration_test.dart` | Dart unit | SRS-DATA-01 |
 | `FormatResolverTest.kt` | Kotlin unit, JSON fixtures | SRS-FMT-01…09, DL-20 |
-| `YtDlpArgsTest.kt`, `FfmpegCommandsTest.kt` | Kotlin unit | 8.5, 8.7 |
+| `YtDlpArgsTest.kt` | Kotlin unit | 8.5 |
+| `WebmAudioReaderTest.kt`, `SubtitleConverterTest.kt` | Kotlin unit, small fixture files | D-11 |
+| `ProcessorTest.kt` | Android instrumented, short fixture parts (H.264, VP9, AV1, AAC, Opus, HLS TS) | 8.7: each row produces a file MediaExtractor reads back with the right tracks and duration |
 | `ProgressParserTest.kt` | Kotlin unit | progress lines, NA values |
 | `ErrorMapperTest.kt` | Kotlin unit, stderr samples | SRS-ERR-01 |
 | `FileNamerTest.kt` | Kotlin unit | SRS-STO-04 |
@@ -2052,13 +2110,14 @@ Run on 2026-12-24 on the spike branch with a Xiaomi 23073RPBFG (Android 15, Snap
 | ID | Question | Result | What changed |
 | --- | --- | --- | --- |
 | S-01 | Two yt-dlp processes at once with `--load-info-json`, own process ids, resume after destroy? | **Pass.** Video and audio parts started within 2 ms of each other; the video process destroyed at 9.9 MB left `v.mp4.part`; the next run logged "Resuming download at byte 10424411" and finished. | Use a unique process id per call (ids are global to youtubedl-android); `--fixup never`; skip `drc` audio (8.5). |
-| S-02 | Run the bundled FFmpeg directly with `libmp3lame`, `aac`, `mov_text`, MP4 cover art? | **Pass.** All five commands in 8.7 exit 0 and play; MP4 cover art works with `-map 2 -c:v copy -disposition:v:1 attached_pic`. Encoders present: libmp3lame, aac, mov_text, mjpeg, libopus. | Paths and timings in 7.5. |
+| S-02 | (Superseded by D-11.) Run the bundled FFmpeg directly with `libmp3lame`, `aac`, `mov_text`, MP4 cover art? | **Pass.** All five commands in 8.7 exit 0 and play; MP4 cover art works with `-map 2 -c:v copy -disposition:v:1 attached_pic`. Encoders present: libmp3lame, aac, mov_text, mjpeg, libopus. | Paths and timings in 7.5. |
 | S-03 | Replace yt-dlp with a checksum-verified download? | **Pass.** 2025.11.12 → 2026.12.12 after SHA-256 check; a broken engine file is detected by `--version` and the backup restored. | 7.8: own updater with backup; `syncBundled()` because the library never replaces an existing engine file. |
-| S-04 | Can FFmpeg write to the path of Straw's own pending MediaStore item (API 30+)? | **Pass after a fix.** Writing straight to the `.pending-…` path fails (file not created yet, EEXIST, then access lost). After `openFileDescriptor(uri, "rw")` FFmpeg wrote 100.5 MB in 1.9 s and the file played after `IS_PENDING = 0`. | 7.6. |
+| S-04 | (Superseded by D-11.) Can FFmpeg write to the path of Straw's own pending MediaStore item (API 30+)? | **Pass after a fix.** Writing straight to the `.pending-…` path fails (file not created yet, EEXIST, then access lost). After `openFileDescriptor(uri, "rw")` FFmpeg wrote 100.5 MB in 1.9 s and the file played after `IS_PENDING = 0`. | 7.6. |
 | S-05 | Share engine from `FlutterEngineGroup` in under 1 s; two engines on Drift WAL? | **Partial.** Warm (process alive): spawn 12 ms, first frame ~160 ms, 0.5–0.7 s in total, **pass**. Cold: first frame ~1.1 s after `onCreate` plus ~1.2 s process start, 3.1–4.4 s in total, **fail** on this budget phone. Drift: 2 × 300 concurrent transactions, 0 errors, with separate connections and with `shareAcrossIsolates`. | D-03 notes, section 10 (library-qualified entry point, manual plugin registration, native placeholder). Keep separate connections with WAL and `busy_timeout`. Measure cold open again on the reference phone with a release build. |
 | S-06 | Worker survives swipe-away on Xiaomi; Android 15 time limit? | **Pass** (Xiaomi, while charging). A 6-minute foreground worker finished after Straw's cards were swiped away from recents. With the limit set to 60 s (`device_config … data_sync_fgs_timeout_duration`), the worker stopped 60 s after Straw went to the background with stop reason −128, no crash, no reschedule. | 8.3 step 7, 7.2. Still to do: Samsung phone, and Xiaomi on battery with battery saver. |
-| S-07 | Per-ABI release APK under 60 MB? | **Fail.** arm64-v8a 66.6 MB, armeabi-v7a 59.0 MB, x86_64 70.4 MB. arm64 contents: FFmpeg bundle 33.8 MB, Python 13.4, libmpv (media_kit) 5.3, Flutter 5.1, aria2c 4.9, app code 1.3, SQLite 0.8. | Open decision (see PROGRESS.md): dropping aria2c alone is not enough. |
+| S-07 | Per-ABI release APK under 60 MB? | **Fail.** arm64-v8a 66.6 MB, armeabi-v7a 59.0 MB, x86_64 70.4 MB. arm64 contents: FFmpeg bundle 33.8 MB, Python 13.4, libmpv (media_kit) 5.3, Flutter 5.1, aria2c 4.9, app code 1.3, SQLite 0.8. | Solved by D-11 (no FFmpeg): **pass** at 32.8 MB arm64-v8a, 30.1 MB armeabi-v7a, 33.8 MB x86_64 (release, aria2c and media_kit kept). `libstrawmedia.so` is 0.36 MB. |
 | S-08 | (Added) Why do YouTube info calls take 45 s, and can it be fixed? | **Fixed.** yt-dlp spends ~34 s solving YouTube's JS challenge in QuickJS. Other player clients need the challenge too or give 360p only, and `--cache-dir` alone does not help (yt-dlp turns off its player cache). V8 through `androidx.javascriptengine`: 3.0 s, 0.44 s with the parsed-player cache; info call 10.9–12.6 s with 61 formats up to 2160p. | D-10, `JsChallengeBridge` (7.8), 8.5. |
+| S-09 | (Added) Can Android's own media APIs plus LAME replace FFmpeg? | **Pass.** yt-dlp downloads all parts with no FFmpeg or aria2c in the APK (warnings only). MediaMuxer, writing to a private file and then copying: 1080p H.264 + AAC 279 MB in 13–15 s, VP9 + Opus → WebM 88 MB in 23 s, AV1 + AAC → MP4 76 MB in 9.5 s; VP9 or Opus in MP4 and AV1 in WebM are refused. Writing straight into the MediaStore item is ten times slower (audio remux 33 s against 3.6 s). Audio, 10.5-minute track: Android's decoders take 41 s (Opus) and 27 s (AAC) because they run in another process, and its WebM reader alone takes 10.4 s; with `WebmAudioReader` (0.35 s) and libopus, Opus decoding takes 3.9 s. Opus → MP3 192 kbps 26.7 s (FFmpeg 24 s), AAC → MP3 43.9 s, Opus → AAC 128 kbps 43.7 s. All outputs read back with full duration. | D-11, D-05, 7.5, 7.6, 8.1, 8.2, 8.7, 8.8. Still to verify in Phase 3: HLS rewrap, `MuxerSupport` probe on Android 8–13, and whether MediaStore accepts an `.srt` file beside the video in `Movies/Straw` on API 30+ (if not, subtitles go to `Download/Straw`). |
 
 Other findings: the Wi-Fi used had flaky DNS (`[Errno 7] No address associated with hostname`, now in the E05 patterns), and YouTube sometimes answers "Sign in to confirm you're not a bot" (E09) even to a fresh engine.
 
@@ -2069,3 +2128,4 @@ Other findings: the Wi-Fi used had flaky DNS (`[Errno 7] No address associated w
 | 0.1 | 2026-12-24 | First version. |
 | 0.2 | 2026-12-24 | Flutter layer moved from Riverpod and go_router to GetX (D-09, 6.7–6.10); `showToast` added to the contract; clipboard detection off by default; English only; repository SHAJED99/straw. |
 | 0.3 | 2026-12-24 | Spike results (section 14). D-10: YouTube JS challenges in V8 (`JsChallengeBridge`, `strawv8` plugin, `androidx.javascriptengine`). yt-dlp gets `--cache-dir` (as an option) and `--fixup never` for parts. MediaStore item opened before FFmpeg writes. Own engine updater with backup and `syncBundled()`. Android 15 time-limit details and restart from `MainActivity.onResume`. Share engine entry point and plugin registration. Packaging flags. S-07 (APK size) open. |
+| 0.4 | 2026-12-24 | D-11: no FFmpeg. Media step with MediaMuxer, MediaCodec, libopus, LAME and `WebmAudioReader` (`media/` package, `libstrawmedia.so`); outputs built in the work dir and copied in (`OutputTarget.commit`); D-05: VP9 saved as WebM; no embedded subtitles or cover art; thumbnails and subtitles converted in Kotlin; space multiplier 2.1 for every task; `FfmpegRunner`, `FfmpegCommands` and `MediaStoreDirect` removed. S-07 passes, S-09 added. |
