@@ -4,7 +4,7 @@ Last updated: 2026-12-24
 
 The work plan for v1.0 is a tree of phases, done top to bottom; each phase depends on the ones above it. Section numbers (§) point to [SDD.md](SDD.md); FR numbers point to [BRD.md](BRD.md).
 
-**Now:** Decide how to bring the APK under 60 MB (S-07), then Phase 2.
+**Now:** Phase 2 (Foundations): Pigeon contract first.
 
 Legend: `[x]` done · `[ ]` not started · *(Should)* may slip to v1.1
 
@@ -17,15 +17,16 @@ Legend: `[x]` done · `[ ]` not started · *(Should)* may slip to v1.1
 ## 1. Spikes (§14, branch `spike/engine`)
 
 - [x] S-01 Two yt-dlp processes at once, and resume of `.part` files — pass
-- [x] S-02 Run the bundled FFmpeg directly (MP3, AAC, subtitles, cover art) — pass
+- [x] S-02 Run the bundled FFmpeg directly (MP3, AAC, subtitles, cover art) — pass; superseded by S-09 (no FFmpeg)
 - [x] S-03 Replace yt-dlp with a checksum-verified download — pass
-- [x] S-04 FFmpeg writes straight into a pending MediaStore file (API 30+) — pass, after opening the item first
+- [x] S-04 FFmpeg writes straight into a pending MediaStore file (API 30+) — pass, after opening the item first; superseded by S-09
 - [x] S-05 Second Flutter engine and shared Drift — Drift pass; warm open 0.5–0.7 s pass; cold open 3–4 s on a budget phone (mitigations in SDD §10)
 - [x] S-06 Worker survives swipe-away (Xiaomi) and Android 15 time limit — pass
   - [ ] Repeat on a Samsung phone, and on Xiaomi on battery with battery saver
-- [ ] S-07 Release APK under 60 MB per ABI — **fail**: arm64 66.6 MB, v7a 59.0 MB, x86_64 70.4 MB
-  - [ ] **Decision needed:** how to get under 60 MB (options in the Log below)
+- [x] S-07 Release APK under 60 MB per ABI — failed with FFmpeg (arm64 66.6 MB); **pass** without it: arm64 32.8 MB, v7a 30.1 MB, x86_64 33.8 MB
+  - [x] Decision: drop FFmpeg, use Android's media tools plus LAME (SDD D-11)
 - [x] S-08 (added) YouTube info took 45 s (QuickJS) — fixed with a V8 solver, now 11–13 s (SDD D-10)
+- [x] S-09 (added) Replace FFmpeg: MediaMuxer merge, libopus + own WebM reader, LAME MP3, MediaCodec AAC — pass, as fast as FFmpeg (SDD D-11)
 - [x] Record the results in SDD §14 and change the design where a spike fails
 
 ## 2. Foundations
@@ -40,8 +41,10 @@ Legend: `[x]` done · `[ ]` not started · *(Should)* may slip to v1.1
 
 - [ ] Queue: TaskRepository, TaskStateMachine, RetryPolicy, NetworkMonitor (§7.4)
 - [ ] Worker: DownloadWorker (foreground `dataSync`), TaskScheduler, QueueStarter
-- [ ] Pipeline: InfoFetcher → FormatResolver → PartDownloader → Processor (FFmpeg) → SpaceChecker → TaskRunner (§7.5, §8)
-- [ ] Storage: MediaStore, SAF, CopyOnFinalize, FileNamer, cleanup (§7.6)
+- [ ] Pipeline: InfoFetcher → FormatResolver → PartDownloader → Processor → SpaceChecker → TaskRunner (§7.5, §8)
+- [ ] Media step: bring the S-09 `media/` classes and `libstrawmedia.so` (LAME, Opus) to main; add MuxerSupport, SubtitleConverter, ThumbnailSaver (§7.5, §8.7)
+  - [ ] Check HLS rewrap (MPEG-TS → MP4), the MuxerSupport probe on Android 8–13, and `.srt` files beside videos in MediaStore
+- [ ] Storage: OutputTarget (MediaStoreItem, LegacyFile, SafDocument), FileNamer, cleanup (§7.6)
 - [ ] Errors: ErrorMapper maps engine errors to E01–E11 and E99 (§7.7)
 - [ ] Engine update: EngineManager, EngineUpdater for yt-dlp, FR-10 (§7.8)
 - [ ] Bridge: StrawHostApi implementation, ShareActivity, event stream (§7.9)
@@ -89,3 +92,4 @@ Legend: `[x]` done · `[ ]` not started · *(Should)* may slip to v1.1
 | --- | --- |
 | 2026-12-24 | Docs written; Flutter scaffold created; first commit pushed to `SHAJED99/straw` |
 | 2026-12-24 | Spikes S-01–S-08 run on a Xiaomi phone (Android 15). SDD 0.3 records results. S-07 failed: APK size options are (a) drop aria2c (−4.9 MB) and swap media_kit for an ExoPlayer-based player (−5.4 MB): arm64 ≈ 57 MB, x86_64 ≈ 61 MB; (b) build a minimal FFmpeg (BRD's planned mitigation, about −25 MB, more work); (c) raise the limit. |
+| 2026-12-24 | Online converter rejected (privacy, cost, breaks the network rule). Chosen instead: no FFmpeg (SDD D-11). S-09 run: MediaMuxer merges, libopus plus an own WebM reader and LAME for MP3 (26.7 s for a 10.5-minute track, FFmpeg 24 s), MediaCodec for AAC. APK now 32.8 MB arm64 with aria2c and media_kit kept. VP9 is saved as WebM; subtitles go beside the video; no cover art. BRD, PRD, SRS and SDD (0.4) updated. |

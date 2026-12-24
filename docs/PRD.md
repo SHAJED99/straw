@@ -1,6 +1,6 @@
 # Straw — Product Requirements Document
 
-Dec 24, 2026 · Version 0.3 (draft)
+Dec 24, 2026 · Version 0.4 (draft)
 
 This PRD defines how Straw v1.0 behaves: user flows, screens, rules, errors and release criteria. The why and the scope are in [BRD.md](BRD.md); requirement IDs (FR-xx) match the BRD. Testable requirements are in [SRS.md](SRS.md) and the technical design in [SDD.md](SDD.md).
 
@@ -106,10 +106,10 @@ Navigation: bottom bar with **Home**, **Library**, **Settings**. The share sheet
 ### Format selection (FR-03, FR-04)
 
 - **Video tab** lists available heights from highest to lowest (2160p, 1440p, 1080p, 720p, 480p, 360p, 240p, 144p), only those the site offers, each with the estimated file size. Unknown size shows "size unknown".
-- Video is always saved as **MP4**. For each height Straw picks the video codec in the order H.264, HEVC, VP9, AV1. The row shows the codec when it is not H.264; AV1 is used only when nothing else exists at that height, and its row says "May not play on older phones".
+- Video is saved as **MP4**. For each height Straw picks the video codec in the order H.264, HEVC, VP9, AV1. The row shows the codec when it is not H.264; AV1 is used only when nothing else exists at that height, and its row says "May not play on older phones". **VP9 video is saved as WebM**, because Android can't store VP9 in MP4; its row says "WebM". With the default (up to 1080p) this is rare, because sites like YouTube offer H.264 up to 1080p.
 - If the site offers a ready-made file with sound (H.264 + AAC) at the chosen height, Straw downloads that one file and no processing is needed.
-- Otherwise the separate video and audio streams are downloaded at the same time and merged by FFmpeg into one file without re-encoding (FR-04). The task shows the stage "Merging…", which takes seconds.
-- **Audio tab** offers **M4A** (original AAC audio, no re-encoding, fastest) and **MP3** (converted by FFmpeg at 192 kbps). If the site has only Opus audio, M4A is converted to AAC 128 kbps and the row says "Converting". The same applies to the audio of a merged video.
+- Otherwise the separate video and audio streams are downloaded at the same time and merged into one file without re-encoding (FR-04). The task shows the stage "Merging…", which takes about 15 seconds for a 10-minute 1080p video on a budget phone.
+- **Audio tab** offers **M4A** (original AAC audio, no re-encoding, fastest) and **MP3** (converted at 192 kbps; about 30 seconds for a 10-minute track on a budget phone). If the site has only Opus audio, M4A is converted to AAC 128 kbps and the row says "Converting". The same applies to the audio of a merged video.
 - Default selection: the user's default from Settings; first-time default is **best up to 1080p, MP4**.
 - **Quick download** (Settings, off by default): skips the format sheet and uses the default format. If the default height is not available, use the next lower one.
 
@@ -148,7 +148,7 @@ stateDiagram-v2
 - Network loss: tasks move to Waiting for network and resume automatically when the network returns. Failed network retries: 3 attempts with back-off (5 s, 30 s, 2 min) before Failed.
 - After a phone reboot or the app being killed, unfinished tasks are restored to Queued and resume automatically.
 - Cancel deletes partial files and removes the task. Completed tasks move from Home to Library.
-- Before starting, check free space against the estimated size × 2.1 when the file needs processing (merging, converting or embedding), or × 1.1 when it doesn't; processing briefly needs room for both the parts and the finished file. Not enough → error E06 with the amount to free.
+- Before starting, check free space against the estimated size × 2.1: every file is finished in Straw's private folder and then copied into place, so it briefly needs room twice. Not enough → error E06 with the amount to free.
 
 ### Download pipeline (FR-04, FR-05)
 
@@ -156,8 +156,8 @@ How one task runs, from the queue to the saved file. Five rules keep it fast wit
 
 1. **Parallel parts.** Video and audio streams download at the same time, and up to 4 fragments of each stream download at once.
 2. **Skip processing when possible.** A ready-made file with sound is used when it matches the chosen quality; M4A audio is saved as it is. Only MP3 (and Opus-only sites) need real conversion.
-3. **Straight into the final file.** FFmpeg writes the merged or converted file directly into Movies/Straw or Music/Straw, hidden from other apps until it is complete, instead of writing a temporary file and copying it.
-4. **Delete parts at once.** Downloaded parts are deleted as soon as the final file is saved, so the extra space is needed only for seconds.
+3. **Finish privately, then copy.** The merged or converted file is built in Straw's private folder and then copied into Movies/Straw or Music/Straw (about half a second for 300 MB), hidden from other apps until the copy is complete. Android's muxer writes in many small pieces, which is ten times slower straight into a gallery file.
+4. **Delete parts at once.** Downloaded parts are deleted as soon as the merged or converted file is built, before the copy, so the extra space is needed only for seconds.
 5. **Multi-connection downloads for direct file links only.** Plain links to a video file use several connections (aria2c). Sites with their own extractor use yt-dlp's downloader, because they tend to slow down or block multi-connection downloads.
 
 Straw does not convert while downloading: if the connection dropped, the download would start again from 0%. Downloading first and processing afterwards keeps pause, resume and network recovery working.
@@ -167,18 +167,18 @@ flowchart TD
     A([Task starts]) --> B[Read video info<br/>reuse the info from the share sheet if under 30 min old]
     B --> C{Live or DRM?}
     C -- yes --> X1[Failed: E11 or E03]
-    C -- no --> D{Free space ≥ estimate × 2.1<br/>if processing, × 1.1 if not?}
+    C -- no --> D{Free space ≥ estimate × 2.1?}
     D -- no --> X2[Failed: E06]
     D -- yes --> E{What was chosen?}
 
     E -- Video --> V1{Ready-made file with sound<br/>at this quality?}
     V1 -- yes --> V2[Download one file<br/>4 fragments at a time]
     V1 -- no --> V3[Download video and audio<br/>at the same time, 4 fragments each]
-    V3 --> V4[Merging…: FFmpeg copies both streams<br/>into the final MP4, no re-encoding<br/>Opus audio converted to AAC]
+    V3 --> V4[Merging…: both streams copied<br/>into one MP4 or WebM, no re-encoding<br/>Opus audio converted to AAC for MP4]
 
     E -- Audio --> A1[Download the audio stream only]
     A1 --> A2{Format?}
-    A2 -- M4A, site has AAC --> A3[Save as it is, with cover art]
+    A2 -- M4A, site has AAC --> A3[Save as it is]
     A2 -- M4A, site has only Opus --> A4[Converting…: AAC 128 kbps]
     A2 -- MP3 --> A5[Converting…: MP3 192 kbps]
 
@@ -190,7 +190,7 @@ flowchart TD
     A4 --> S
     A5 --> S
     D1 --> S
-    S[Saving: file made visible in the gallery<br/>parts deleted] --> Z([Completed: notification])
+    S[Saving: file copied into the gallery folder<br/>and made visible; work files deleted] --> Z([Completed: notification])
 
     V2 & V3 & A1 & D1 -. network lost .-> W[Waiting for network]
     W -. network back .-> R[Resume from where it stopped]
@@ -201,7 +201,7 @@ flowchart TD
 - Video saved to **Movies/Straw**, audio to **Music/Straw**, through MediaStore so files appear in the gallery and music apps.
 - Settings lets the user choose a different folder through the system folder picker (Storage Access Framework).
 - File name: `{title}.{ext}` with characters not allowed in file names removed and the title cut to 120 characters. A name clash adds ` (2)`, ` (3)`, …
-- Subtitles are embedded in MP4 files. Cover art is embedded in M4A and MP3 files, and in MP4 files that are merged anyway; a ready-made MP4 is not reprocessed just to add cover art.
+- Subtitles are saved beside the video as `.srt` files with the same name plus the language (`My video.en.srt`); most players load them automatically. Nothing is embedded inside files, and audio files get no cover art in v1.0; the library and player show the saved thumbnail.
 - Android 8–9: ask for storage permission on the first download. Android 10+: no storage permission needed.
 - Android 13+: ask for notification permission on the first download; if refused, downloads still run and the user is told progress shows only in the app.
 
@@ -293,6 +293,6 @@ In-app browser or search, accounts or cookies for login-only videos, live stream
 
 ## Open questions
 
-- [x] MKV fallback or always MP4: always MP4, with the codec order above. Decided 2026-12-24.
+- [x] MKV fallback or always MP4: always MP4, with the codec order above. Decided 2026-12-24. Changed the same day: VP9 video is saved as WebM (no FFmpeg, SDD D-11).
 - [x] Share sheet after **Download**: closes right away; progress shows in the notification and on Home. Decided 2026-12-24.
 - [x] Multi-video posts in v1.0: yes, FR-12 is a Must. Decided 2026-12-24.

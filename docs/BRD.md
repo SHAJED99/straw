@@ -11,7 +11,7 @@ Straw is a downloader only, not a browser. It has no ads, no accounts, no tracki
 | Item | Value |
 | --- | --- |
 | Document | Business Requirements Document (BRD) |
-| Version | 0.3 (draft) |
+| Version | 0.4 (draft) |
 | Product | Straw — video downloader for Android |
 | Platform | Android 8.0 (API 26) and later, Flutter |
 | Licence | GPL-3.0-or-later (free and open source) |
@@ -29,9 +29,10 @@ Straw is a downloader only, not a browser. It has no ads, no accounts, no tracki
 | 5 | Distribution | GitHub Releases only. Not on Google Play. F-Droid and IzzyOnDroid are not planned for v1.0; they can be reconsidered after launch if users ask. The app checks GitHub for new versions itself (FR-19). |
 | 6 | Crash reporting and analytics | None. Users report problems through GitHub Issues. |
 | 7 | Multi-video links | Playlists and posts with several videos (carousels, galleries) are in v1.0: FR-12 is a Must. |
-| 8 | Video container | Always MP4 (no MKV). Codec order H.264, HEVC, VP9, AV1. |
+| 8 | Video container | MP4 (no MKV); VP9 video is saved as WebM because Android can't store VP9 in MP4. Codec order H.264, HEVC, VP9, AV1. |
 | 9 | Language | English only. No other UI languages are planned. |
 | 10 | Repository | `github.com/SHAJED99/straw` (personal account); Android app ID `io.github.shajed99.straw`, which never changes. |
+| 11 | Media processing | No FFmpeg. Android's own media tools join video and audio; LAME encodes MP3 (SDD D-11). Keeps the APK near 33 MB. |
 
 ## Branding
 
@@ -128,7 +129,7 @@ Twelve Must-have requirements (FR-01 to FR-10, FR-12 and FR-19) make up v1.0; Sh
 | FR-19 | Check for new app versions | The app checks GitHub Releases at most once a day; when a newer version exists it shows what's new and a Download button, downloads the APK for the phone's CPU type, verifies its SHA-256 checksum and opens the Android installer | Must |
 | FR-11 | Built-in video and audio player | Plays saved files with seek, speed control, subtitles, background audio | Should |
 | FR-12 | Multi-video links | Sharing a playlist, or a post with several videos, lists the videos; the user selects some or all and they join the queue | Must |
-| FR-13 | Subtitles download | User can pick subtitle languages offered by the site; saved as .srt or embedded | Should |
+| FR-13 | Subtitles download | User can pick subtitle languages offered by the site; saved as .srt beside the video | Should |
 | FR-14 | Settings | Default quality and format, folder, Wi-Fi-only, max parallel downloads (1–5), dark mode | Should |
 | FR-15 | Clipboard link detection | When turned on in Settings (off by default), a copied link is offered for download on opening the app | Should |
 | FR-16 | Open-source info screen | About screen shows version, engine version, licences, GitHub link and "Report a problem" (opens GitHub Issues) | Should |
@@ -143,7 +144,7 @@ The app must stay small, fast and private: no account, no analytics, and no netw
 | --- | --- |
 | Compatibility | Android 8.0 (API 26) to Android 16; arm64-v8a, armeabi-v7a, x86_64 |
 | Performance | Cold start under 2 s on a mid-range phone; downloads use the full available bandwidth |
-| APK size | Under 60 MB per ABI split (yt-dlp and FFmpeg included) |
+| APK size | Under 60 MB per ABI split (yt-dlp and Python included) |
 | Reliability | No corrupt files after interrupted downloads; no known crash left open more than 14 days |
 | Battery and data | Foreground service only while downloading; Wi-Fi-only option respected |
 | Storage | Uses scoped storage / MediaStore on Android 10+; checks free space before starting |
@@ -162,14 +163,14 @@ Straw is a neutral open-source tool; users are responsible for respecting copyri
 - **No access bypass.** No cracking of paywalls, private videos or region locks.
 - **User notice.** First launch shows a short notice: download only content you own, that is licensed for download, or that you have permission to save. User must accept it.
 - **Distribution.** GitHub Releases only (signed APKs with SHA-256 checksums). Not on Google Play or F-Droid. The README names GitHub Releases as the only official source.
-- **Licence.** App source under GPL-3.0-or-later. This fits the dependencies: yt-dlp is public domain (Unlicense), youtubedl-android is GPL-3.0, and FFmpeg builds may be GPL. An in-app licences screen lists every dependency.
+- **Licence.** App source under GPL-3.0-or-later. This fits the dependencies: yt-dlp is public domain (Unlicense), youtubedl-android is GPL-3.0, LAME (MP3 encoder) is LGPL-2.0-or-later and Opus is BSD. An in-app licences screen lists every dependency.
 - **Trademarks.** No site logos or names (YouTube, TikTok, Instagram) in the app name, icon or description.
 - **Takedown process.** Copyright or legal complaints go through GitHub Issues for now; no personal email or other contact is published. A dedicated contact may be added later.
 - **Privacy policy.** A short policy in the repository stating that the app collects no data.
 
 ## Technical approach
 
-Build the UI in Flutter and do the downloading in native Android code, where yt-dlp and FFmpeg already run reliably. The detailed design is in [SDD.md](SDD.md).
+Build the UI in Flutter and do the downloading in native Android code, where yt-dlp already runs reliably and Android's media tools join and convert files. The detailed design is in [SDD.md](SDD.md).
 
 ```mermaid
 flowchart TB
@@ -181,7 +182,7 @@ flowchart TB
     end
     subgraph Native["Android native layer (Kotlin)"]
         Engine["Extraction engine<br/>yt-dlp on embedded Python<br/>finds formats, downloads"]
-        FFmpeg["FFmpeg<br/>Merges video and audio,<br/>converts to MP3 or M4A"]
+        Media["Media step<br/>Android media tools + LAME:<br/>joins video and audio,<br/>converts to MP3 or M4A"]
         Service["Download service<br/>Foreground worker, queue (Room),<br/>progress notifications"]
     end
     Sites["Video sites<br/>Public pages and media streams"]
@@ -204,7 +205,7 @@ The Flutter layer never contacts video sites itself: it sends commands over plat
 | Share input | Android intent filter for `ACTION_SEND` text/plain, handled in Flutter | Straw shows up in every app's share sheet |
 | State management | GetX (state, dependency injection, navigation) | Fast to write; used under the rules in SDD section 6.7 to stay testable |
 | Local storage | Drift (SQLite) for the library and settings; Room (SQLite) in the native layer for the download queue | The queue survives restarts and runs while no Flutter screen is open |
-| Extraction | yt-dlp via the youtubedl-android library (GPL-3.0) | Supports 1,000+ sites; Python, FFmpeg and aria2c bundled |
+| Extraction | yt-dlp via the youtubedl-android library (GPL-3.0) | Supports 1,000+ sites; Python and aria2c bundled |
 | Background work | Android foreground service + WorkManager | Downloads survive app close and Doze |
 | Player | media_kit | Open source; plays MP4, WebM, MKV and audio files with subtitles |
 | File saving | MediaStore API | Files appear in the gallery on Android 10+ |
@@ -223,7 +224,7 @@ The biggest risk is sites changing their pages and breaking downloads; in-app en
 
 **Dependencies**
 
-- yt-dlp (extraction), FFmpeg (merging and audio conversion), embedded Python runtime on Android
+- yt-dlp (extraction) and its embedded Python runtime on Android; Android's MediaMuxer and MediaCodec, LAME and libopus (merging and audio conversion)
 - Flutter SDK (stable channel), Android SDK, release signing key
 - Public GitHub repository for source, releases, issues, app updates and engine updates
 
@@ -232,7 +233,7 @@ The biggest risk is sites changing their pages and breaking downloads; in-app en
 | A site changes and downloads break | High | High | In-app yt-dlp update; weekly auto-check; users report via GitHub Issues with a copied error log |
 | Site rate-limits or blocks the app's requests | Medium | Medium | Respect limits, retry with back-off, limit parallel downloads |
 | Legal complaint or takedown | Medium | High | No DRM bypass, user notice, no trademarks, complaints via GitHub Issues |
-| Large APK size from Python + FFmpeg | High | Medium | Per-ABI split APKs; minimal FFmpeg build |
+| Large APK size from Python + FFmpeg | High | Medium | Per-ABI split APKs; FFmpeg replaced by Android's media tools and LAME (SDD D-11): 32.8 MB arm64 measured |
 | Android background limits kill downloads | Medium | Medium | Foreground service + WorkManager; test on Xiaomi, Samsung, Oppo |
 | Fake copies of the APK carrying malware | Medium | High | GitHub Releases is the only official source; publish SHA-256 checksums; in-app updates verify the checksum and Android rejects APKs signed with a different key |
 | Users stay on old, broken versions without an app store | Medium | Medium | In-app update check (FR-19); release notes explain why to update |
@@ -243,7 +244,7 @@ The biggest risk is sites changing their pages and breaking downloads; in-app en
 With one developer, v1.0 takes about 10 weeks from BRD sign-off; dates are set once the BRD is approved.
 
 1. **Sign-off (week 0)** — BRD approved; name and logo confirmed; public GitHub repository created.
-2. **Proof of concept (weeks 1–2)** — yt-dlp and FFmpeg running inside the Flutter app; one shared YouTube link downloads and plays; the spikes in SDD section 14 answered.
+2. **Proof of concept (weeks 1–2)** — yt-dlp and the media step running inside the Flutter app; one shared YouTube link downloads and plays; the spikes in SDD section 14 answered.
 3. **MVP (weeks 3–6)** — FR-01 to FR-10, FR-12 and FR-19: share input, paste fallback, formats, multi-video links, queue, background downloads, library, engine update, app update check.
 4. **Beta (weeks 7–8)** — Should-have items; testing on 10+ devices and the launch test set; public beta APK on GitHub.
 5. **Launch v1.0 (weeks 9–10)** — bug fixes, README and privacy policy, signed APKs and checksums on GitHub Releases.
