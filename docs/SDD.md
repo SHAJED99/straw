@@ -1,6 +1,6 @@
 # Straw — Software Design Document
 
-Dec 24, 2026 · Version 0.2 (draft)
+Dec 24, 2026 · Version 0.3 (draft)
 
 ## 1. Introduction
 
@@ -12,7 +12,7 @@ This SDD describes **how** Straw is built: the modules, classes, functions, thei
 
 - **Keep it true.** A code change that changes a signature, a type, a table or an algorithm described here updates this document in the same change.
 - **Trace.** Each class lists the SRS IDs it implements. Tests name the SRS ID they verify.
-- **Spikes.** Parts marked **⚠ S-nn** depend on behaviour that has not been tried on a real device yet. Do spike S-nn (section 14) before building that part. If a spike fails, its fallback applies and this document is updated.
+- **Spikes.** Parts marked **⚠ S-nn** depend on behaviour that has not been tried on a real device yet. The spikes ran on 2026-12-24; results and the resulting changes are in section 14.
 - **Precedence.** If this SDD disagrees with the SRS, the SRS wins and this document is fixed.
 
 ### 1.3 Conventions
@@ -89,13 +89,14 @@ Each piece of data has exactly one owner. Others read it only through the owner'
 | --- | --- | --- |
 | D-01 | Flutter–native contract generated with **Pigeon** from one file (`pigeons/straw_api.dart`). | Type-safe on both sides; no hand-written map parsing. |
 | D-02 | The **queue lives in native code** (Room), not in Drift. | See 2.2. The BRD's earlier "Drift for the queue" is replaced. |
-| D-03 | Share sheet is a **separate translucent `ShareActivity`** running a second Flutter engine (`shareMain`) from a `FlutterEngineGroup`. | The user stays in the app they shared from (SRS-INP-03); a group engine starts fast and shares memory. ⚠ S-05 |
-| D-04 | **Straw runs the download pipeline itself**: separate yt-dlp processes for the video part and the audio part (in parallel), then Straw's own FFmpeg command. | Parallel parts (SRS-DL-16), output written straight to the final file (SRS-DL-18), one place to embed thumbnails and subtitles. ⚠ S-01, S-02. Fallback: one yt-dlp call per task with yt-dlp's own merge, then a copy to the final location. |
+| D-03 | Share sheet is a **separate translucent `ShareActivity`** running a second Flutter engine (`shareMain`) from a `FlutterEngineGroup`. | The user stays in the app they shared from (SRS-INP-03); a group engine starts fast and shares memory. S-05: warm open 0.5–0.7 s; cold open 3–4 s on a budget phone, so the share engine registers only the plugins it needs and the window shows a native placeholder at once (7.9). |
+| D-04 | **Straw runs the download pipeline itself**: separate yt-dlp processes for the video part and the audio part (in parallel), then Straw's own FFmpeg command. | Parallel parts (SRS-DL-16), output written straight to the final file (SRS-DL-18), one place to embed thumbnails and subtitles. Confirmed by S-01 and S-02. |
 | D-05 | Video output is **always MP4**. Codec order H.264 → HEVC → VP9 → AV1. Opus audio is never put in MP4 or M4A; it is converted to AAC 128 kbps. | Closes the MKV question; widest playback support. |
 | D-06 | The worker **exits when it has nothing to run**. If all remaining tasks wait for a network, it schedules a new worker with a network constraint. | No foreground service while idle (SRS-NFR-11); keeps the Android 15 six-hour budget. |
 | D-07 | yt-dlp reads the **saved info JSON** (`--load-info-json`) instead of extracting the page again, if the info is under 30 minutes old. | One extraction per task even with parallel parts; fewer requests means fewer rate limits. |
 | D-08 | Format choice is sent as an **abstract choice** (kind, max height, audio format), resolved by `FormatResolver` in Kotlin at download time. | The same code makes the rows in the sheet and the real download; works for multi-video items whose formats are not known when queued. |
 | D-09 | **GetX** for state, dependency injection and navigation in Dart, used under the rules in 6.7. Manual wiring (`ServiceLocator`) in Kotlin. | The maintainer's choice; GetX is fast to write. The rules keep it type-safe and testable. |
+| D-10 | YouTube's JavaScript challenges are solved in **V8 through `androidx.javascriptengine`** (WebView's sandboxed JS engine) by a yt-dlp plugin (`strawv8`) that sends the solver script to `JsChallengeBridge` on 127.0.0.1. The parsed player is cached (`--cache-dir`). QuickJS stays as yt-dlp's fallback. | S-08: QuickJS takes ~34 s per info call on a budget phone, which breaks SRS-IF-09 (30 s timeout). V8 takes 3 s, 0.4 s with the cache; the whole info call drops from 45 s to 11–13 s. |
 
 ## 3. Repository layout
 
@@ -157,6 +158,7 @@ straw/
 ├─ test/                           mirrors lib/
 ├─ android/app/src/main/
 │  ├─ AndroidManifest.xml
+│  ├─ assets/straw_jsc.py          yt-dlp plugin `strawv8` (D-10), copied to filesDir at start-up
 │  ├─ res/xml/network_security_config.xml, data_extraction_rules.xml, backup_rules.xml
 │  └─ kotlin/<pkg path>/           see 7.1
 ├─ android/app/src/test/           Kotlin unit tests (JUnit)
@@ -181,7 +183,8 @@ Use the latest stable version of each when the project is scaffolded, and record
 | Dart | url_launcher | Open GitHub pages in the browser | BSD-3 |
 | Dart | flutter_localizations, intl | Localisation | BSD-3 |
 | Kotlin | youtubedl-android (library, ffmpeg, aria2c) | Engine | GPL-3.0 |
-| Kotlin | androidx.work:work-runtime-ktx | Background queue | Apache-2.0 |
+| Kotlin | androidx.work:work-runtime-ktx (2.12 or later: handles the Android 15 `dataSync` timeout) | Background queue | Apache-2.0 |
+| Kotlin | androidx.javascriptengine | V8 sandbox for YouTube JS challenges (D-10) | Apache-2.0 |
 | Kotlin | androidx.room (runtime, ktx, compiler via KSP) | Task database | Apache-2.0 |
 | Kotlin | kotlinx-serialization-json | Parse yt-dlp JSON | Apache-2.0 |
 | Kotlin | kotlinx-coroutines-android | Concurrency | Apache-2.0 |
@@ -575,7 +578,7 @@ class StrawNative {
 
 ### 6.4 Drift database
 
-`data/db/app_database.dart` — `AppDatabase extends _$AppDatabase`, `schemaVersion = 1`, opened with `PRAGMA journal_mode=WAL` and `PRAGMA busy_timeout=5000` because two engines open it (⚠ S-05). Every schema change adds a migration step and a migration test (SRS-DATA-01).
+`data/db/app_database.dart` — `AppDatabase extends _$AppDatabase`, `schemaVersion = 1`, opened with `PRAGMA journal_mode=WAL` and `PRAGMA busy_timeout=5000` because two engines open it (S-05: 0 errors with two engines writing at once). Every schema change adds a migration step and a migration test (SRS-DATA-01).
 
 **Table `saved_files`** (SRS-LIB, DATA)
 
@@ -1143,7 +1146,7 @@ abstract final class AppPages {
 ├─ storage/     OutputTarget.kt, OutputTargetFactory.kt, FileNamer.kt, MediaStoreGateway.kt,
 │               SafGateway.kt, PendingCleanup.kt
 ├─ errors/      ErrorCode.kt, StrawError.kt, ErrorMapper.kt
-├─ engine/      EngineManager.kt, EngineUpdater.kt
+├─ engine/      EngineManager.kt, EngineUpdater.kt, JsChallengeBridge.kt
 ├─ update/      ApkDownloader.kt, ApkInstaller.kt, InstallResultReceiver.kt, PendingInstall.kt, Sha256.kt
 ├─ notify/      Notifications.kt
 └─ system/      DeviceInfoProvider.kt, Permissions.kt, FileActions.kt
@@ -1172,9 +1175,11 @@ object ServiceLocator {
 }
 ```
 
-`init` order: create the singletons, create notification channels, then on `Dispatchers.IO`: `YoutubeDL.getInstance().init(app)`, `FFmpeg.getInstance().init(app)`, `Aria2c.getInstance().init(app)` → complete `engineReady`; `tasks.recoverAfterProcessStart()` (SRS-DL-09); `PendingCleanup.run()`; `PendingInstall.cleanStale()`; if `tasks.hasWork()` → `QueueStarter.ensureRunning()`.
+`init` order: create the singletons, create notification channels, then on `Dispatchers.IO`: `YoutubeDL.getInstance().init(app)`, `FFmpeg.getInstance().init(app)`, `Aria2c.getInstance().init(app)` (first run unpacks Python and FFmpeg: ~7 s on a budget phone, ~0.2 s afterwards), `engine.syncBundled()`, copy `assets/straw_jsc.py` to `filesDir/ytdlp-plugins/straw/yt_dlp_plugins/extractor/` → complete `engineReady`; `tasks.recoverAfterProcessStart()` (SRS-DL-09); `PendingCleanup.run()`; `PendingInstall.cleanStale()`; if `tasks.hasWork()` → `QueueStarter.ensureRunning()`.
 
 Every pipeline call awaits `engineReady` first. A failed initialisation fails tasks with E99 and the raw cause.
+
+`MainActivity.onResume` also calls `QueueStarter.ensureRunning()` when `tasks.hasWork()`: after the Android 15 time limit the system does not let the worker restart until Straw is in the foreground (8.3 step 7).
 
 ### 7.3 Room database
 
@@ -1473,8 +1478,11 @@ object FfmpegCommands {
     data class Meta(val title: String, val artist: String?)
 }
 
-// pipeline/FfmpegRunner.kt ⚠ S-02
-class FfmpegRunner(private val ffmpegPath: File, private val libDir: File) {
+// pipeline/FfmpegRunner.kt (confirmed by S-02)
+// ffmpegPath = <nativeLibraryDir>/libffmpeg.so; the process gets
+// LD_LIBRARY_PATH = <noBackupFilesDir>/youtubedl-android/packages/ffmpeg/usr/lib:…/packages/python/usr/lib.
+// Measured on a budget phone, 10-minute 720p video: merge with copy 0.9 s, AAC encode 24 s, MP3 encode 24 s.
+class FfmpegRunner(private val ffmpegPath: File, private val libDirs: List<File>) {
     /** Runs the bundled FFmpeg binary with args + '-progress pipe:1 -nostats'.
      *  Reports percent from out_time_us / durationSec. Non-zero exit → StrawError(E10, stderr tail). */
     suspend fun run(args: List<String>, durationSec: Long?, onPercent: (Double) -> Unit)
@@ -1517,7 +1525,7 @@ class TaskRunner(
 ### 7.6 Storage classes
 
 ```kotlin
-// storage/OutputTarget.kt (SRS-STO-01…04, DL-11, DL-18) ⚠ S-04
+// storage/OutputTarget.kt (SRS-STO-01…04, DL-11, DL-18) (MediaStoreDirect confirmed by S-04)
 sealed interface OutputTarget {
     val displayName: String
     val mime: String
@@ -1528,7 +1536,10 @@ sealed interface OutputTarget {
     /** Deletes whatever was written (pending item, temp file). */
     suspend fun abort()
 
-    /** API 30+, default folder: MediaStore item inserted with IS_PENDING = 1, written through its file path. */
+    /** API 30+, default folder: MediaStore item inserted with IS_PENDING = 1, written through its file path
+     *  (MediaColumns.DATA, a '.pending-…' name). The backing file does not exist until opened, and FFmpeg
+     *  creating it fails with EEXIST and loses access to the item, so create() first calls
+     *  contentResolver.openFileDescriptor(uri, "rw").close(). */
     class MediaStoreDirect(val uri: Uri, val path: String, ...) : OutputTarget
     /** API 26–28, default folder: hidden '.<name>.part' in Movies/Straw or Music/Straw, renamed on finalize. */
     class LegacyFile(val partFile: File, val finalFile: File, ...) : OutputTarget
@@ -1603,15 +1614,36 @@ class EngineManager(private val prefs: SharedPreferences, private val updater: E
     suspend fun check(force: Boolean): EngineState
     /** Waits for scheduler.isBusy == false, then updater.install(). Keeps the old engine on failure. */
     suspend fun update(): EngineState
+    /** After an app update: youtubedl-android copies its bundled yt-dlp only when no engine file exists, so a
+     *  newer bundled engine would never replace an older downloaded one. If BuildConfig's bundled yt-dlp
+     *  version is newer than the installed one, delete the engine file and re-run YoutubeDL.init_ytdlp. */
+    fun syncBundled()
 }
 
-// engine/EngineUpdater.kt ⚠ S-03
+// engine/EngineUpdater.kt (confirmed by S-03)
+// The engine file is <noBackupFilesDir>/youtubedl-android/yt-dlp/yt-dlp (a Python zipapp, ~3 MB).
+// youtubedl-android's own updater verifies no checksum and deletes the old file first, so Straw does not use it.
 class EngineUpdater(private val http: HttpsClient) {
     /** GET https://api.github.com/repos/yt-dlp/yt-dlp/releases/latest → tag (version). */
     suspend fun latestVersion(): String
-    /** Downloads the release's 'yt-dlp' asset and 'SHA2-256SUMS', verifies the hash, then replaces
-     *  the engine file used by youtubedl-android. Throws on mismatch; the old engine stays. */
+    /** Downloads the release's 'yt-dlp' asset and 'SHA2-256SUMS' to yt-dlp.new, verifies the hash, keeps the
+     *  current file as yt-dlp.bak, moves yt-dlp.new into place and runs '--version'. If that fails or reports
+     *  another version, restores yt-dlp.bak and throws. Throws on hash mismatch; the old engine stays. */
     suspend fun install(version: String)
+}
+
+// engine/JsChallengeBridge.kt (D-10, S-08)
+class JsChallengeBridge(private val ctx: Context) {
+    /** Lazily connects JavaScriptSandbox (0.3–0.7 s) and opens a ServerSocket on 127.0.0.1:0 with a random
+     *  32-digit token. Returns false if JavaScriptSandbox.isSupported() is false (old WebView): yt-dlp then
+     *  falls back to QuickJS. Requires JS_FEATURE_EVALUATE_WITHOUT_TRANSACTION_LIMIT (scripts are 3.5–5 MB). */
+    suspend fun ensureStarted(): Boolean
+    /** Extra yt-dlp arguments: '--plugin-dirs <filesDir>/ytdlp-plugins' and
+     *  '--extractor-args youtube-strawv8:port=<port>;token=<token>'. Empty when not started. */
+    fun ytDlpArgs(): List<String>
+    // Each POST body (needs header X-Straw-Token) is evaluated in a new isolate (max heap 512 MB) with a
+    // console.log shim and a global structuredClone polyfill; the response is what the script printed.
+    fun stop()
 }
 
 // update/ApkDownloader.kt (SRS-UPD-06, 07)
@@ -1776,7 +1808,7 @@ Rules:
 4. If the network becomes allowed: move WAITING_FOR_NETWORK tasks to QUEUED (SRS-DL-06, 08).
 5. When a runner returns: Completed → `repo.complete`, notification, `PendingInstall.onQueueIdle` if the queue is now idle. Failed → `repo.transition(FAILED, error)`, notification.
 6. Return `Empty` when nothing is running or Queued and nothing waits. Return `WaitingForNetwork(unmetered = wifiOnly)` when only waiting tasks remain; the worker then calls `QueueStarter.runWhenNetwork`.
-7. If the coroutine is cancelled (worker stopped by the system, including the Android 15 `dataSync` time limit): stop the processes, move DOWNLOADING and PROCESSING tasks to QUEUED, show the time-limit notification if the stop reason is the timeout, and rethrow (SRS-DL-13).
+7. If the coroutine is cancelled (worker stopped by the system, including the Android 15 `dataSync` time limit): stop the processes, move DOWNLOADING and PROCESSING tasks to QUEUED, show the time-limit notification if the stop reason is the timeout, and rethrow (SRS-DL-13). S-06 measured this on Android 15: the timeout arrives as `stopReason == WorkInfo.STOP_REASON_FOREGROUND_SERVICE_TIMEOUT` (−128); WorkManager does **not** reschedule the work, and any later `setForeground` throws `ForegroundServiceStartNotAllowedException` (catch it and treat it as the same stop). The queue restarts from `MainActivity.onResume` (7.2). The timer only runs while Straw is in the background.
 
 ### 8.4 Task state transitions (`TaskStateMachine.allowed`)
 
@@ -1795,14 +1827,16 @@ Any other move is refused and logged (SRS-DL-03).
 
 ### 8.5 yt-dlp arguments (`YtDlpArgs`)
 
-Every call also gets `--no-warnings --newline --no-mtime --no-cache-dir --socket-timeout 20` and the URL or JSON as a separate list element, never through a shell (SRS-NFR-10).
+Every call also gets `--no-warnings --newline --no-mtime --socket-timeout 20`, the `JsChallengeBridge.ytDlpArgs()` and the URL or JSON as a separate list element, never through a shell (SRS-NFR-10). The cache folder `<cacheDir>/ytdlp` is set with `request.addOption("--cache-dir", …)`: youtubedl-android adds `--no-cache-dir` to every call unless `--cache-dir` is an option (not a raw command), and the cache holds the parsed YouTube player (D-10).
 
 | Builder | Arguments |
 | --- | --- |
 | `info(url)` | `-J --no-playlist --flat-playlist --playlist-end 50 <url>` |
 | `entries(url, o, l)` | `-J --flat-playlist --playlist-items <o+1>-<o+l> <url>` |
-| `part(json, p, dir, aria2c)` | `--load-info-json <json> -f <p.formatId> -o <dir>/<v|a|s>.%(ext)s --continue --part -N 4 --progress-template "download:[straw] %(progress.downloaded_bytes)s/%(progress.total_bytes)s/%(progress.total_bytes_estimate)s/%(progress.speed)s/%(progress.eta)s"` plus, when `aria2c`, `--downloader aria2c --downloader-args "aria2c:-x 4 -s 4 -k 1M"` |
+| `part(json, p, dir, aria2c)` | `--load-info-json <json> -f <p.formatId> -o <dir>/<v|a|s>.%(ext)s --continue --part -N 4 --fixup never --progress-template "download:[straw] %(progress.downloaded_bytes)s/%(progress.total_bytes)s/%(progress.total_bytes_estimate)s/%(progress.speed)s/%(progress.eta)s"` plus, when `aria2c`, `--downloader aria2c --downloader-args "aria2c:-x 4 -s 4 -k 1M"` |
 | `extras(json, dir, thumb, langs)` | `--load-info-json <json> --skip-download -o <dir>/extra.%(ext)s` plus `--write-thumbnail --convert-thumbnails jpg` and/or `--write-subs --write-auto-subs --sub-langs <langs> --convert-subs srt` |
+
+`--fixup never`: without it yt-dlp runs its own FFmpeg pass on DASH M4A parts (`a.temp.m4a`, seen in S-01); Straw's FFmpeg step handles the container. Format selection skips audio formats whose id contains `drc` and audio with more than 2 channels.
 
 A single video URL's info call returns the full formats. For a list, `--flat-playlist` returns the entries without formats; each entry is resolved again when its task starts.
 
@@ -1819,7 +1853,7 @@ Checked top to bottom on the engine's stderr (case-insensitive); the first match
 | 5 | `not available in your country`, `geo restricted`, `geo-restricted`, `blocked it in your country` | E04 |
 | 6 | `http error 429`, `too many requests`, `confirm you're not a bot` | E09 |
 | 7 | `no space left on device`, `errno 28` | E06 |
-| 8 | `unable to download webpage` with `getaddrinfo` / `name or service not known` / `network is unreachable`, `connection reset`, `timed out` | E05 |
+| 8 | `unable to download webpage` with `getaddrinfo` / `name or service not known` / `network is unreachable`, `no address associated with hostname`, `[errno 7]`, `connection reset`, `timed out` | E05 |
 | 9 | `video unavailable`, `has been removed`, `does not exist`, `http error 404`, `http error 410` | E07 |
 | 10 | `unsupported url`, `no video formats found`, `no media found` | E01 |
 | 11 | anything else | E99 |
@@ -1838,7 +1872,7 @@ All commands start with `-hide_banner -y -nostdin` and set `-metadata title=<tit
 | `convertAudio` COPY_M4A | Same as AAC 128 with `-c:a copy` (cover-art remux only) |
 | `remux` | `-i s [-i thumb.jpg] [-i subs…] -map 0 [cover and subtitle maps as merge] -c copy` |
 
-The exact cover-art flags for MP4 are confirmed in ⚠ S-02.
+MP4 cover art: `-map <thumb> -c:v copy -disposition:v:1 attached_pic` (confirmed in S-02).
 
 ### 8.8 Output target choice (`OutputTargetFactory.create`)
 
@@ -1846,7 +1880,7 @@ The exact cover-art flags for MP4 are confirmed in ⚠ S-02.
 | --- | --- |
 | Custom folder set and permission valid | `CopyOnFinalize` to a SAF document |
 | Custom folder set, permission lost | Default folder (rows below) and the user is told (SRS-STO-03) |
-| API 30+ | `MediaStoreDirect` (⚠ S-04; fallback `CopyOnFinalize` to the MediaStore item) |
+| API 30+ | `MediaStoreDirect` (S-04; open the item once before FFmpeg writes) |
 | API 29 | `CopyOnFinalize` to a pending MediaStore item |
 | API 26–28 | `LegacyFile` in the public folder, then media scanner |
 
@@ -1957,7 +1991,7 @@ sequenceDiagram
 - Permissions exactly as SRS 3.5.
 - `<application android:name=".StrawApplication" android:networkSecurityConfig="@xml/network_security_config" android:dataExtractionRules="@xml/data_extraction_rules" android:fullBackupContent="@xml/backup_rules" android:extractNativeLibs="true">`. `extractNativeLibs` is required by youtubedl-android to run its binaries.
 - `MainActivity`: `launchMode="singleTop"`, launcher intent filter.
-- `ShareActivity`: `theme="@style/Theme.Straw.Translucent"`, `taskAffinity=""`, `excludeFromRecents="true"`, `launchMode="singleTask"`, intent filter `ACTION_SEND` + `text/plain` (SRS-SW-01).
+- `ShareActivity`: `theme="@style/Theme.Straw.Translucent"`, `taskAffinity=""`, `excludeFromRecents="true"`, `launchMode="singleTask"`, intent filter `ACTION_SEND` + `text/plain` (SRS-SW-01). It spawns its engine with `DartEntrypoint(bundlePath, "package:straw/share_main.dart", "shareMain")` (a name alone is only looked up in `main.dart`) and `setAutomaticallyRegisterPlugins(false)`, registering only Drift/sqlite, path_provider and Pigeon, so `libmpv` and audio_service are not loaded (S-05). Its window background draws a native sheet placeholder so a cold open (3–4 s on a budget phone) shows something at once.
 - `<service android:name="androidx.work.impl.foreground.SystemForegroundService" android:foregroundServiceType="dataSync" tools:node="merge" />`.
 - `InstallResultReceiver` (not exported).
 - `FileProvider` is not needed: shared files are MediaStore or SAF URIs; on API 26–28 the file is shared through its MediaStore URI after scanning.
@@ -1966,7 +2000,7 @@ sequenceDiagram
 
 **Backup:** database files, `files/tasks/`, `cacheDir` and SharedPreferences `straw_native` are excluded (SRS-DATA-02).
 
-**Gradle:** `minSdk 26`, `targetSdk` latest stable, ABI splits `arm64-v8a`, `armeabi-v7a`, `x86_64`, R8 with keep rules for youtubedl-android and Pigeon classes.
+**Gradle:** `minSdk 26`, `targetSdk` latest stable, ABI splits `arm64-v8a`, `armeabi-v7a`, `x86_64`, R8 with keep rules for youtubedl-android and Pigeon classes. `packaging.jniLibs.useLegacyPackaging = true` (the Gradle form of `extractNativeLibs`) and `keepDebugSymbols += "**/*.zip.so"`: youtubedl-android ships zip archives named `lib*.zip.so`, which `llvm-strip` cannot read.
 
 ## 11. Build and release
 
@@ -1980,6 +2014,7 @@ sequenceDiagram
 - Update APKs: HTTPS, SHA-256 against `SHA256SUMS.txt`, then Android's signature check (SRS-UPD-07, 09).
 - Engine updates: HTTPS and `SHA2-256SUMS` (SRS-ENG-04).
 - `HttpsClient` refuses http and redirects to hosts outside GitHub (SRS-COM-03).
+- `JsChallengeBridge` listens only on 127.0.0.1, needs a fresh random token per process, accepts only POST bodies to evaluate in an isolated V8 sandbox with no network or file access, and is not a network destination in the sense of SRS-COM.
 - Logs hold no full URLs of other tasks (SRS-ERR-03).
 
 ## 13. Testing
@@ -2012,17 +2047,20 @@ JSON fixtures (`android/app/src/test/resources/info/*.json`) are real yt-dlp out
 
 ## 14. Spikes
 
-Do these in a throw-away branch before building the parts that depend on them. Record the result here.
+Run on 2026-12-24 on the spike branch with a Xiaomi 23073RPBFG (Android 15, Snapdragon 680, arm64), Wi-Fi, profile builds, youtubedl-android 0.18.1, yt-dlp 2026.12.12. Test video: "Big Buck Bunny" (Blender Foundation, CC BY 3.0). The harness is `tool/spike.sh` and the debug-only `spike/` package on branch `spike/engine`.
 
-| ID | Question | Pass means | If it fails |
+| ID | Question | Result | What changed |
 | --- | --- | --- | --- |
-| S-01 | Can two yt-dlp processes run at once through youtubedl-android, each with `--load-info-json` and its own process id, and resume `.part` files after being destroyed? | Parallel parts work and resume | Run parts one after the other (as on low-RAM phones) |
-| S-02 | Can Straw run the bundled FFmpeg binary directly (path, `LD_LIBRARY_PATH`), with `libmp3lame`, `aac`, `mov_text` and MP4 cover art? | All commands in 8.7 succeed | Let yt-dlp merge and convert (`--merge-output-format mp4`, `-x --audio-format …`, `--embed-thumbnail`) in one call per task |
-| S-03 | Where does youtubedl-android keep yt-dlp, and can Straw replace it with a checksum-verified download? | Version changes after update; old one restored on failure | Use the library's own updater and verify the downloaded file against `SHA2-256SUMS` afterwards; roll back on mismatch |
-| S-04 | On API 30+, can FFmpeg write to the file path of Straw's own pending MediaStore item? | File plays after `IS_PENDING = 0` | `CopyOnFinalize` on all versions |
-| S-05 | Does a second engine from `FlutterEngineGroup` open the share sheet in under 1 s, and can both engines open the Drift database in WAL mode without lock errors? | Both true | Share engine reads settings through a native call and does not open Drift |
-| S-06 | Does the WorkManager foreground worker survive app swipe-away on Xiaomi and Samsung, and what happens at the Android 15 time limit? | Downloads continue; time-limit handling as in 8.3 | Document the phone-specific battery settings in the README and show a hint in Settings |
-| S-07 | Per-ABI release APK size with Python, FFmpeg and aria2c | Under 60 MB | Drop aria2c (direct links then use yt-dlp's downloader) |
+| S-01 | Two yt-dlp processes at once with `--load-info-json`, own process ids, resume after destroy? | **Pass.** Video and audio parts started within 2 ms of each other; the video process destroyed at 9.9 MB left `v.mp4.part`; the next run logged "Resuming download at byte 10424411" and finished. | Use a unique process id per call (ids are global to youtubedl-android); `--fixup never`; skip `drc` audio (8.5). |
+| S-02 | Run the bundled FFmpeg directly with `libmp3lame`, `aac`, `mov_text`, MP4 cover art? | **Pass.** All five commands in 8.7 exit 0 and play; MP4 cover art works with `-map 2 -c:v copy -disposition:v:1 attached_pic`. Encoders present: libmp3lame, aac, mov_text, mjpeg, libopus. | Paths and timings in 7.5. |
+| S-03 | Replace yt-dlp with a checksum-verified download? | **Pass.** 2025.11.12 → 2026.12.12 after SHA-256 check; a broken engine file is detected by `--version` and the backup restored. | 7.8: own updater with backup; `syncBundled()` because the library never replaces an existing engine file. |
+| S-04 | Can FFmpeg write to the path of Straw's own pending MediaStore item (API 30+)? | **Pass after a fix.** Writing straight to the `.pending-…` path fails (file not created yet, EEXIST, then access lost). After `openFileDescriptor(uri, "rw")` FFmpeg wrote 100.5 MB in 1.9 s and the file played after `IS_PENDING = 0`. | 7.6. |
+| S-05 | Share engine from `FlutterEngineGroup` in under 1 s; two engines on Drift WAL? | **Partial.** Warm (process alive): spawn 12 ms, first frame ~160 ms, 0.5–0.7 s in total, **pass**. Cold: first frame ~1.1 s after `onCreate` plus ~1.2 s process start, 3.1–4.4 s in total, **fail** on this budget phone. Drift: 2 × 300 concurrent transactions, 0 errors, with separate connections and with `shareAcrossIsolates`. | D-03 notes, section 10 (library-qualified entry point, manual plugin registration, native placeholder). Keep separate connections with WAL and `busy_timeout`. Measure cold open again on the reference phone with a release build. |
+| S-06 | Worker survives swipe-away on Xiaomi; Android 15 time limit? | **Pass** (Xiaomi, while charging). A 6-minute foreground worker finished after Straw's cards were swiped away from recents. With the limit set to 60 s (`device_config … data_sync_fgs_timeout_duration`), the worker stopped 60 s after Straw went to the background with stop reason −128, no crash, no reschedule. | 8.3 step 7, 7.2. Still to do: Samsung phone, and Xiaomi on battery with battery saver. |
+| S-07 | Per-ABI release APK under 60 MB? | **Fail.** arm64-v8a 66.6 MB, armeabi-v7a 59.0 MB, x86_64 70.4 MB. arm64 contents: FFmpeg bundle 33.8 MB, Python 13.4, libmpv (media_kit) 5.3, Flutter 5.1, aria2c 4.9, app code 1.3, SQLite 0.8. | Open decision (see PROGRESS.md): dropping aria2c alone is not enough. |
+| S-08 | (Added) Why do YouTube info calls take 45 s, and can it be fixed? | **Fixed.** yt-dlp spends ~34 s solving YouTube's JS challenge in QuickJS. Other player clients need the challenge too or give 360p only, and `--cache-dir` alone does not help (yt-dlp turns off its player cache). V8 through `androidx.javascriptengine`: 3.0 s, 0.44 s with the parsed-player cache; info call 10.9–12.6 s with 61 formats up to 2160p. | D-10, `JsChallengeBridge` (7.8), 8.5. |
+
+Other findings: the Wi-Fi used had flaky DNS (`[Errno 7] No address associated with hostname`, now in the E05 patterns), and YouTube sometimes answers "Sign in to confirm you're not a bot" (E09) even to a fresh engine.
 
 ## 15. Change log
 
@@ -2030,3 +2068,4 @@ Do these in a throw-away branch before building the parts that depend on them. R
 | --- | --- | --- |
 | 0.1 | 2026-12-24 | First version. |
 | 0.2 | 2026-12-24 | Flutter layer moved from Riverpod and go_router to GetX (D-09, 6.7–6.10); `showToast` added to the contract; clipboard detection off by default; English only; repository SHAJED99/straw. |
+| 0.3 | 2026-12-24 | Spike results (section 14). D-10: YouTube JS challenges in V8 (`JsChallengeBridge`, `strawv8` plugin, `androidx.javascriptengine`). yt-dlp gets `--cache-dir` (as an option) and `--fixup never` for parts. MediaStore item opened before FFmpeg writes. Own engine updater with backup and `syncBundled()`. Android 15 time-limit details and restart from `MainActivity.onResume`. Share engine entry point and plugin registration. Packaging flags. S-07 (APK size) open. |
