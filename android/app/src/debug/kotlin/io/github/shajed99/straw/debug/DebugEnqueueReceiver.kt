@@ -14,17 +14,69 @@ import io.github.shajed99.straw.pipeline.FormatResolver
 import io.github.shajed99.straw.pipeline.InfoFetcher
 import io.github.shajed99.straw.queue.QueueStarter
 import kotlinx.coroutines.launch
+import com.yausername.youtubedl_android.YoutubeDL
+import com.yausername.youtubedl_android.YoutubeDLRequest
+import java.io.File
 
 /**
  * Debug builds only: queues a task without Flutter, to test the native engine.
  *
  *   adb shell am broadcast -n io.github.shajed99.straw/.debug.DebugEnqueueReceiver \
- *       --es url https://example.com/v [--ei height 720] [--es audio mp3|m4a]
+ *       --es url https://example.com/v [--ei height 720] [--es audio mp3|m4a] [--es token <info token>]
+ *
+ * `token` is a cache token from the info mode below, as the share sheet would pass it.
  *
  * With `--es info <url> [--el timeout <ms>]` it fetches the info instead and logs the options and the plan (tag Straw).
+ * With `--es ytdlp 'arg|arg|…'` it runs yt-dlp with those arguments (split on '|', no common options,
+ * warnings shown) and logs every output line (tag StrawYtDlp).
+ * With `--el pause <id>` or `--el cancel <id>` it stops a running task as the app's buttons will;
+ * `--el resume <id>` puts a Paused or Failed task back in the queue.
+ * With `--ez update true` it updates yt-dlp through youtubedl-android's own updater (stable channel),
+ * to try a newer engine before EngineUpdater exists.
  */
 class DebugEnqueueReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
+        for (action in listOf("pause", "cancel")) {
+            val id = intent.getLongExtra(action, -1L).takeIf { it >= 0 } ?: continue
+            val ok = if (action == "pause") ServiceLocator.scheduler.pause(id) else ServiceLocator.scheduler.cancel(id)
+            Log.i(TAG, "debug: $action task $id → $ok")
+            return
+        }
+        intent.getLongExtra("resume", -1L).takeIf { it >= 0 }?.let { id ->
+            val pending = goAsync()
+            ServiceLocator.scope.launch {
+                try {
+                    val ok = ServiceLocator.tasks.transition(id, io.github.shajed99.straw.bridge.TaskStatus.QUEUED)
+                    Log.i(TAG, "debug: resume task $id → $ok")
+                    QueueStarter.ensureRunning(context.applicationContext)
+                } finally {
+                    pending.finish()
+                }
+            }
+            return
+        }
+        if (intent.getBooleanExtra("update", false)) {
+            val pending = goAsync()
+            ServiceLocator.scope.launch {
+                try {
+                    ServiceLocator.engineReady.await()
+                    val status = YoutubeDL.getInstance().updateYoutubeDL(context.applicationContext, YoutubeDL.UpdateChannel.STABLE)
+                    Log.i(RAW, "update: $status, now ${YoutubeDL.getInstance().version(context.applicationContext)}")
+                } catch (e: Exception) {
+                    Log.i(RAW, "update failed: $e")
+                } finally {
+                    pending.finish()
+                }
+            }
+            return
+        }
+        intent.getStringExtra("ytdlp")?.let { raw ->
+            val pending = goAsync()
+            ServiceLocator.scope.launch {
+                try { runRaw(raw.split('|').filter { it.isNotEmpty() }) } finally { pending.finish() }
+            }
+            return
+        }
         intent.getStringExtra("info")?.let { infoUrl ->
             val pending = goAsync()
             ServiceLocator.scope.launch {
@@ -45,6 +97,7 @@ class DebugEnqueueReceiver : BroadcastReceiver() {
             try {
                 val id = sl.tasks.insert(listOf(EnqueueRequest(
                     url = url, normalisedUrl = url, choice = choice, subtitleLangs = emptyList(),
+                    infoToken = intent.getStringExtra("token"),
                 ))).single()
                 Log.i(TAG, "debug: queued task $id for $url")
                 QueueStarter.ensureRunning(context.applicationContext)
@@ -81,7 +134,23 @@ class DebugEnqueueReceiver : BroadcastReceiver() {
         }
     }
 
+    private suspend fun runRaw(args: List<String>) {
+        ServiceLocator.engineReady.await()
+        val cache = File(ServiceLocator.app.cacheDir, "ytdlp").absolutePath
+        val request = YoutubeDLRequest(emptyList<String>()).addCommands(args).addOption("--cache-dir", cache)
+        val t0 = System.currentTimeMillis()
+        try {
+            val r = YoutubeDL.getInstance().execute(request, "debug-raw", false, null)
+            (r.out.lines() + r.err.lines()).filter { it.isNotBlank() }.forEach { Log.i(RAW, it.take(1000)) }
+            Log.i(RAW, "exit ${r.exitCode} after ${System.currentTimeMillis() - t0} ms")
+        } catch (e: Exception) {
+            (e.message ?: e.toString()).lines().forEach { Log.i(RAW, it.take(1000)) }
+            Log.i(RAW, "failed after ${System.currentTimeMillis() - t0} ms")
+        }
+    }
+
     private companion object {
+        const val RAW = "StrawYtDlp"
         const val TAG = "Straw"
     }
 }

@@ -1,5 +1,6 @@
 package io.github.shajed99.straw.core
 
+import android.app.ActivityManager
 import android.app.Application
 import android.content.Context
 import android.util.Log
@@ -10,17 +11,19 @@ import io.github.shajed99.straw.data.InfoCache
 import io.github.shajed99.straw.data.NativeDb
 import io.github.shajed99.straw.data.TaskEntity
 import io.github.shajed99.straw.data.TaskRepository
-import io.github.shajed99.straw.errors.ErrorCode
-import io.github.shajed99.straw.errors.StrawError
 import io.github.shajed99.straw.notify.Notifications
 import io.github.shajed99.straw.pipeline.InfoFetcher
+import io.github.shajed99.straw.pipeline.PartDownloader
+import io.github.shajed99.straw.pipeline.Processor
+import io.github.shajed99.straw.pipeline.TaskRunner
 import io.github.shajed99.straw.pipeline.YtDlpRunner
 import io.github.shajed99.straw.queue.NetworkMonitor
 import io.github.shajed99.straw.queue.QueueStarter
 import io.github.shajed99.straw.queue.TaskEventBus
-import io.github.shajed99.straw.queue.TaskOutcome
 import io.github.shajed99.straw.queue.TaskRun
 import io.github.shajed99.straw.queue.TaskScheduler
+import io.github.shajed99.straw.storage.OutputTargetFactory
+import io.github.shajed99.straw.storage.WorkDirs
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
@@ -31,7 +34,7 @@ import java.io.File
 
 /**
  * Manual wiring for the native layer (SDD 7.2, D-09). Singletons are added here as
- * their classes are built: the pipeline and engine come later in Phase 3.
+ * their classes are built.
  */
 object ServiceLocator {
     private const val TAG = "Straw"
@@ -56,6 +59,18 @@ object ServiceLocator {
     lateinit var ytdlp: YtDlpRunner
         private set
     lateinit var info: InfoFetcher
+        private set
+    lateinit var downloader: PartDownloader
+        private set
+    lateinit var targets: OutputTargetFactory
+        private set
+    lateinit var workDirs: WorkDirs
+        private set
+    lateinit var thumbsDir: File
+        private set
+    val processor = Processor()
+    /** SRS-DL-21: parts one after the other on low-RAM phones. */
+    var lowRam = false
         private set
     val clock: Clock = Clock.SYSTEM
     val dispatchers = AppDispatchers()
@@ -83,11 +98,16 @@ object ServiceLocator {
         tasks = TaskRepository(db.tasks(), bus, clock)
         network = NetworkMonitor(app)
         notifications = Notifications(app).also { it.createChannels() }
-        scheduler = TaskScheduler(tasks, config.changes, network.state, ::runnerFor, notifications)
+        lowRam = (app.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager).isLowRamDevice
+        workDirs = WorkDirs(File(app.filesDir, "tasks"))
+        thumbsDir = File(app.filesDir, "thumbs")
+        targets = OutputTargetFactory(app, config)
+        scheduler = TaskScheduler(tasks, config.changes, network.state, ::runnerFor, notifications, ::cleanUpCancelled)
         infoCache = InfoCache(File(app.cacheDir, "info"), clock)
         // JsChallengeBridge.ytDlpArgs() joins extraArgs with the engine work (D-10).
         ytdlp = YtDlpRunner(engineReady, File(app.cacheDir, "ytdlp"))
         info = InfoFetcher(ytdlp, infoCache)
+        downloader = PartDownloader(ytdlp)
 
         scope.launch {
             try {
@@ -114,8 +134,12 @@ object ServiceLocator {
         }
     }
 
-    /** Until the pipeline exists (Phase 3), every task fails cleanly with E99. */
-    private fun runnerFor(task: TaskEntity): TaskRun = TaskRun {
-        TaskOutcome.Failed(StrawError(ErrorCode.E99, "The download pipeline is not built yet"))
+    private fun runnerFor(task: TaskEntity): TaskRun =
+        TaskRunner(task, tasks, info, downloader, processor, targets, workDirs, thumbsDir, lowRam)
+
+    /** Cancel: the work dir and any half-saved file go within 5 s (SRS-DL-12). */
+    private suspend fun cleanUpCancelled(id: Long) {
+        tasks.get(id)?.outputUri?.let { targets.discard(it) }
+        workDirs.delete(id)
     }
 }

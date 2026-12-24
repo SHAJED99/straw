@@ -1,0 +1,157 @@
+package io.github.shajed99.straw.pipeline
+
+import android.util.Log
+import io.github.shajed99.straw.bridge.FormatChoice
+import io.github.shajed99.straw.bridge.TaskStage
+import io.github.shajed99.straw.bridge.TaskStatus
+import io.github.shajed99.straw.data.Progress
+import io.github.shajed99.straw.data.TaskEntity
+import io.github.shajed99.straw.data.TaskRepository
+import io.github.shajed99.straw.errors.ErrorMapper
+import io.github.shajed99.straw.errors.StrawError
+import io.github.shajed99.straw.media.ThumbnailSaver
+import io.github.shajed99.straw.queue.RetryPolicy
+import io.github.shajed99.straw.queue.TaskOutcome
+import io.github.shajed99.straw.queue.TaskRun
+import io.github.shajed99.straw.storage.OutputTarget
+import io.github.shajed99.straw.storage.OutputTargetFactory
+import io.github.shajed99.straw.storage.WorkDirs
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
+import java.io.File
+
+/**
+ * One run of one task (SDD 8.2). The scheduler has already moved it to DOWNLOADING/PREPARING,
+ * and stores the outcome. Throws CancellationException on pause, cancel, network loss or a
+ * system stop; the work dir stays so the next run resumes.
+ */
+class TaskRunner(
+    private val task: TaskEntity,
+    private val repo: TaskRepository,
+    private val info: InfoFetcher,
+    private val downloader: PartDownloader,
+    private val processor: Processor,
+    private val targets: OutputTargetFactory,
+    private val workDirs: WorkDirs,
+    private val thumbsDir: File,
+    private val lowRam: Boolean,
+    private val av1InMp4: () -> Boolean = { false },
+) : TaskRun {
+
+    override suspend fun run(): TaskOutcome = try {
+        runSteps()
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: StrawError) {
+        TaskOutcome.Failed(e)
+    } catch (t: Throwable) {
+        Log.e(TAG, "task ${task.id} failed", t)
+        TaskOutcome.Failed(ErrorMapper.fromThrowable(t))
+    }
+
+    private suspend fun runSteps(): TaskOutcome.Completed {
+        val id = task.id
+        val workDir = workDirs.of(id).apply { mkdirs() }
+
+        // A run that died while saving left a pending item; drop it so the name is free again.
+        task.outputUri?.let {
+            targets.discard(it)
+            repo.clearOutput(id)
+        }
+
+        val (ytInfo, infoJson) = info.forTask(task)
+        val choice = FormatChoice(task.kind, task.maxHeight?.toLong(), task.audioFormat)
+        val langs = task.subtitleLangs.split(',').filter { it.isNotBlank() }
+        val plan = FormatResolver.plan(ytInfo, choice, langs, av1InMp4())
+        repo.setPlan(id, plan, ytInfo.title, ytInfo.thumbnail, ytInfo.duration?.toLong())
+        Log.i(TAG, "task $id: ${plan.label}, parts ${plan.parts.joinToString { "${it.role.stem}=${it.formatId}" }}")
+
+        SpaceChecker.check(plan, workDir, null)
+
+        val parts = downloadWithRetries(plan, infoJson, workDir)
+
+        val file = if (plan.needsProcessing) {
+            val stage = if (plan.processing is Processing.ConvertAudio) TaskStage.CONVERTING else TaskStage.MERGING
+            repo.transition(id, TaskStatus.PROCESSING, stage)
+            processor.process(plan, parts, workDir) { }
+        } else {
+            parts.media.values.single()
+        }
+
+        val thumbPath = parts.thumbnail?.let { src ->
+            val out = File(thumbsDir, "$id.jpg")
+            runCatching { ThumbnailSaver.toJpeg(src, out) }
+                .onFailure { Log.w(TAG, "task $id: thumbnail skipped: ${it.message}") }
+                .map { out.absolutePath }.getOrNull()
+        }
+        if (parts.subtitles.isNotEmpty()) {
+            // SRS-STO-05 lands with SubtitleConverter in the media step.
+            Log.i(TAG, "task $id: subtitles ${parts.subtitles.keys} not saved yet")
+        }
+
+        val title = repo.get(id)?.title ?: ytInfo.title
+        val target = targets.create(task.kind, title, ytInfo.id.ifEmpty { "video-$id" }, plan.outputExt, plan.outputMime)
+        repo.setOutput(id, target)
+        repo.setStage(id, TaskStage.SAVING)
+        val saved = commitOrAbort(target, file)
+
+        workDirs.delete(id)
+        return TaskOutcome.Completed(saved, thumbPath)
+    }
+
+    /** Network errors (E05) are retried after 5 s, 30 s and 2 min (SRS-DL-07). */
+    private suspend fun downloadWithRetries(plan: DownloadPlan, infoJson: File, workDir: File): DownloadedParts {
+        var attempt = task.attempt
+        repo.setStage(task.id, TaskStage.DOWNLOADING)
+        while (true) {
+            try {
+                return downloadOnce(plan, infoJson, workDir)
+            } catch (e: StrawError) {
+                val wait = if (RetryPolicy.isRetryable(e.code)) RetryPolicy.delayFor(attempt) else null
+                if (wait == null) throw e
+                attempt++
+                Log.i(TAG, "task ${task.id}: ${e.message}; retry $attempt in $wait s")
+                repo.setAttempt(task.id, attempt)
+                repo.setStage(task.id, TaskStage.WAITING_TO_RETRY)
+                delay(wait * 1000)
+                repo.setStage(task.id, TaskStage.DOWNLOADING)
+            }
+        }
+    }
+
+    /** yt-dlp reports on its own thread; a conflated flow hands the latest value to the repository. */
+    private suspend fun downloadOnce(plan: DownloadPlan, infoJson: File, workDir: File): DownloadedParts =
+        coroutineScope {
+            val latest = MutableStateFlow<Progress?>(null)
+            val writer = launch { latest.filterNotNull().collect { repo.progress(task.id, it) } }
+            val parts = try {
+                downloader.download(plan, infoJson, workDir, lowRam) { latest.value = it }
+            } finally {
+                writer.cancel()
+            }
+            // The writer may not have seen the final value; status changes copy it into the row.
+            latest.value?.let { repo.progress(task.id, it) }
+            parts
+        }
+
+    /** Any failure or stop after the target exists deletes the half-written item. */
+    private suspend fun commitOrAbort(target: OutputTarget, file: File) = try {
+        target.commit(file) { }
+    } catch (t: Throwable) {
+        withContext(NonCancellable) {
+            target.abort()
+            repo.clearOutput(task.id)
+        }
+        throw t
+    }
+
+    private companion object {
+        const val TAG = "Straw"
+    }
+}

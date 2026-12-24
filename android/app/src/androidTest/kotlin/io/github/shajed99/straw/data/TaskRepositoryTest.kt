@@ -166,4 +166,33 @@ class TaskRepositoryTest {
         assertFalse(repo.hasWork())
         assertNotNull(repo.visible())
     }
+
+    @Test fun planAndOutputAreStored() = runTest {
+        val id = repo.insert(listOf(req("p"))).single()
+        val plan = io.github.shajed99.straw.pipeline.DownloadPlan(
+            listOf(io.github.shajed99.straw.pipeline.PartSpec(io.github.shajed99.straw.pipeline.PartRole.SINGLE, "18", "mp4", 5000)),
+            io.github.shajed99.straw.pipeline.Processing.None, "mp4", "video/mp4", MediaKind.VIDEO,
+            emptyList(), 5000, false, "360p · H.264 · MP4",
+        )
+        repo.setPlan(id, plan, title = null, thumbnailUrl = "https://i/t.jpg", durationSec = 61)
+        repo.get(id)!!.let {
+            assertEquals("t-p", it.title)                 // null keeps the shared title
+            assertEquals("https://i/t.jpg", it.thumbnailUrl)
+            assertEquals(61L, it.durationSec)
+            assertEquals(5000L, it.estimatedBytes)
+            assertEquals(5000L, it.totalBytes)
+            assertEquals("360p · H.264 · MP4", it.formatLabel)
+        }
+        val ctx = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val target = io.github.shajed99.straw.storage.OutputTarget.LegacyFile(
+            ctx, java.io.File("/x/.a.mp4.part"), java.io.File("/x/a.mp4"), "video/mp4",
+        )
+        repo.setOutput(id, target)
+        repo.get(id)!!.let {
+            assertEquals("/x/.a.mp4.part", it.outputUri)
+            assertEquals("a.mp4", it.outputName)
+        }
+        repo.clearOutput(id)
+        assertNull(repo.get(id)!!.outputUri)
+    }
 }

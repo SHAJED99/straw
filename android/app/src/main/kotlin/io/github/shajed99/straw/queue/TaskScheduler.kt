@@ -36,6 +36,8 @@ class TaskScheduler(
     private val network: StateFlow<NetworkMonitor.State>,
     private val runnerFactory: (TaskEntity) -> TaskRun,
     private val notifier: TaskNotifier,
+    /** Runs after a running task is cancelled: deletes its work dir and leftovers (SRS-DL-12). */
+    private val onCancelled: suspend (Long) -> Unit = {},
 ) {
     sealed interface IdleReason {
         data object Empty : IdleReason
@@ -163,7 +165,10 @@ class TaskScheduler(
             val reason = synchronized(lock) { stops[t.id] } ?: Stop.SYSTEM
             withContext(NonCancellable) {
                 repo.transition(t.id, reason.next)
-                if (reason == Stop.CANCEL) notifier.cancelTask(t.id)
+                if (reason == Stop.CANCEL) {
+                    notifier.cancelTask(t.id)
+                    runCatching { onCancelled(t.id) }.onFailure { Log.w(TAG, "task ${t.id}: cleanup failed", it) }
+                }
             }
             throw e
         } catch (e: Throwable) {

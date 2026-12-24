@@ -4,7 +4,7 @@ Last updated: 2026-12-24
 
 The work plan for v1.0 is a tree of phases, done top to bottom; each phase depends on the ones above it. Section numbers (§) point to [SDD.md](SDD.md); FR numbers point to [BRD.md](BRD.md).
 
-**Now:** Phase 3 (native download engine): the pipeline's download half: PartDownloader, ProgressParser, SpaceChecker, then TaskRunner.
+**Now:** Phase 3 (native download engine): the media step (merge, MP3/M4A conversion, subtitles), then the engine update and the V8 challenge solver, which YouTube now needs.
 
 Legend: `[x]` done · `[ ]` not started · *(Should)* may slip to v1.1
 
@@ -44,21 +44,32 @@ Legend: `[x]` done · `[ ]` not started · *(Should)* may slip to v1.1
 - [x] Queue: TaskRepository, TaskStateMachine, RetryPolicy, NetworkMonitor, plus TaskEventBus, ProgressThrottle, ErrorCode and StrawError (§7.4, §7.7)
   - [x] Tests: 13 JVM unit tests; `TaskRepositoryTest` 8 of 8 on the phone; recovery to Queued runs at start-up
   - [x] `complete` (with FinalFile)
-  - [ ] `setPlan`, `setOutput`: added with the pipeline, once DownloadPlan and OutputTarget exist
+  - [x] `setPlan`, `setOutput`, `clearOutput`
 - [x] Worker: DownloadWorker (foreground `dataSync`), TaskScheduler, QueueStarter; the queue starts only after `recoverAfterProcessStart` has run
   - [x] `TaskSchedulerTest` 7 of 7 on the phone (parallel limit, FIFO, pause, cancel, network loss, Wi-Fi only, system stop, work added while running)
   - [x] On the phone with a debug enqueue receiver: with Straw on screen the worker gets the foreground service; from the background Android 15 refuses it and the worker runs as a plain job
-  - [ ] Until the pipeline exists, every task fails with E99 ("pipeline not built yet")
-- [ ] Pipeline: InfoFetcher → FormatResolver → PartDownloader → Processor → SpaceChecker → TaskRunner (§7.5, §8)
+  - [x] Real tasks run through TaskRunner (the E99 placeholder is gone); cancel deletes the work dir
+- [x] Pipeline: InfoFetcher → FormatResolver → PartDownloader → Processor → SpaceChecker → TaskRunner (§7.5, §8)
   - [x] YtInfo, DownloadPlan, FormatResolver, YtDlpArgs, YtDlpRunner, InfoCache, InfoFetcher; 33 new JVM tests (46 in all)
   - [x] On the phone: YouTube info in 11–23 s (V8 solver not yet wired), options and plans as designed; a direct MP4 link in 6 s with aria2c; the 30 s timeout kills yt-dlp
-  - [ ] PartDownloader, ProgressParser, SpaceChecker, Processor, TaskRunner
-- [ ] Media step: bring the S-09 `media/` classes and `libstrawmedia.so` (LAME, Opus) to main; add MuxerSupport, SubtitleConverter, ThumbnailSaver (§7.5, §8.7)
+  - [x] PartDownloader, ProgressParser, SpaceChecker, TaskRunner; Processor for files that need no processing (the rest is the media step); 15 new JVM tests (61 in all)
+  - [x] On the phone: a direct MP4 lands in Movies/Straw; a YouTube M4A lands in Music/Straw with its thumbnail; pause keeps the parts and resume continues from 33 MB; a 720p merge downloads both parts and stops with E10 (media step not built), and Retry reuses the parts in 2 s; cancel deletes the work dir
+  - [x] Phone tests: 21 of 21 pass, three runs in a row (`TaskRepositoryTest` gained `setPlan`/`setOutput`). One earlier run reported failures whose report was lost; they did not come back
+- [ ] Media step: bring the S-09 `media/` classes and `libstrawmedia.so` (LAME, Opus) to main; add MuxerSupport, SubtitleConverter (§7.5, §8.7)
+  - [x] ThumbnailSaver (JPEG, longest side 1280 px)
+  - [ ] Save subtitles beside the file (SRS-STO-05); they are downloaded but not saved yet
+  - [ ] YouTube M4A (format 140) is saved as yt-dlp's DASH M4A: check it plays in common players, rewrap if not
   - [ ] Check HLS rewrap (MPEG-TS → MP4), the MuxerSupport probe on Android 8–13, and `.srt` files beside videos in MediaStore
 - [ ] Storage: OutputTarget (MediaStoreItem, LegacyFile, SafDocument), FileNamer, cleanup (§7.6)
+  - [x] OutputTarget (all three), OutputTargetFactory, FileNamer, MediaStoreGateway, WorkDirs; WRITE/READ_EXTERNAL_STORAGE up to API 28
+  - [ ] PendingCleanup at start-up (leftover pending items and work dirs of failed or removed tasks)
+  - [ ] Check LegacyFile on Android 8–9 and SafDocument with a custom folder
+  - [ ] Tell the user when a lost custom-folder permission falls back to the default folder (SRS-STO-03)
 - [x] Errors: ErrorMapper maps engine errors to E01–E11 and E99 (§7.7), with stderr samples in tests
   - [ ] Grow the samples as real messages are seen
 - [ ] Engine update: EngineManager, EngineUpdater for yt-dlp, FR-10 (§7.8)
+  - [ ] **Needed for YouTube:** the bundled yt-dlp 2025.11.12 gets HTTP 403 on YouTube media; 2026.12.12 works
+  - [ ] JsChallengeBridge (V8, D-10): with QuickJS the new yt-dlp needs 48 s for YouTube info on screen and over 90 s in the background
 - [ ] Bridge: StrawHostApi implementation, ShareActivity, event stream (§7.9)
 - [ ] Notifications: progress, done, failed, time limit (§7.10)
   - [x] Channels, summary "Downloading x of y", done, failed, time limit
@@ -112,3 +123,5 @@ Legend: `[x]` done · `[ ]` not started · *(Should)* may slip to v1.1
 | 2026-12-24 | Phase 3 queue classes built: TaskRepository (one lock for every status change, progress throttled to 2 events a second and a database write every 5 s), state machine, retry policy, network monitor, event bus. INTERNET and ACCESS_NETWORK_STATE added to the manifest. 13 JVM tests and 13 phone tests pass. |
 | 2026-12-24 | Phase 3 worker built: TaskScheduler (stop reasons decide the next status; `offer()` stops piling workers onto the chain), DownloadWorker, QueueStarter, Notifications (channels, summary, done, failed, time limit), `MainActivity.onResume` restart, a debug-only enqueue receiver. 20 phone tests pass. Measured: a foreground start from the background is refused on Android 15, so the worker falls back to a plain job. |
 | 2026-12-24 | Pipeline first part built: format resolver, yt-dlp argument builder and runner, info cache and fetcher, ErrorMapper. On the phone, YouTube info takes 11–23 s and resolves as designed. Fixed: the timeout waited for yt-dlp to exit (46 s) instead of killing it; YouTube offered ~150 auto-translated subtitle languages, now only the original. |
+| 2026-12-24 | Pipeline download half and storage built: tasks now download for real. Direct MP4 and YouTube M4A files land in Movies/Straw and Music/Straw with thumbnails; pause, resume, retry and cancel behave as designed; merges stop with E10 until the media step. Found: YouTube refuses the bundled yt-dlp (HTTP 403); a current yt-dlp works but needs the V8 solver to be fast enough. Fixed on the phone: a 0-byte flash on resume and a lost final progress value. |
+| 2026-12-24 | Phone tests for the download half: 21 of 21 pass, three runs in a row. Gradle's install gives up before the Xiaomi's on-screen prompt is answered; installing with adb and running `am instrument` works. |

@@ -1,6 +1,6 @@
 # Straw — Software Design Document
 
-Dec 24, 2026 · Version 0.7 (draft)
+Dec 24, 2026 · Version 0.8 (draft)
 
 ## 1. Introduction
 
@@ -1272,8 +1272,11 @@ class TaskRepository(private val dao: TaskDao, private val bus: TaskEventBus, pr
     /** Emits through ProgressThrottle (≤ 1 per 500 ms); persists at most every 5 s. Ignored unless running. */
     suspend fun progress(id: Long, p: Progress)
     fun liveProgress(id: Long): Progress?                               // speed and ETA for snapshots
-    suspend fun setPlan(id: Long, plan: DownloadPlan, title: String?, thumbnailUrl: String?)
+    /** Title, thumbnail and duration are kept when null; stores estimatedBytes (and totalBytes if unknown) and the label. */
+    suspend fun setPlan(id: Long, plan: DownloadPlan, title: String?, thumbnailUrl: String?, durationSec: Long?)
+    /** Stores target.location, displayName and mime, so a later run can discard a leftover. */
     suspend fun setOutput(id: Long, target: OutputTarget)
+    suspend fun clearOutput(id: Long)                                   // after abort or discard
     suspend fun complete(id: Long, result: FinalFile, thumbnailPath: String?)
     suspend fun visible(): List<TaskEntity>
     suspend fun takeCompleted(): List<TaskEntity>
@@ -1528,18 +1531,21 @@ object ProgressParser {
     /** Parses '[straw] <downloaded>/<total>/<estimate>/<speed>/<eta>' ('NA' allowed). Null for other lines. */
     fun parse(line: String): PartProgress?
 }
-data class PartProgress(val downloaded: Long, val total: Long?, val speedBps: Long?, val etaSec: Long?)
+data class PartProgress(val downloaded: Long, val total: Long?, val speedBps: Long?, val etaSec: Long?)  // total = exact, else estimate
+internal fun sumProgress(parts: List<PartSpec>, latest: Map<PartRole, PartProgress>): Progress     // 8.2 rule
 
 // pipeline/PartDownloader.kt (SRS-DL-05, 16, 17, 21)
-class PartDownloader(private val ytdl: YoutubeDL) {
-    /** Runs one yt-dlp process per part (in parallel unless lowRam) plus one extras process.
-     *  Reports summed progress. Resumes from existing .part files. Process ids are
-     *  '<taskId>-<role>' so pause/cancel can destroy them. Returns role → downloaded file. */
+// Runs through YtDlpRunner, so cancelling the caller (pause, cancel, network, system) kills the
+// processes; no stop() is needed.
+class PartDownloader(private val ytdlp: YtDlpRunner) {
+    /** One yt-dlp process per part (in parallel unless lowRam) plus one extras process, which never
+     *  fails the task ('extra.done' marks it finished). A part whose finished '<stem>.<ext>' is in the
+     *  work dir is skipped; yt-dlp's --continue resumes '.part' files. Reports summed progress from
+     *  yt-dlp's thread, never before a part has spoken. Returns role → downloaded file. */
     suspend fun download(
-        taskId: Long, plan: DownloadPlan, infoJson: File, workDir: File, lowRam: Boolean,
+        plan: DownloadPlan, infoJson: File, workDir: File, lowRam: Boolean,
         onProgress: (Progress) -> Unit,
     ): DownloadedParts
-    fun stop(taskId: Long)              // YoutubeDL.destroyProcessById for each process of the task
 }
 data class DownloadedParts(val media: Map<PartRole, File>, val thumbnail: File?, val subtitles: Map<String, File>)
 
@@ -1607,7 +1613,8 @@ object ThumbnailSaver {
     fun toJpeg(input: File, out: File)
 }
 
-// pipeline/Processor.kt (8.7)
+// pipeline/Processor.kt (8.7). As built so far: Processing.None only; the other rows throw E10
+// until the media classes arrive from spike/engine.
 class Processor(private val muxerSupport: MuxerSupport) {
     /** Applies plan.processing and returns the finished file in workDir ('out.<ext>', or the
      *  single part itself for Processing.None). Deletes the parts it consumed once the output is
@@ -1621,6 +1628,7 @@ class Processor(private val muxerSupport: MuxerSupport) {
 object SpaceChecker {
     /** Free bytes at the work dir and at the target volume. Throws StrawError(E06, requiredBytes = shortfall). */
     fun check(plan: DownloadPlan, workDir: File, targetVolume: File?)
+    internal fun shortfall(plan: DownloadPlan, alreadyInWorkDir: Long, workFree: Long, targetFree: Long?): Long?  // pure
 }
 
 // pipeline/TaskRunner.kt — one run of one task, steps in 8.2
@@ -1631,7 +1639,10 @@ class TaskRunner(
     private val downloader: PartDownloader,
     private val processor: Processor,
     private val targets: OutputTargetFactory,
-    private val device: DeviceInfoProvider,
+    private val workDirs: WorkDirs,
+    private val thumbsDir: File,                    // filesDir/thumbs
+    private val lowRam: Boolean,                    // ActivityManager.isLowRamDevice, read once at start-up
+    private val av1InMp4: () -> Boolean = { false },  // MuxerSupport.mp4Accepts("av01") once it exists
 ): TaskRun {
     /** Throws CancellationException on pause, cancel or system stop. */
     override suspend fun run(): TaskOutcome
@@ -1647,6 +1658,7 @@ class TaskRunner(
 sealed interface OutputTarget {
     val displayName: String
     val mime: String
+    val location: String                // URI or path; what setOutput stores
     /** Copies [file] in, then makes it visible (IS_PENDING = 0, rename, or nothing for SAF). */
     suspend fun commit(file: File, onPercent: (Double) -> Unit): FinalFile
     /** Deletes whatever was created (pending item, hidden file, SAF document). */
@@ -1656,17 +1668,22 @@ sealed interface OutputTarget {
      *  contentResolver.openFileDescriptor(uri, "w"). */
     class MediaStoreItem(val uri: Uri, ...) : OutputTarget
     /** API 26–28, default folder: hidden '.<name>.part' in Movies/Straw or Music/Straw, renamed, then scanned. */
-    class LegacyFile(val partFile: File, val finalFile: File, ...) : OutputTarget
-    /** Custom folder: a SAF document created in the chosen tree. */
+    class LegacyFile(val partFile: File, val finalFile: File, ...) : OutputTarget   // URI from the scan, else file://
+    /** Custom folder: a SAF document created in the chosen tree. The provider renames on a clash. */
     class SafDocument(val uri: Uri, ...) : OutputTarget
 }
 data class FinalFile(val uri: String, val displayName: String, val mime: String, val sizeBytes: Long)
 
-class OutputTargetFactory(private val ctx: Context, private val config: ConfigStore, private val namer: FileNamer) {
-    /** Picks the target type for this phone, kind and folder setting. If a SAF permission is lost,
-     *  falls back to the default folder and sets folderFallback = true (SRS-STO-03). */
-    suspend fun create(taskId: Long, kind: MediaKind, title: String, id: String, ext: String, mime: String): OutputTarget
+class OutputTargetFactory(private val ctx: Context, private val config: ConfigStore) {
+    /** Picks the target type for this phone, kind and folder setting (8.8). If a SAF permission is lost,
+     *  falls back to the default folder (SRS-STO-03; telling the user comes with the bridge). */
+    suspend fun create(kind: MediaKind, title: String?, id: String, ext: String, mime: String): OutputTarget
+    /** Deletes what an interrupted run left at a stored location (pending item, SAF document, '.part' file). */
+    suspend fun discard(location: String)
 }
+
+// storage/WorkDirs.kt — filesDir/tasks/<taskId>/
+class WorkDirs(root: File) { fun of(taskId: Long): File; fun delete(taskId: Long): Boolean }
 
 // storage/FileNamer.kt (SRS-STO-04) — pure
 object FileNamer {
@@ -1679,7 +1696,8 @@ object FileNamer {
 // storage/MediaStoreGateway.kt
 class MediaStoreGateway(private val resolver: ContentResolver) {
     fun insertPending(kind: MediaKind, displayName: String, mime: String): Uri   // RELATIVE_PATH Movies/Straw | Music/Straw
-    fun publish(uri: Uri, sizeBytes: Long)                                        // IS_PENDING = 0
+    fun displayName(uri: Uri): String?                                            // MediaStore renames on a clash
+    fun publish(uri: Uri)                                                         // IS_PENDING = 0
     fun delete(uri: Uri): Boolean
     fun nameExists(kind: MediaKind, displayName: String): Boolean
     fun ownPendingItems(): List<Uri>                                              // API 30+, QUERY_ARG_MATCH_PENDING
@@ -1923,7 +1941,12 @@ Rules:
 - Progress: `downloaded = Σ part downloaded`, `total = Σ part total` (null if any is unknown and no estimate exists), `speed = Σ speed`, `eta = (total − downloaded) / speed`.
 - On any failure after `setOutput`, call `target.abort()`. Parts stay until processing has finished (or until Cancel or Remove), so Retry does not download again when the parts are complete; a finished `out.<ext>` is reused by Retry.
 - Pause: stop processes, keep the work dir. Cancel: stop processes, `target.abort()`, delete the work dir within 5 s (SRS-DL-12).
-- Low-RAM phones (`DeviceInfo.isLowRam`): parts run one after the other (SRS-DL-21).
+- Low-RAM phones (`ActivityManager.isLowRamDevice`): parts run one after the other (SRS-DL-21).
+- A run starts by discarding `task.outputUri` if set: a run that died while saving left a pending item, and its name would push the new file to `(2)`.
+- Retry (`downloadWithRetries`): an E05 from the download waits `RetryPolicy.delayFor(attempt)` with stage WAITING_TO_RETRY, stores the attempt and tries again; other errors, or E05 with no retries left, fail the task.
+- Progress reaches the repository through a conflated flow (yt-dlp reports on its own thread); the last value is written after the download returns, so status changes copy the final bytes into the row.
+- Cancel cleanup runs in `TaskScheduler`'s `onCancelled` hook (`ServiceLocator.cleanUpCancelled`): discard `outputUri`, delete the work dir.
+- Subtitles (SRS-STO-05) wait for `SubtitleConverter`; until then they are downloaded but not saved.
 
 ### 8.3 Scheduler loop (`TaskScheduler.runUntilIdle`)
 
@@ -2023,7 +2046,7 @@ Name: `FileNamer.unique(FileNamer.sanitize(title, id), ext) { nameExists(it) }`.
 
 ### 8.10 Space check (`SpaceChecker.check`)
 
-`required = (plan.estimatedBytes ?: 0) × plan.spaceMultiplier` (2.1: the parts, then the processed file or the copy, never three at once, because `Processor` deletes the parts before the copy). Checked against `StatFs(workDir).availableBytes` and, if the target is on another volume (SAF on an SD card), against that volume for `estimatedBytes × 1.1`. With an unknown estimate the check passes and an ENOSPC during the download is mapped to E06.
+`required = (plan.estimatedBytes ?: 0) × plan.spaceMultiplier − bytes already in the work dir` (a resumed download has written them; 2.1: the parts, then the processed file or the copy, never three at once, because `Processor` deletes the parts before the copy). Checked against `StatFs(workDir).availableBytes` and, if the target is on another volume (SAF on an SD card), against that volume for `estimatedBytes × 1.1`. With an unknown estimate the check passes and an ENOSPC during the download is mapped to E06.
 
 ### 8.11 Update checks
 
@@ -2120,7 +2143,7 @@ sequenceDiagram
 - `ShareActivity`: `theme="@style/Theme.Straw.Translucent"`, `taskAffinity=""`, `excludeFromRecents="true"`, `launchMode="singleTask"`, intent filter `ACTION_SEND` + `text/plain` (SRS-SW-01). It spawns its engine with `DartEntrypoint(bundlePath, "package:straw/share_main.dart", "shareMain")` (a name alone is only looked up in `main.dart`) and `setAutomaticallyRegisterPlugins(false)`, registering only Drift/sqlite, path_provider and Pigeon, so `libmpv` and audio_service are not loaded (S-05). Its window background draws a native sheet placeholder so a cold open (3–4 s on a budget phone) shows something at once.
 - `<service android:name="androidx.work.impl.foreground.SystemForegroundService" android:foregroundServiceType="dataSync" tools:node="merge" />`.
 - `InstallResultReceiver` (not exported).
-- Debug builds only (`src/debug`): exported `DebugEnqueueReceiver`, which queues a task from adb (`am broadcast -n io.github.shajed99.straw/.debug.DebugEnqueueReceiver --es url <url> [--ei height 720] [--es audio mp3|m4a]`) to test the native engine without Flutter; with `--es info <url> [--el timeout <ms>]` it logs the fetched info, options and plans (tag `Straw`). Android blocks it while the app is force-stopped; open the app once first.
+- Debug builds only (`src/debug`): exported `DebugEnqueueReceiver`, which queues a task from adb (`am broadcast -n io.github.shajed99.straw/.debug.DebugEnqueueReceiver --es url <url> [--ei height 720] [--es audio mp3|m4a]`) to test the native engine without Flutter; `--es token <t>` passes an info cache token as the share sheet would. With `--es info <url> [--el timeout <ms>]` it logs the fetched info, options and plans (tag `Straw`); `--el pause|cancel|resume <id>` acts on a task; `--es ytdlp 'arg|arg'` runs yt-dlp with those arguments and logs its output (tag `StrawYtDlp`); `--ez update true` updates yt-dlp with youtubedl-android's own updater until `EngineUpdater` exists. Android blocks it while the app is force-stopped; open the app once first.
 - `FileProvider` is not needed: shared files are MediaStore or SAF URIs; on API 26–28 the file is shared through its MediaStore URI after scanning.
 
 **network_security_config.xml:** `cleartextTrafficPermitted="false"` for the base config (SRS-COM-01). Video sites served over plain HTTP are fetched by yt-dlp's Python stack, which this setting does not govern (SRS-COM-02).
@@ -2163,7 +2186,9 @@ sequenceDiagram
 | `YtDlpArgsTest.kt` | Kotlin unit | 8.5 |
 | `WebmAudioReaderTest.kt`, `SubtitleConverterTest.kt` | Kotlin unit, small fixture files | D-11 |
 | `ProcessorTest.kt` | Android instrumented, short fixture parts (H.264, VP9, AV1, AAC, Opus, HLS TS) | 8.7: each row produces a file MediaExtractor reads back with the right tracks and duration |
-| `ProgressParserTest.kt` | Kotlin unit | progress lines, NA values |
+| `ProgressParserTest.kt` | Kotlin unit | progress lines, NA values, summed progress (8.2) |
+| `SpaceCheckerTest.kt` | Kotlin unit | 8.10 |
+| `PartDownloaderFilesTest.kt` | Kotlin unit, temp folder | finished, partial and extra files in the work dir |
 | `ErrorMapperTest.kt` | Kotlin unit, stderr samples | SRS-ERR-01 |
 | `FileNamerTest.kt` | Kotlin unit | SRS-STO-04 |
 | `TaskStateMachineTest.kt` | Kotlin unit | SRS-DL-03 |
@@ -2203,3 +2228,4 @@ Other findings: the Wi-Fi used had flaky DNS (`[Errno 7] No address associated w
 | 0.5 | 2026-12-24 | 7.4 as built: `TaskRepository` lock, `setAttempt`, `liveProgress`, error and retry rules in `transition`; `ProgressThrottle` spec; `TaskStateMachine.terminal` and `running`; `NetworkMonitor` capability rules; `TaskEventBus` never suspends. |
 | 0.6 | 2026-12-24 | 7.4 worker as built: `TaskRun`/`TaskOutcome` and `TaskNotifier` interfaces; `TaskScheduler` takes config and network flows, has `offer()`, no `StoppedBySystem`; `DownloadWorker` runs as a plain job when the foreground service is refused (measured on Android 15); `QueueStarter` skips while a loop is accepting; `ServiceLocator.recovered`. `TaskRunner` implements `TaskRun`. Debug enqueue receiver (section 10). |
 | 0.7 | 2026-12-24 | Pipeline first part as built: `YtDlpRunner` (process killed on timeout or cancel); `InfoFetcher` takes the runner, task info timeout 90 s; `FormatResolver` takes `av1InMp4`; 8.1: audio language preference, no surround or DRC audio, progressive fallback, M4A HLS rewrap, MP3 from a progressive file, direct-link labels, YouTube `-orig` caption rule; 8.6: YouTube's "uploader has not made this video available in your country" is E04. YouTube info measured at 11–23 s without the V8 solver on the reference phone. |
+| 0.8 | 2026-12-24 | Pipeline download half as built: `ProgressParser` + `sumProgress`, `SpaceChecker` (bytes already in the work dir count), `PartDownloader` on `YtDlpRunner` (no `stop`), `Processor` (None only so far), `TaskRunner` constructor, `setPlan` with duration, `clearOutput`. Storage: `OutputTarget.location`, `OutputTargetFactory.create` without taskId and with `discard`, `WorkDirs`, `MediaStoreGateway.displayName`. `TaskScheduler` gets an `onCancelled` hook. 8.2 rules for leftovers, retries, progress and cancel. Measured: the bundled yt-dlp (2025.11.12) gets HTTP 403 on YouTube media; 2026.12.12 works but its info call takes 48 s in the foreground and over 90 s in the background with QuickJS, so YouTube needs `EngineUpdater` and `JsChallengeBridge` (D-10) before release. |

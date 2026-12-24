@@ -10,10 +10,12 @@ import io.github.shajed99.straw.core.RAW_ERROR_MAX_BYTES
 import io.github.shajed99.straw.core.cutUtf8
 import io.github.shajed99.straw.errors.ErrorCode
 import io.github.shajed99.straw.errors.StrawError
+import io.github.shajed99.straw.pipeline.DownloadPlan
 import io.github.shajed99.straw.queue.ProgressThrottle
 import io.github.shajed99.straw.queue.TaskEventBus
 import io.github.shajed99.straw.queue.TaskStateMachine
 import io.github.shajed99.straw.storage.FinalFile
+import io.github.shajed99.straw.storage.OutputTarget
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -173,6 +175,48 @@ class TaskRepository(
         mutex.withLock {
             val t = dao.get(id) ?: return
             dao.update(t.copy(attempt = attempt, updatedAtMs = clock.nowMs()))
+        }
+    }
+
+    /** Stores what the run resolved: title, thumbnail and duration (kept if null), size estimate and label. */
+    suspend fun setPlan(id: Long, plan: DownloadPlan, title: String?, thumbnailUrl: String?, durationSec: Long?) {
+        val updated = mutex.withLock {
+            val t = dao.get(id) ?: return
+            t.copy(
+                title = title ?: t.title,
+                thumbnailUrl = thumbnailUrl ?: t.thumbnailUrl,
+                durationSec = durationSec ?: t.durationSec,
+                estimatedBytes = plan.estimatedBytes,
+                totalBytes = t.totalBytes ?: plan.estimatedBytes,
+                formatLabel = plan.label,
+                updatedAtMs = clock.nowMs(),
+            ).also { dao.update(it) }
+        }
+        bus.emit(eventOf(updated))
+        changeFlow.tryEmit(Unit)
+    }
+
+    /** Remembers where the file is being saved, so a later run can discard a leftover. */
+    suspend fun setOutput(id: Long, target: OutputTarget) {
+        mutex.withLock {
+            val t = dao.get(id) ?: return
+            dao.update(
+                t.copy(
+                    outputUri = target.location,
+                    outputName = target.displayName,
+                    outputMime = target.mime,
+                    updatedAtMs = clock.nowMs(),
+                ),
+            )
+        }
+    }
+
+    /** Forgets a discarded output location. */
+    suspend fun clearOutput(id: Long) {
+        mutex.withLock {
+            val t = dao.get(id) ?: return
+            if (t.outputUri == null) return
+            dao.update(t.copy(outputUri = null, outputName = null, outputMime = null, updatedAtMs = clock.nowMs()))
         }
     }
 
