@@ -1,0 +1,30 @@
+# Straw
+
+A free, open-source Android video downloader. Share a video from any app to Straw, pick a quality, and it downloads in the background into your gallery.
+
+**Status:** early development. There is no release yet.
+
+## Rules
+
+Straw downloads only public videos. It does not bypass DRM, paywalls, logins or region locks. Download only content you own or have permission to save.
+
+## Build
+
+Requires Flutter (stable) and the Android SDK.
+
+```sh
+flutter pub get
+flutter run
+```
+
+## Documents
+
+Requirements and design are in [docs/](docs/): [BRD](docs/BRD.md), [PRD](docs/PRD.md), [SRS](docs/SRS.md), [SDD](docs/SDD.md).
+
+## Reporting problems
+
+Open an issue on GitHub. In the app, **Copy error log** gives the details to include.
+
+## Licence
+
+GPL-3.0-or-later. See [LICENSE](LICENSE).
