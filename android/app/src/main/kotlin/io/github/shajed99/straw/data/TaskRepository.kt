@@ -1,0 +1,238 @@
+package io.github.shajed99.straw.data
+
+import android.util.Log
+import io.github.shajed99.straw.bridge.EnqueueRequest
+import io.github.shajed99.straw.bridge.TaskEvent
+import io.github.shajed99.straw.bridge.TaskStage
+import io.github.shajed99.straw.bridge.TaskStatus
+import io.github.shajed99.straw.core.Clock
+import io.github.shajed99.straw.core.RAW_ERROR_MAX_BYTES
+import io.github.shajed99.straw.core.cutUtf8
+import io.github.shajed99.straw.errors.ErrorCode
+import io.github.shajed99.straw.errors.StrawError
+import io.github.shajed99.straw.queue.ProgressThrottle
+import io.github.shajed99.straw.queue.TaskEventBus
+import io.github.shajed99.straw.queue.TaskStateMachine
+import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import java.util.concurrent.ConcurrentHashMap
+
+/** Byte progress of a running task. */
+data class Progress(
+    val downloadedBytes: Long,
+    val totalBytes: Long?,
+    val speedBps: Long?,
+    val etaSec: Long?,
+) {
+    /** 0.0–100.0, or null when the total is unknown. */
+    val percent: Double?
+        get() = percentOf(downloadedBytes, totalBytes)
+}
+
+internal fun percentOf(downloaded: Long, total: Long?): Double? =
+    if (total == null || total <= 0) null else (downloaded * 100.0 / total).coerceIn(0.0, 100.0)
+
+/**
+ * The only writer of the `tasks` table (SDD 7.4; SRS-DL-03, DL-09, INP-08).
+ *
+ * Every read-check-write runs under one [Mutex], so two callers cannot both move the same task.
+ * Speed and time left are kept in memory only; bytes are written at most every 5 s and on every
+ * status change.
+ */
+class TaskRepository(
+    private val dao: TaskDao,
+    private val bus: TaskEventBus,
+    private val clock: Clock,
+    private val throttle: ProgressThrottle = ProgressThrottle(clock),
+) {
+    private val mutex = Mutex()
+    private val live = ConcurrentHashMap<Long, Progress>()
+    private val changeFlow = MutableSharedFlow<Unit>(
+        extraBufferCapacity = 1,
+        onBufferOverflow = BufferOverflow.DROP_OLDEST,
+    )
+
+    /** Fires on every insert, status change and removal. */
+    val changes: Flow<Unit> = changeFlow.asSharedFlow()
+
+    /** Adds the requests as QUEUED tasks, in order. Returns their ids in the same order. */
+    suspend fun insert(requests: List<EnqueueRequest>): List<Long> {
+        if (requests.isEmpty()) return emptyList()
+        val now = clock.nowMs()
+        val rows = requests.map { r ->
+            TaskEntity(
+                sourceUrl = r.url,
+                normalisedUrl = r.normalisedUrl,
+                title = r.title,
+                thumbnailUrl = r.thumbnailUrl,
+                durationSec = r.durationSec,
+                kind = r.choice.kind,
+                maxHeight = r.choice.maxHeight?.toInt(),
+                audioFormat = r.choice.audioFormat,
+                subtitleLangs = r.subtitleLangs.joinToString(","),
+                infoToken = r.infoToken,
+                createdAtMs = now,
+                updatedAtMs = now,
+            )
+        }
+        val ids = mutex.withLock { dao.insertAll(rows) }
+        ids.zip(rows).forEach { (id, row) -> bus.emit(eventOf(row.copy(id = id))) }
+        changeFlow.tryEmit(Unit)
+        return ids
+    }
+
+    suspend fun get(id: Long): TaskEntity? = dao.get(id)
+
+    /** Id of a task with this normalised URL that is not Completed or Cancelled, or null. */
+    suspend fun findActive(normalisedUrl: String): Long? = dao.findByUrl(normalisedUrl, ACTIVE)
+
+    suspend fun nextQueued(limit: Int): List<TaskEntity> =
+        if (limit <= 0) emptyList() else dao.nextQueued(limit)
+
+    /**
+     * Moves a task to [to] if TaskStateMachine allows it, persists it and emits a status event.
+     * FAILED stores [error] (E99 when null); FAILED → QUEUED (retry) clears the error and the
+     * retry count. Returns false, and logs, when the move is not allowed or the task is gone.
+     */
+    suspend fun transition(
+        id: Long,
+        to: TaskStatus,
+        stage: TaskStage? = null,
+        error: StrawError? = null,
+    ): Boolean {
+        val updated = mutex.withLock {
+            val t = dao.get(id) ?: return false
+            if (!TaskStateMachine.canMove(t.status, to)) {
+                Log.w(TAG, "task $id: refused ${t.status} → $to")
+                return false
+            }
+            var u = t.copy(status = to, stage = stage, updatedAtMs = clock.nowMs())
+            live[id]?.let { p ->
+                u = u.copy(downloadedBytes = p.downloadedBytes, totalBytes = p.totalBytes ?: t.totalBytes)
+            }
+            when {
+                to == TaskStatus.FAILED -> u = u.copy(
+                    errorCode = (error?.code ?: ErrorCode.E99).name,
+                    rawError = (error?.raw ?: error?.message)?.cutUtf8(RAW_ERROR_MAX_BYTES),
+                )
+                to == TaskStatus.QUEUED && t.status == TaskStatus.FAILED ->
+                    u = u.copy(errorCode = null, rawError = null, attempt = 0)
+            }
+            if (to !in TaskStateMachine.running) {
+                live.remove(id)
+                throttle.forget(id)
+            }
+            dao.update(u)
+            u
+        }
+        bus.emit(eventOf(updated))
+        changeFlow.tryEmit(Unit)
+        return true
+    }
+
+    /** Changes the stage of a running task; ignored otherwise. */
+    suspend fun setStage(id: Long, stage: TaskStage) {
+        val updated = mutex.withLock {
+            val t = dao.get(id) ?: return
+            if (t.status !in TaskStateMachine.running || t.stage == stage) return
+            t.copy(stage = stage, updatedAtMs = clock.nowMs()).also { dao.update(it) }
+        }
+        bus.emit(eventOf(updated))
+    }
+
+    /** Stores the network retries used so far (0–3, SRS-DL-07). */
+    suspend fun setAttempt(id: Long, attempt: Int) {
+        mutex.withLock {
+            val t = dao.get(id) ?: return
+            dao.update(t.copy(attempt = attempt, updatedAtMs = clock.nowMs()))
+        }
+    }
+
+    /** Emits through ProgressThrottle (≤ 1 per 500 ms); persists at most every 5 s. */
+    suspend fun progress(id: Long, p: Progress) {
+        live[id] = p
+        val d = throttle.check(id)
+        if (!d.emit && !d.persist) return
+        val event = mutex.withLock {
+            val t = dao.get(id)
+            if (t == null || t.status !in TaskStateMachine.running) {
+                live.remove(id)
+                return
+            }
+            val u = if (d.persist) {
+                t.copy(
+                    downloadedBytes = p.downloadedBytes,
+                    totalBytes = p.totalBytes ?: t.totalBytes,
+                    updatedAtMs = clock.nowMs(),
+                ).also { dao.update(it) }
+            } else t
+            if (d.emit) eventOf(u) else null
+        }
+        event?.let(bus::emit)
+    }
+
+    /** Last progress of a running task, with speed and time left, for snapshots. */
+    fun liveProgress(id: Long): Progress? = live[id]
+
+    /** Tasks Home shows: everything except Cancelled and Completed-and-imported. */
+    suspend fun visible(): List<TaskEntity> = dao.visible()
+
+    /** Completed tasks the Flutter library has not imported yet. */
+    suspend fun takeCompleted(): List<TaskEntity> = dao.completedNotImported()
+
+    /** Deletes the rows once the library holds them. */
+    suspend fun markImported(ids: List<Long>) {
+        if (ids.isEmpty()) return
+        mutex.withLock { dao.delete(ids) }
+        changeFlow.tryEmit(Unit)
+    }
+
+    /** Deletes the row. The caller stops the task and deletes its files first. */
+    suspend fun remove(id: Long) {
+        mutex.withLock { dao.delete(listOf(id)) }
+        live.remove(id)
+        throttle.forget(id)
+        changeFlow.tryEmit(Unit)
+    }
+
+    /** DOWNLOADING, PROCESSING, WAITING_FOR_NETWORK → QUEUED (SRS-DL-09). Returns the count. */
+    suspend fun recoverAfterProcessStart(): Int {
+        var moved = 0
+        for (status in RECOVER) {
+            for (t in dao.byStatus(status)) {
+                if (transition(t.id, TaskStatus.QUEUED)) moved++
+            }
+        }
+        return moved
+    }
+
+    /** True when any task is Queued, Downloading, Processing or Waiting for network. */
+    suspend fun hasWork(): Boolean = dao.workCount() > 0
+
+    private fun eventOf(t: TaskEntity): TaskEvent {
+        val p = live[t.id]
+        val downloaded = p?.downloadedBytes ?: t.downloadedBytes
+        val total = p?.totalBytes ?: t.totalBytes
+        return TaskEvent(
+            taskId = t.id,
+            status = t.status,
+            stage = t.stage,
+            percent = percentOf(downloaded, total),
+            downloadedBytes = downloaded,
+            totalBytes = total,
+            speedBps = p?.speedBps,
+            etaSec = p?.etaSec,
+            errorCode = t.errorCode,
+        )
+    }
+
+    private companion object {
+        const val TAG = "Straw"
+        val ACTIVE = TaskStatus.entries.filterNot { it in TaskStateMachine.terminal }
+        val RECOVER = listOf(TaskStatus.DOWNLOADING, TaskStatus.PROCESSING, TaskStatus.WAITING_FOR_NETWORK)
+    }
+}

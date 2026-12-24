@@ -4,7 +4,7 @@ Last updated: 2026-12-24
 
 The work plan for v1.0 is a tree of phases, done top to bottom; each phase depends on the ones above it. Section numbers (§) point to [SDD.md](SDD.md); FR numbers point to [BRD.md](BRD.md).
 
-**Now:** Phase 3 (native download engine): queue classes first.
+**Now:** Phase 3 (native download engine): the worker (DownloadWorker, TaskScheduler, QueueStarter).
 
 Legend: `[x]` done · `[ ]` not started · *(Should)* may slip to v1.1
 
@@ -41,8 +41,10 @@ Legend: `[x]` done · `[ ]` not started · *(Should)* may slip to v1.1
 
 ## 3. Native download engine (Kotlin)
 
-- [ ] Queue: TaskRepository, TaskStateMachine, RetryPolicy, NetworkMonitor (§7.4)
-- [ ] Worker: DownloadWorker (foreground `dataSync`), TaskScheduler, QueueStarter
+- [x] Queue: TaskRepository, TaskStateMachine, RetryPolicy, NetworkMonitor, plus TaskEventBus, ProgressThrottle, ErrorCode and StrawError (§7.4, §7.7)
+  - [x] Tests: 13 JVM unit tests; `TaskRepositoryTest` 8 of 8 on the phone; recovery to Queued runs at start-up
+  - [ ] `setPlan`, `setOutput`, `complete`: added with the pipeline, once DownloadPlan, OutputTarget and FinalFile exist
+- [ ] Worker: DownloadWorker (foreground `dataSync`), TaskScheduler, QueueStarter; start the queue only after `recoverAfterProcessStart` has run
 - [ ] Pipeline: InfoFetcher → FormatResolver → PartDownloader → Processor → SpaceChecker → TaskRunner (§7.5, §8)
 - [ ] Media step: bring the S-09 `media/` classes and `libstrawmedia.so` (LAME, Opus) to main; add MuxerSupport, SubtitleConverter, ThumbnailSaver (§7.5, §8.7)
   - [ ] Check HLS rewrap (MPEG-TS → MP4), the MuxerSupport probe on Android 8–13, and `.srt` files beside videos in MediaStore
@@ -97,3 +99,4 @@ Legend: `[x]` done · `[ ]` not started · *(Should)* may slip to v1.1
 | 2026-12-24 | Online converter rejected (privacy, cost, breaks the network rule). Chosen instead: no FFmpeg (SDD D-11). S-09 run: MediaMuxer merges, libopus plus an own WebM reader and LAME for MP3 (26.7 s for a 10.5-minute track, FFmpeg 24 s), MediaCodec for AAC. APK now 32.8 MB arm64 with aria2c and media_kit kept. VP9 is saved as WebM; subtitles go beside the video; no cover art. BRD, PRD, SRS and SDD (0.4) updated. |
 | 2026-12-24 | Phase 2 built: Pigeon contract and generated code, Dart core and tests, Drift database and models (tested), native start-up with Room and ServiceLocator (builds). 32 Dart tests pass. Room DAO tests written but not run: the phone refused the test APK install until confirmed on screen. |
 | 2026-12-24 | Room DAO tests pass on the Xiaomi (5/5); the app starts without errors. Phase 2 done. |
+| 2026-12-24 | Phase 3 queue classes built: TaskRepository (one lock for every status change, progress throttled to 2 events a second and a database write every 5 s), state machine, retry policy, network monitor, event bus. INTERNET and ACCESS_NETWORK_STATE added to the manifest. 13 JVM tests and 13 phone tests pass. |

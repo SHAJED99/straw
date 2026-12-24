@@ -1,6 +1,6 @@
 # Straw — Software Design Document
 
-Dec 24, 2026 · Version 0.4 (draft)
+Dec 24, 2026 · Version 0.5 (draft)
 
 ## 1. Introduction
 
@@ -1253,16 +1253,23 @@ interface TaskDao {
 
 ```kotlin
 // data/TaskRepository.kt (SRS-DL-03, DL-09, INP-08)
-class TaskRepository(private val dao: TaskDao, private val bus: TaskEventBus, private val clock: Clock) {
+// One Mutex guards every read-check-write, so two callers cannot both move the same task.
+// Speed and ETA live only in memory; bytes are persisted at most every 5 s and on every status change.
+class TaskRepository(private val dao: TaskDao, private val bus: TaskEventBus, private val clock: Clock,
+                     private val throttle: ProgressThrottle = ProgressThrottle(clock)) {
     suspend fun insert(requests: List<EnqueueRequest>): List<Long>       // status QUEUED
     suspend fun get(id: Long): TaskEntity?
     suspend fun findActive(normalisedUrl: String): Long?                 // non-terminal statuses
     suspend fun nextQueued(limit: Int): List<TaskEntity>
-    /** Validates with TaskStateMachine, persists, emits a status event. Returns false if not allowed. */
+    /** Validates with TaskStateMachine, persists, emits a status event. Returns false (and logs) if not
+     *  allowed or the task is gone. FAILED stores error.code (E99 if null) and raw cut to 20 KB;
+     *  FAILED → QUEUED clears the error and attempt. Leaving DOWNLOADING/PROCESSING drops live progress. */
     suspend fun transition(id: Long, to: TaskStatus, stage: TaskStage? = null, error: StrawError? = null): Boolean
-    suspend fun setStage(id: Long, stage: TaskStage)
-    /** Emits through ProgressThrottle (≤ 1 per 500 ms); persists at most every 5 s. */
+    suspend fun setStage(id: Long, stage: TaskStage)                    // running tasks only
+    suspend fun setAttempt(id: Long, attempt: Int)                      // network retries used (SRS-DL-07)
+    /** Emits through ProgressThrottle (≤ 1 per 500 ms); persists at most every 5 s. Ignored unless running. */
     suspend fun progress(id: Long, p: Progress)
+    fun liveProgress(id: Long): Progress?                               // speed and ETA for snapshots
     suspend fun setPlan(id: Long, plan: DownloadPlan, title: String?, thumbnailUrl: String?)
     suspend fun setOutput(id: Long, target: OutputTarget)
     suspend fun complete(id: Long, result: FinalFile, thumbnailPath: String?)
@@ -1281,7 +1288,7 @@ data class Progress(
     val totalBytes: Long?,
     val speedBps: Long?,
     val etaSec: Long?,
-) { val percent: Double? }   // null when totalBytes unknown
+) { val percent: Double? }   // 0.0–100.0; null when totalBytes unknown or 0
 
 // data/ConfigStore.kt
 class ConfigStore(prefs: SharedPreferences) {
@@ -1300,6 +1307,15 @@ class InfoCache(private val dir: File, private val clock: Clock) {   // dir = ca
 object TaskStateMachine {
     fun canMove(from: TaskStatus, to: TaskStatus): Boolean
     val allowed: Map<TaskStatus, Set<TaskStatus>>     // table in 8.4
+    val terminal: Set<TaskStatus>                     // COMPLETED, CANCELLED
+    val running: Set<TaskStatus>                      // DOWNLOADING, PROCESSING
+}
+
+// queue/ProgressThrottle.kt — per task; the first update of a run does both; thread-safe
+class ProgressThrottle(clock: Clock, emitMs: Long = 500, persistMs: Long = 5_000) {
+    data class Decision(val emit: Boolean, val persist: Boolean)
+    fun check(taskId: Long): Decision
+    fun forget(taskId: Long)                          // when the task stops running
 }
 
 // queue/RetryPolicy.kt (SRS-DL-07)
@@ -1310,6 +1326,8 @@ object RetryPolicy {
 }
 
 // queue/NetworkMonitor.kt (SRS-DL-06, DL-08)
+// connected = NET_CAPABILITY_INTERNET (not VALIDATED, which fails on some working networks);
+// unmetered = NET_CAPABILITY_NOT_METERED. Needs ACCESS_NETWORK_STATE.
 class NetworkMonitor(context: Context) {
     data class State(val connected: Boolean, val unmetered: Boolean)
     val state: StateFlow<State>                         // ConnectivityManager.registerDefaultNetworkCallback
@@ -1318,8 +1336,9 @@ class NetworkMonitor(context: Context) {
 
 // queue/TaskEventBus.kt
 class TaskEventBus {
-    val events: SharedFlow<TaskEvent>                   // extraBufferCapacity = 64, DROP_OLDEST for progress
-    fun emit(event: TaskEvent)
+    val events: SharedFlow<TaskEvent>                   // extraBufferCapacity = 64, DROP_OLDEST
+    fun emit(event: TaskEvent)                          // tryEmit; never suspends. A dropped status event
+                                                        // is repaired by the next snapshot (Room has it).
 }
 
 // queue/QueueStarter.kt
@@ -2132,3 +2151,4 @@ Other findings: the Wi-Fi used had flaky DNS (`[Errno 7] No address associated w
 | 0.2 | 2026-12-24 | Flutter layer moved from Riverpod and go_router to GetX (D-09, 6.7–6.10); `showToast` added to the contract; clipboard detection off by default; English only; repository SHAJED99/straw. |
 | 0.3 | 2026-12-24 | Spike results (section 14). D-10: YouTube JS challenges in V8 (`JsChallengeBridge`, `strawv8` plugin, `androidx.javascriptengine`). yt-dlp gets `--cache-dir` (as an option) and `--fixup never` for parts. MediaStore item opened before FFmpeg writes. Own engine updater with backup and `syncBundled()`. Android 15 time-limit details and restart from `MainActivity.onResume`. Share engine entry point and plugin registration. Packaging flags. S-07 (APK size) open. |
 | 0.4 | 2026-12-24 | D-11: no FFmpeg. Media step with MediaMuxer, MediaCodec, libopus, LAME and `WebmAudioReader` (`media/` package, `libstrawmedia.so`); outputs built in the work dir and copied in (`OutputTarget.commit`); D-05: VP9 saved as WebM; no embedded subtitles or cover art; thumbnails and subtitles converted in Kotlin; space multiplier 2.1 for every task; `FfmpegRunner`, `FfmpegCommands` and `MediaStoreDirect` removed. S-07 passes, S-09 added. |
+| 0.5 | 2026-12-24 | 7.4 as built: `TaskRepository` lock, `setAttempt`, `liveProgress`, error and retry rules in `transition`; `ProgressThrottle` spec; `TaskStateMachine.terminal` and `running`; `NetworkMonitor` capability rules; `TaskEventBus` never suspends. |

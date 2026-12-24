@@ -7,6 +7,9 @@ import com.yausername.aria2c.Aria2c
 import com.yausername.youtubedl_android.YoutubeDL
 import io.github.shajed99.straw.data.ConfigStore
 import io.github.shajed99.straw.data.NativeDb
+import io.github.shajed99.straw.data.TaskRepository
+import io.github.shajed99.straw.queue.NetworkMonitor
+import io.github.shajed99.straw.queue.TaskEventBus
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
@@ -15,7 +18,7 @@ import kotlinx.coroutines.launch
 
 /**
  * Manual wiring for the native layer (SDD 7.2, D-09). Singletons are added here as
- * their classes are built: the queue, engine and notifications come in Phase 3.
+ * their classes are built: the scheduler, engine and notifications come later in Phase 3.
  */
 object ServiceLocator {
     private const val TAG = "Straw"
@@ -25,6 +28,11 @@ object ServiceLocator {
     lateinit var db: NativeDb
         private set
     lateinit var config: ConfigStore
+        private set
+    val bus = TaskEventBus()
+    lateinit var tasks: TaskRepository
+        private set
+    lateinit var network: NetworkMonitor
         private set
     val clock: Clock = Clock.SYSTEM
     val dispatchers = AppDispatchers()
@@ -45,6 +53,8 @@ object ServiceLocator {
         this.app = app
         db = NativeDb.open(app)
         config = ConfigStore(app.getSharedPreferences(ConfigStore.PREFS, Context.MODE_PRIVATE))
+        tasks = TaskRepository(db.tasks(), bus, clock)
+        network = NetworkMonitor(app)
         scope.launch {
             try {
                 val t0 = clock.nowMs()
@@ -57,6 +67,11 @@ object ServiceLocator {
                 Log.e(TAG, "engine init failed", t)
                 ready.completeExceptionally(t)
             }
+        }
+        scope.launch {
+            // A process that died mid-download left tasks Downloading; put them back in the queue.
+            val moved = tasks.recoverAfterProcessStart()
+            if (moved > 0) Log.i(TAG, "recovered $moved task(s) to Queued")
         }
     }
 }
