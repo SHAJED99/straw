@@ -1,6 +1,7 @@
 plugins {
     id("com.android.application")
     id("kotlin-android")
+    id("com.google.devtools.ksp")
     // The Flutter Gradle Plugin must be applied after the Android and Kotlin Gradle plugins.
     id("dev.flutter.flutter-gradle-plugin")
 }
@@ -28,6 +29,17 @@ android {
         targetSdk = flutter.targetSdkVersion
         versionCode = flutter.versionCode
         versionName = flutter.versionName
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+    }
+
+    packaging {
+        // youtubedl-android runs Python and aria2c from nativeLibraryDir,
+        // so native libraries must be extracted at install time (SDD 10).
+        jniLibs {
+            useLegacyPackaging = true
+            // These are zip archives named .so so Android installs them; strip cannot read them.
+            keepDebugSymbols += "**/*.zip.so"
+        }
     }
 
     buildTypes {
@@ -41,4 +53,25 @@ android {
 
 flutter {
     source = "../.."
+}
+
+ksp {
+    // Room writes each schema version here; migrations are tested against them (SRS-DATA-01).
+    arg("room.schemaLocation", "$projectDir/schemas")
+}
+
+dependencies {
+    val ytdl = "0.18.1"
+    val room = "2.8.4"
+    implementation("io.github.junkfood02.youtubedl-android:library:$ytdl")
+    implementation("io.github.junkfood02.youtubedl-android:aria2c:$ytdl")
+    implementation("androidx.room:room-runtime:$room")
+    implementation("androidx.room:room-ktx:$room")
+    ksp("androidx.room:room-compiler:$room")
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
+
+    androidTestImplementation("androidx.test:runner:1.7.0")
+    androidTestImplementation("androidx.test.ext:junit:1.3.0")
+    androidTestImplementation("androidx.room:room-testing:$room")
+    androidTestImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.10.2")
 }

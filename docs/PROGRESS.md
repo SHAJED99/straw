@@ -4,7 +4,7 @@ Last updated: 2026-12-24
 
 The work plan for v1.0 is a tree of phases, done top to bottom; each phase depends on the ones above it. Section numbers (§) point to [SDD.md](SDD.md); FR numbers point to [BRD.md](BRD.md).
 
-**Now:** Phase 2 (Foundations): Pigeon contract first.
+**Now:** Phase 3 (native download engine): queue classes first.
 
 Legend: `[x]` done · `[ ]` not started · *(Should)* may slip to v1.1
 
@@ -29,13 +29,15 @@ Legend: `[x]` done · `[ ]` not started · *(Should)* may slip to v1.1
 - [x] S-09 (added) Replace FFmpeg: MediaMuxer merge, libopus + own WebM reader, LAME MP3, MediaCodec AAC — pass, as fast as FFmpeg (SDD D-11)
 - [x] Record the results in SDD §14 and change the design where a spike fails
 
-## 2. Foundations
+## 2. Foundations ✅
 
-- [ ] Pigeon contract `pigeons/straw_api.dart`, then generate the Dart and Kotlin code (§5)
-- [ ] Dart core: UrlExtractor, UrlNormaliser, SemVer, ErrorCode, ErrorLog (§6.2)
-- [ ] Drift database: `saved_files`, `settings_entries`, `app_update_state` (§6.4)
-- [ ] Models (freezed): AppSettings and the settings keys (§6.5)
-- [ ] Native start-up: ServiceLocator, the Room `tasks` table and TaskDao (§7.2–7.3)
+- [x] Pigeon contract `pigeons/straw_api.dart`, then generate the Dart and Kotlin code (§5); `VideoOption.container` added for WebM
+- [x] Dart core: UrlExtractor, UrlNormaliser, SemVer, ErrorCode, ErrorLog (§6.2), with unit tests
+- [x] Drift database: `saved_files`, `settings_entries`, `app_update_state` (§6.4), tested in memory
+  - [ ] Save the version 1 schema (`drift_dev make-migrations`) before the first schema change; blocked by the drift_dev pin
+- [x] Models (freezed): AppSettings, SettingsCodec, SavedFile, LibraryQuery, AppUpdateOffer, GithubRelease (§6.5)
+- [x] Native start-up: StrawApplication, ServiceLocator (engine init), the Room `tasks` table, TaskDao, ConfigStore (§7.2–7.3); Gradle: KSP, Room, youtubedl-android, packaging flags
+  - [x] `TaskDaoTest` on the phone: 5 of 5 pass; start-up check: engine ready in 3.8 s on first launch, 0.23 s after
 
 ## 3. Native download engine (Kotlin)
 
@@ -93,3 +95,5 @@ Legend: `[x]` done · `[ ]` not started · *(Should)* may slip to v1.1
 | 2026-12-24 | Docs written; Flutter scaffold created; first commit pushed to `SHAJED99/straw` |
 | 2026-12-24 | Spikes S-01–S-08 run on a Xiaomi phone (Android 15). SDD 0.3 records results. S-07 failed: APK size options are (a) drop aria2c (−4.9 MB) and swap media_kit for an ExoPlayer-based player (−5.4 MB): arm64 ≈ 57 MB, x86_64 ≈ 61 MB; (b) build a minimal FFmpeg (BRD's planned mitigation, about −25 MB, more work); (c) raise the limit. |
 | 2026-12-24 | Online converter rejected (privacy, cost, breaks the network rule). Chosen instead: no FFmpeg (SDD D-11). S-09 run: MediaMuxer merges, libopus plus an own WebM reader and LAME for MP3 (26.7 s for a 10.5-minute track, FFmpeg 24 s), MediaCodec for AAC. APK now 32.8 MB arm64 with aria2c and media_kit kept. VP9 is saved as WebM; subtitles go beside the video; no cover art. BRD, PRD, SRS and SDD (0.4) updated. |
+| 2026-12-24 | Phase 2 built: Pigeon contract and generated code, Dart core and tests, Drift database and models (tested), native start-up with Room and ServiceLocator (builds). 32 Dart tests pass. Room DAO tests written but not run: the phone refused the test APK install until confirmed on screen. |
+| 2026-12-24 | Room DAO tests pass on the Xiaomi (5/5); the app starts without errors. Phase 2 done. |

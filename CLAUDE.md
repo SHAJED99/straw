@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project state
 
-**Straw** is a free, open-source Android video downloader built with Flutter. The repo currently holds only the requirements: [docs/BRD.md](docs/BRD.md) is the source of truth for scope, decisions and priorities (FR-xx IDs); [docs/PRD.md](docs/PRD.md) defines product behaviour — flows, screens, task states, settings defaults, error codes (E01–E99) and v1.0 release criteria; [docs/SRS.md](docs/SRS.md) holds the testable `SRS-<AREA>-<nn>` requirements, Android permissions and release-asset naming; [docs/SDD.md](docs/SDD.md) is the implementation blueprint — every class, function signature, data type, DB table, the Pigeon channel contract (section 5), algorithms, and the spikes (section 14) to run before building the parts that depend on them. Cite SRS IDs in code reviews and tests. PRD wins on user-facing wording; SRS wins on technical behaviour; the SDD follows the SRS. When code changes a signature, type, table or algorithm in the SDD, update the SDD in the same change. The Flutter project is scaffolded (Android only, app id `io.github.shajed99.straw`, minSdk 26, version 0.1.0) with the SDD's Dart dependencies added; `lib/main.dart` is still a placeholder screen. Build the app to the layout in SDD section 3.
+**Straw** is a free, open-source Android video downloader built with Flutter. The repo currently holds only the requirements: [docs/BRD.md](docs/BRD.md) is the source of truth for scope, decisions and priorities (FR-xx IDs); [docs/PRD.md](docs/PRD.md) defines product behaviour — flows, screens, task states, settings defaults, error codes (E01–E99) and v1.0 release criteria; [docs/SRS.md](docs/SRS.md) holds the testable `SRS-<AREA>-<nn>` requirements, Android permissions and release-asset naming; [docs/SDD.md](docs/SDD.md) is the implementation blueprint — every class, function signature, data type, DB table, the Pigeon channel contract (section 5), algorithms, and the spikes (section 14) to run before building the parts that depend on them. Cite SRS IDs in code reviews and tests. PRD wins on user-facing wording; SRS wins on technical behaviour; the SDD follows the SRS. When code changes a signature, type, table or algorithm in the SDD, update the SDD in the same change. The Flutter project is scaffolded (Android only, app id `io.github.shajed99.straw`, minSdk 26, version 0.1.0) with the SDD's Dart dependencies added; Phase 2 (foundations) is built: the Pigeon contract with its generated code, the Dart core, the Drift database and models, and native start-up with Room. `lib/main.dart` is still a placeholder screen. Build the app to the layout in SDD section 3.
 
 All project documents live as Markdown in the `docs/` folder. Do not create or update online docs or artifacts for this project.
 
@@ -22,6 +22,7 @@ flutter run                                   # on a connected Android device/em
 flutter build apk --release --split-per-abi   # release APKs, one per ABI (BRD target: <60 MB each)
 dart run build_runner build --delete-conflicting-outputs   # Drift, freezed, json_serializable code
 dart run pigeon --input pigeons/straw_api.dart             # regenerate the Flutter–native contract
+cd android && ./gradlew :app:connectedDebugAndroidTest     # Kotlin instrumented tests on a connected phone
 ```
 
 Setup notes:
