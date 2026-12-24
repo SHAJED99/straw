@@ -8,6 +8,8 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 All project documents live as Markdown in the `docs/` folder. Do not create or update online docs or artifacts for this project.
 
+[docs/PROGRESS.md](docs/PROGRESS.md) is the task tree and current status. Keep it up to date: whenever a task is started, finished, added or dropped, tick or edit its checkbox, move the **Now:** line, bump "Last updated" and add a row to its Log, in the same change as the work.
+
 ## Commands
 
 ```sh
