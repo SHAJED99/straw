@@ -1,6 +1,6 @@
 # Straw — Software Design Document
 
-Dec 24, 2026 · Version 0.5 (draft)
+Dec 24, 2026 · Version 0.6 (draft)
 
 ## 1. Introduction
 
@@ -1180,6 +1180,8 @@ object ServiceLocator {
     val notifications: Notifications
     /** Completes when YoutubeDL and Aria2c are initialised (first run unpacks Python). */
     val engineReady: Deferred<Unit>
+    /** Completes when recoverAfterProcessStart has run; the worker and ensureRunning wait for it. */
+    val recovered: Deferred<Unit>
     fun init(app: Application)
 }
 ```
@@ -1345,33 +1347,63 @@ class TaskEventBus {
 object QueueStarter {
     const val WORK_NAME = "straw-queue"
     /** enqueueUniqueWork(WORK_NAME, APPEND_OR_REPLACE, DownloadWorker). Called after enqueue,
-     *  resume, retry, configure and at process start when there is work. */
+     *  resume, retry, configure and at process start when there is work. Skipped when
+     *  scheduler.offer() is true (a running loop will see the change), so enqueues do not pile
+     *  extra workers onto the chain. */
     fun ensureRunning(context: Context)
     /** Same work name, with constraint NetworkType.CONNECTED or UNMETERED (Wi-Fi only). */
     fun runWhenNetwork(context: Context, unmetered: Boolean)
 }
 
 // queue/DownloadWorker.kt (SRS-DL-01, DL-13, DL-14)
+// doWork: await ServiceLocator.recovered; setForeground(); run scheduler.runUntilIdle();
+// WaitingForNetwork → QueueStarter.runWhenNetwork. If setForeground throws (IllegalStateException,
+// i.e. ForegroundServiceStartNotAllowedException: started from the background, or the Android 15
+// limit is used up), it runs on as a plain job; when the system stops it, tasks go back to QUEUED
+// and WorkManager reruns it. Measured on Android 15: a worker enqueued while Straw is on screen
+// gets the foreground service; one enqueued from the background is refused and runs as a job.
+// On cancel with stopReason == STOP_REASON_FOREGROUND_SERVICE_TIMEOUT → timeLimitReached().
 class DownloadWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, params) {
-    override suspend fun doWork(): Result        // setForeground(); when (scheduler.runUntilIdle()) …
+    override suspend fun doWork(): Result
     override suspend fun getForegroundInfo(): ForegroundInfo   // summary notification, FOREGROUND_SERVICE_TYPE_DATA_SYNC
 }
 
+// queue/TaskRun.kt — what the scheduler runs; pipeline/TaskRunner implements it
+fun interface TaskRun { suspend fun run(): TaskOutcome }     // throws CancellationException when stopped
+sealed interface TaskOutcome {
+    data class Completed(val file: FinalFile, val thumbnailPath: String?) : TaskOutcome
+    data class Failed(val error: StrawError) : TaskOutcome
+}
+
+// queue/TaskNotifier.kt — Notifications implements it; tests use a fake
+interface TaskNotifier {
+    fun summary(active: Int, total: Int)             // "Downloading x of y"
+    fun taskCompleted(taskId: Long, title: String, file: FinalFile)
+    fun taskFailed(taskId: Long, title: String, code: ErrorCode)
+    fun cancelTask(taskId: Long)
+}
+
 // queue/TaskScheduler.kt (SRS-DL-02, 05, 06, 08)
+// Running tasks are child coroutines of runUntilIdle. A stop cancels the child; the recorded reason
+// picks the next status: pause → PAUSED, cancel → CANCELLED, network → WAITING_FOR_NETWORK,
+// none (system stop) → QUEUED. A throw from run() other than cancellation fails the task with E99.
 class TaskScheduler(
     private val repo: TaskRepository,
-    private val config: ConfigStore,
-    private val network: NetworkMonitor,
-    private val runnerFactory: (TaskEntity) -> TaskRunner,
-    private val notifications: Notifications,
+    private val config: StateFlow<DownloadConfig>,            // ConfigStore.changes
+    private val network: StateFlow<NetworkMonitor.State>,     // NetworkMonitor.state
+    private val runnerFactory: (TaskEntity) -> TaskRun,
+    private val notifier: TaskNotifier,
 ) {
     sealed interface IdleReason {
         data object Empty : IdleReason
         data class WaitingForNetwork(val unmetered: Boolean) : IdleReason
-        data object StoppedBySystem : IdleReason      // worker cancelled (time limit, etc.)
     }
-    /** Runs until nothing can run. Never returns while a task is DOWNLOADING or PROCESSING. */
+    /** Runs until nothing can run. Never returns while a task is DOWNLOADING or PROCESSING.
+     *  A system stop is not a return value: the cancellation is rethrown after tasks go to QUEUED. */
     suspend fun runUntilIdle(): IdleReason
+    /** True while the loop will pick up new work itself. Cleared before the loop's final check for
+     *  work, so work inserted before a false answer is seen by the loop or by the next worker. */
+    fun offer(): Boolean
     fun pause(id: Long): Boolean                    // false if the task is not running here
     fun cancel(id: Long): Boolean
     val isBusy: StateFlow<Boolean>                  // any task DOWNLOADING or PROCESSING
@@ -1587,13 +1619,9 @@ class TaskRunner(
     private val processor: Processor,
     private val targets: OutputTargetFactory,
     private val device: DeviceInfoProvider,
-) {
-    sealed interface Outcome {
-        data class Completed(val file: FinalFile) : Outcome
-        data class Failed(val error: StrawError) : Outcome
-    }
+): TaskRun {
     /** Throws CancellationException on pause, cancel or system stop. */
-    suspend fun run(): Outcome
+    override suspend fun run(): TaskOutcome
 }
 ```
 
@@ -1792,9 +1820,12 @@ class ShareActivity : FlutterActivity()  // translucent theme, BackgroundMode.tr
 | `system` | Default | "Downloads paused by Android's time limit. Open Straw to continue." (id 4) |
 
 ```kotlin
-class Notifications(private val ctx: Context) {
+// Every post checks POST_NOTIFICATIONS first (Android 13+ may refuse it; downloads still run).
+class Notifications(private val ctx: Context) : TaskNotifier {
     fun createChannels()
     fun foregroundInfo(active: Int, total: Int): ForegroundInfo
+    fun clearSummary()                                       // worker end
+    fun clearTimeLimit()                                     // worker got the foreground again
     fun taskProgress(task: TaskEntity, p: Progress?)        // updates at most once per second (SRS-DL-04)
     fun taskCompleted(taskId: Long, title: String, uri: String, mime: String)
     fun taskFailed(taskId: Long, title: String, code: ErrorCode)
@@ -2072,6 +2103,7 @@ sequenceDiagram
 - `ShareActivity`: `theme="@style/Theme.Straw.Translucent"`, `taskAffinity=""`, `excludeFromRecents="true"`, `launchMode="singleTask"`, intent filter `ACTION_SEND` + `text/plain` (SRS-SW-01). It spawns its engine with `DartEntrypoint(bundlePath, "package:straw/share_main.dart", "shareMain")` (a name alone is only looked up in `main.dart`) and `setAutomaticallyRegisterPlugins(false)`, registering only Drift/sqlite, path_provider and Pigeon, so `libmpv` and audio_service are not loaded (S-05). Its window background draws a native sheet placeholder so a cold open (3–4 s on a budget phone) shows something at once.
 - `<service android:name="androidx.work.impl.foreground.SystemForegroundService" android:foregroundServiceType="dataSync" tools:node="merge" />`.
 - `InstallResultReceiver` (not exported).
+- Debug builds only (`src/debug`): exported `DebugEnqueueReceiver`, which queues a task from adb (`am broadcast -n io.github.shajed99.straw/.debug.DebugEnqueueReceiver --es url <url> [--ei height 720] [--es audio mp3|m4a]`) to test the native engine without Flutter. Android blocks it while the app is force-stopped; open the app once first.
 - `FileProvider` is not needed: shared files are MediaStore or SAF URIs; on API 26–28 the file is shared through its MediaStore URI after scanning.
 
 **network_security_config.xml:** `cleartextTrafficPermitted="false"` for the base config (SRS-COM-01). Video sites served over plain HTTP are fetched by yt-dlp's Python stack, which this setting does not govern (SRS-COM-02).
@@ -2152,3 +2184,4 @@ Other findings: the Wi-Fi used had flaky DNS (`[Errno 7] No address associated w
 | 0.3 | 2026-12-24 | Spike results (section 14). D-10: YouTube JS challenges in V8 (`JsChallengeBridge`, `strawv8` plugin, `androidx.javascriptengine`). yt-dlp gets `--cache-dir` (as an option) and `--fixup never` for parts. MediaStore item opened before FFmpeg writes. Own engine updater with backup and `syncBundled()`. Android 15 time-limit details and restart from `MainActivity.onResume`. Share engine entry point and plugin registration. Packaging flags. S-07 (APK size) open. |
 | 0.4 | 2026-12-24 | D-11: no FFmpeg. Media step with MediaMuxer, MediaCodec, libopus, LAME and `WebmAudioReader` (`media/` package, `libstrawmedia.so`); outputs built in the work dir and copied in (`OutputTarget.commit`); D-05: VP9 saved as WebM; no embedded subtitles or cover art; thumbnails and subtitles converted in Kotlin; space multiplier 2.1 for every task; `FfmpegRunner`, `FfmpegCommands` and `MediaStoreDirect` removed. S-07 passes, S-09 added. |
 | 0.5 | 2026-12-24 | 7.4 as built: `TaskRepository` lock, `setAttempt`, `liveProgress`, error and retry rules in `transition`; `ProgressThrottle` spec; `TaskStateMachine.terminal` and `running`; `NetworkMonitor` capability rules; `TaskEventBus` never suspends. |
+| 0.6 | 2026-12-24 | 7.4 worker as built: `TaskRun`/`TaskOutcome` and `TaskNotifier` interfaces; `TaskScheduler` takes config and network flows, has `offer()`, no `StoppedBySystem`; `DownloadWorker` runs as a plain job when the foreground service is refused (measured on Android 15); `QueueStarter` skips while a loop is accepting; `ServiceLocator.recovered`. `TaskRunner` implements `TaskRun`. Debug enqueue receiver (section 10). |

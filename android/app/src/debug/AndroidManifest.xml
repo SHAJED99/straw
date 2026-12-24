@@ -4,4 +4,11 @@
          to allow setting breakpoints, to provide hot reload, etc.
     -->
     <uses-permission android:name="android.permission.INTERNET"/>
+
+    <application>
+        <!-- Debug builds only: queue a task from adb (see DebugEnqueueReceiver). -->
+        <receiver
+            android:name=".debug.DebugEnqueueReceiver"
+            android:exported="true" />
+    </application>
 </manifest>

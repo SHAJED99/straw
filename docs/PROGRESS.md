@@ -4,7 +4,7 @@ Last updated: 2026-12-24
 
 The work plan for v1.0 is a tree of phases, done top to bottom; each phase depends on the ones above it. Section numbers (§) point to [SDD.md](SDD.md); FR numbers point to [BRD.md](BRD.md).
 
-**Now:** Phase 3 (native download engine): the worker (DownloadWorker, TaskScheduler, QueueStarter).
+**Now:** Phase 3 (native download engine): the pipeline, starting with InfoFetcher and FormatResolver.
 
 Legend: `[x]` done · `[ ]` not started · *(Should)* may slip to v1.1
 
@@ -43,8 +43,12 @@ Legend: `[x]` done · `[ ]` not started · *(Should)* may slip to v1.1
 
 - [x] Queue: TaskRepository, TaskStateMachine, RetryPolicy, NetworkMonitor, plus TaskEventBus, ProgressThrottle, ErrorCode and StrawError (§7.4, §7.7)
   - [x] Tests: 13 JVM unit tests; `TaskRepositoryTest` 8 of 8 on the phone; recovery to Queued runs at start-up
-  - [ ] `setPlan`, `setOutput`, `complete`: added with the pipeline, once DownloadPlan, OutputTarget and FinalFile exist
-- [ ] Worker: DownloadWorker (foreground `dataSync`), TaskScheduler, QueueStarter; start the queue only after `recoverAfterProcessStart` has run
+  - [x] `complete` (with FinalFile)
+  - [ ] `setPlan`, `setOutput`: added with the pipeline, once DownloadPlan and OutputTarget exist
+- [x] Worker: DownloadWorker (foreground `dataSync`), TaskScheduler, QueueStarter; the queue starts only after `recoverAfterProcessStart` has run
+  - [x] `TaskSchedulerTest` 7 of 7 on the phone (parallel limit, FIFO, pause, cancel, network loss, Wi-Fi only, system stop, work added while running)
+  - [x] On the phone with a debug enqueue receiver: with Straw on screen the worker gets the foreground service; from the background Android 15 refuses it and the worker runs as a plain job
+  - [ ] Until the pipeline exists, every task fails with E99 ("pipeline not built yet")
 - [ ] Pipeline: InfoFetcher → FormatResolver → PartDownloader → Processor → SpaceChecker → TaskRunner (§7.5, §8)
 - [ ] Media step: bring the S-09 `media/` classes and `libstrawmedia.so` (LAME, Opus) to main; add MuxerSupport, SubtitleConverter, ThumbnailSaver (§7.5, §8.7)
   - [ ] Check HLS rewrap (MPEG-TS → MP4), the MuxerSupport probe on Android 8–13, and `.srt` files beside videos in MediaStore
@@ -53,6 +57,8 @@ Legend: `[x]` done · `[ ]` not started · *(Should)* may slip to v1.1
 - [ ] Engine update: EngineManager, EngineUpdater for yt-dlp, FR-10 (§7.8)
 - [ ] Bridge: StrawHostApi implementation, ShareActivity, event stream (§7.9)
 - [ ] Notifications: progress, done, failed, time limit (§7.10)
+  - [x] Channels, summary "Downloading x of y", done, failed, time limit
+  - [ ] Per-task progress (percent, speed, time left, at most once a second); app update progress and ready
 
 ## 4. Flutter app (GetX)
 
@@ -100,3 +106,4 @@ Legend: `[x]` done · `[ ]` not started · *(Should)* may slip to v1.1
 | 2026-12-24 | Phase 2 built: Pigeon contract and generated code, Dart core and tests, Drift database and models (tested), native start-up with Room and ServiceLocator (builds). 32 Dart tests pass. Room DAO tests written but not run: the phone refused the test APK install until confirmed on screen. |
 | 2026-12-24 | Room DAO tests pass on the Xiaomi (5/5); the app starts without errors. Phase 2 done. |
 | 2026-12-24 | Phase 3 queue classes built: TaskRepository (one lock for every status change, progress throttled to 2 events a second and a database write every 5 s), state machine, retry policy, network monitor, event bus. INTERNET and ACCESS_NETWORK_STATE added to the manifest. 13 JVM tests and 13 phone tests pass. |
+| 2026-12-24 | Phase 3 worker built: TaskScheduler (stop reasons decide the next status; `offer()` stops piling workers onto the chain), DownloadWorker, QueueStarter, Notifications (channels, summary, done, failed, time limit), `MainActivity.onResume` restart, a debug-only enqueue receiver. 20 phone tests pass. Measured: a foreground start from the background is refused on Android 15, so the worker falls back to a plain job. |

@@ -7,18 +7,27 @@ import com.yausername.aria2c.Aria2c
 import com.yausername.youtubedl_android.YoutubeDL
 import io.github.shajed99.straw.data.ConfigStore
 import io.github.shajed99.straw.data.NativeDb
+import io.github.shajed99.straw.data.TaskEntity
 import io.github.shajed99.straw.data.TaskRepository
+import io.github.shajed99.straw.errors.ErrorCode
+import io.github.shajed99.straw.errors.StrawError
+import io.github.shajed99.straw.notify.Notifications
 import io.github.shajed99.straw.queue.NetworkMonitor
+import io.github.shajed99.straw.queue.QueueStarter
 import io.github.shajed99.straw.queue.TaskEventBus
+import io.github.shajed99.straw.queue.TaskOutcome
+import io.github.shajed99.straw.queue.TaskRun
+import io.github.shajed99.straw.queue.TaskScheduler
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
 
 /**
  * Manual wiring for the native layer (SDD 7.2, D-09). Singletons are added here as
- * their classes are built: the scheduler, engine and notifications come later in Phase 3.
+ * their classes are built: the pipeline and engine come later in Phase 3.
  */
 object ServiceLocator {
     private const val TAG = "Straw"
@@ -34,6 +43,10 @@ object ServiceLocator {
         private set
     lateinit var network: NetworkMonitor
         private set
+    lateinit var notifications: Notifications
+        private set
+    lateinit var scheduler: TaskScheduler
+        private set
     val clock: Clock = Clock.SYSTEM
     val dispatchers = AppDispatchers()
 
@@ -45,6 +58,10 @@ object ServiceLocator {
     /** Completes when YoutubeDL and Aria2c are initialised (first run unpacks Python). */
     val engineReady: Deferred<Unit> get() = ready
 
+    /** Completes when interrupted tasks are back in the queue; the worker waits for it. */
+    lateinit var recovered: Deferred<Unit>
+        private set
+
     @Volatile private var initialised = false
 
     fun init(app: Application) {
@@ -55,6 +72,9 @@ object ServiceLocator {
         config = ConfigStore(app.getSharedPreferences(ConfigStore.PREFS, Context.MODE_PRIVATE))
         tasks = TaskRepository(db.tasks(), bus, clock)
         network = NetworkMonitor(app)
+        notifications = Notifications(app).also { it.createChannels() }
+        scheduler = TaskScheduler(tasks, config.changes, network.state, ::runnerFor, notifications)
+
         scope.launch {
             try {
                 val t0 = clock.nowMs()
@@ -68,10 +88,19 @@ object ServiceLocator {
                 ready.completeExceptionally(t)
             }
         }
-        scope.launch {
+        recovered = scope.async {
             // A process that died mid-download left tasks Downloading; put them back in the queue.
             val moved = tasks.recoverAfterProcessStart()
             if (moved > 0) Log.i(TAG, "recovered $moved task(s) to Queued")
         }
+        scope.launch {
+            recovered.await()
+            if (tasks.hasWork()) QueueStarter.ensureRunning(app)
+        }
+    }
+
+    /** Until the pipeline exists (Phase 3), every task fails cleanly with E99. */
+    private fun runnerFor(task: TaskEntity): TaskRun = TaskRun {
+        TaskOutcome.Failed(StrawError(ErrorCode.E99, "The download pipeline is not built yet"))
     }
 }

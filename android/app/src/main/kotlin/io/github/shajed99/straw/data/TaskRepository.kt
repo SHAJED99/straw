@@ -13,6 +13,7 @@ import io.github.shajed99.straw.errors.StrawError
 import io.github.shajed99.straw.queue.ProgressThrottle
 import io.github.shajed99.straw.queue.TaskEventBus
 import io.github.shajed99.straw.queue.TaskStateMachine
+import io.github.shajed99.straw.storage.FinalFile
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -90,6 +91,8 @@ class TaskRepository(
     /** Id of a task with this normalised URL that is not Completed or Cancelled, or null. */
     suspend fun findActive(normalisedUrl: String): Long? = dao.findByUrl(normalisedUrl, ACTIVE)
 
+    suspend fun byStatus(status: TaskStatus): List<TaskEntity> = dao.byStatus(status)
+
     suspend fun nextQueued(limit: Int): List<TaskEntity> =
         if (limit <= 0) emptyList() else dao.nextQueued(limit)
 
@@ -103,6 +106,26 @@ class TaskRepository(
         to: TaskStatus,
         stage: TaskStage? = null,
         error: StrawError? = null,
+    ): Boolean = move(id, to, stage, error) { it }
+
+    /** DOWNLOADING or PROCESSING → COMPLETED, storing the saved file. False if not allowed. */
+    suspend fun complete(id: Long, result: FinalFile, thumbnailPath: String?): Boolean =
+        move(id, TaskStatus.COMPLETED, null, null) {
+            it.copy(
+                outputUri = result.uri,
+                outputName = result.displayName,
+                outputMime = result.mime,
+                outputBytes = result.sizeBytes,
+                thumbnailPath = thumbnailPath,
+            )
+        }
+
+    private suspend fun move(
+        id: Long,
+        to: TaskStatus,
+        stage: TaskStage?,
+        error: StrawError?,
+        patch: (TaskEntity) -> TaskEntity,
     ): Boolean {
         val updated = mutex.withLock {
             val t = dao.get(id) ?: return false
@@ -126,6 +149,7 @@ class TaskRepository(
                 live.remove(id)
                 throttle.forget(id)
             }
+            u = patch(u)
             dao.update(u)
             u
         }
