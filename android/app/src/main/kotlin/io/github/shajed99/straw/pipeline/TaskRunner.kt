@@ -9,10 +9,12 @@ import io.github.shajed99.straw.data.TaskEntity
 import io.github.shajed99.straw.data.TaskRepository
 import io.github.shajed99.straw.errors.ErrorMapper
 import io.github.shajed99.straw.errors.StrawError
+import io.github.shajed99.straw.media.SubtitleConverter
 import io.github.shajed99.straw.media.ThumbnailSaver
 import io.github.shajed99.straw.queue.RetryPolicy
 import io.github.shajed99.straw.queue.TaskOutcome
 import io.github.shajed99.straw.queue.TaskRun
+import io.github.shajed99.straw.storage.FinalFile
 import io.github.shajed99.straw.storage.OutputTarget
 import io.github.shajed99.straw.storage.OutputTargetFactory
 import io.github.shajed99.straw.storage.WorkDirs
@@ -74,12 +76,18 @@ class TaskRunner(
 
         SpaceChecker.check(plan, workDir, null)
 
-        val parts = downloadWithRetries(plan, infoJson, workDir)
+        // A Retry after processing finished reuses out.<ext>; the parts are already gone.
+        val parts = if (Processor.finishedOutput(plan, workDir) != null) {
+            Log.i(TAG, "task $id: reusing the processed file")
+            DownloadedParts(emptyMap(), PartDownloader.thumbnailIn(workDir), PartDownloader.subtitlesIn(workDir))
+        } else {
+            downloadWithRetries(plan, infoJson, workDir)
+        }
 
         val file = if (plan.needsProcessing) {
             val stage = if (plan.processing is Processing.ConvertAudio) TaskStage.CONVERTING else TaskStage.MERGING
             repo.transition(id, TaskStatus.PROCESSING, stage)
-            processor.process(plan, parts, workDir) { }
+            processWithProgress(plan, parts, workDir)
         } else {
             parts.media.values.single()
         }
@@ -90,16 +98,14 @@ class TaskRunner(
                 .onFailure { Log.w(TAG, "task $id: thumbnail skipped: ${it.message}") }
                 .map { out.absolutePath }.getOrNull()
         }
-        if (parts.subtitles.isNotEmpty()) {
-            // SRS-STO-05 lands with SubtitleConverter in the media step.
-            Log.i(TAG, "task $id: subtitles ${parts.subtitles.keys} not saved yet")
-        }
+        val subtitles = toSrt(parts.subtitles, workDir)
 
         val title = repo.get(id)?.title ?: ytInfo.title
         val target = targets.create(task.kind, title, ytInfo.id.ifEmpty { "video-$id" }, plan.outputExt, plan.outputMime)
         repo.setOutput(id, target)
         repo.setStage(id, TaskStage.SAVING)
         val saved = commitOrAbort(target, file)
+        saveSubtitles(saved, subtitles)
 
         workDirs.delete(id)
         return TaskOutcome.Completed(saved, thumbPath)
@@ -139,6 +145,48 @@ class TaskRunner(
             latest.value?.let { repo.progress(task.id, it) }
             parts
         }
+
+    /** The media step reports from the IO thread; a conflated flow hands the percent to the repository. */
+    private suspend fun processWithProgress(plan: DownloadPlan, parts: DownloadedParts, workDir: File): File =
+        coroutineScope {
+            val latest = MutableStateFlow<Double?>(null)
+            val writer = launch { latest.filterNotNull().collect { repo.stepProgress(task.id, it) } }
+            try {
+                processor.process(plan, parts, workDir, onStage = { repo.setStage(task.id, it) }) { latest.value = it }
+            } finally {
+                writer.cancel()
+            }
+        }
+
+    /** Subtitles as SRT in the work dir (`sub.<lang>.srt`); a file that fails to convert is skipped. */
+    private fun toSrt(subs: Map<String, File>, workDir: File): Map<String, File> =
+        subs.mapNotNull { (lang, f) ->
+            if (f.extension.equals("srt", ignoreCase = true)) return@mapNotNull lang to f
+            runCatching {
+                val srt = SubtitleConverter.vttToSrt(f.readText())
+                if (srt.isBlank()) null
+                else File(workDir, "sub.$lang.srt").apply { writeText(srt) }
+            }.onFailure { Log.w(TAG, "task ${task.id}: subtitle $lang skipped: ${it.message}") }
+                .getOrNull()?.let { lang to it }
+        }.toMap()
+
+    /** SRS-STO-05 is a Should: a subtitle that cannot be saved is logged and the task still completes. */
+    private suspend fun saveSubtitles(video: FinalFile, subs: Map<String, File>) {
+        for ((lang, file) in subs) {
+            var target: OutputTarget? = null
+            try {
+                target = targets.createSubtitle(task.kind, video.displayName, lang)
+                target.commit(file) { }
+                Log.i(TAG, "task ${task.id}: subtitle saved as ${target.displayName}")
+            } catch (e: CancellationException) {
+                withContext(NonCancellable) { target?.abort() }
+                throw e
+            } catch (t: Throwable) {
+                withContext(NonCancellable) { target?.abort() }
+                Log.w(TAG, "task ${task.id}: subtitle $lang not saved: ${t.message}")
+            }
+        }
+    }
 
     /** Any failure or stop after the target exists deletes the half-written item. */
     private suspend fun commitOrAbort(target: OutputTarget, file: File) = try {

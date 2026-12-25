@@ -36,15 +36,33 @@ class OutputTargetFactory(private val ctx: Context, private val config: ConfigSt
                 val uri = gateway.insertPending(kind, name, mime)
                 OutputTarget.MediaStoreItem(gateway, resolver, uri, gateway.displayName(uri) ?: name, mime)
             } else {
-                @Suppress("DEPRECATION")
-                val dir = File(
-                    Environment.getExternalStoragePublicDirectory(
-                        if (kind == MediaKind.VIDEO) Environment.DIRECTORY_MOVIES else Environment.DIRECTORY_MUSIC,
-                    ),
-                    "Straw",
-                )
+                val dir = legacyDir(kind)
                 val name = FileNamer.unique(base, ext) { File(dir, it).exists() }
                 OutputTarget.LegacyFile(ctx, File(dir, ".$name.part"), File(dir, name), mime)
+            }
+        }
+
+    /**
+     * Target for a subtitle saved beside the video (SRS-STO-05): `<video base name>.<lang>.srt` in
+     * the same folder. MediaStore may not take an .srt in Movies/Straw; then Download/Straw.
+     */
+    suspend fun createSubtitle(kind: MediaKind, videoDisplayName: String, lang: String): OutputTarget =
+        withContext(Dispatchers.IO) {
+            val name = "${videoDisplayName.substringBeforeLast('.')}.${FileNamer.sanitize(lang, "sub")}.srt"
+            val tree = config.config.let { if (kind == MediaKind.VIDEO) it.videoTreeUri else it.audioTreeUri }
+            if (tree != null && hasPermission(tree)) return@withContext saf(Uri.parse(tree), name, SRT_MIME)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                val gateway = MediaStoreGateway(resolver)
+                val uri = try {
+                    gateway.insertPendingFile(gateway.relativePath(kind), name, SRT_MIME)
+                } catch (e: Exception) {
+                    Log.i(TAG, "subtitle not allowed in ${gateway.relativePath(kind)} (${e.message}); using Download/Straw")
+                    gateway.insertPendingFile("${Environment.DIRECTORY_DOWNLOADS}/Straw/", name, SRT_MIME)
+                }
+                OutputTarget.MediaStoreItem(gateway, resolver, uri, gateway.displayName(uri) ?: name, SRT_MIME)
+            } else {
+                val dir = legacyDir(kind)
+                OutputTarget.LegacyFile(ctx, File(dir, ".$name.part"), File(dir, name), SRT_MIME)
             }
         }
 
@@ -62,6 +80,14 @@ class OutputTargetFactory(private val ctx: Context, private val config: ConfigSt
         Unit
     }
 
+    @Suppress("DEPRECATION")
+    private fun legacyDir(kind: MediaKind) = File(
+        Environment.getExternalStoragePublicDirectory(
+            if (kind == MediaKind.VIDEO) Environment.DIRECTORY_MOVIES else Environment.DIRECTORY_MUSIC,
+        ),
+        "Straw",
+    )
+
     private fun hasPermission(tree: String): Boolean =
         resolver.persistedUriPermissions.any { it.uri.toString() == tree && it.isWritePermission }
 
@@ -75,5 +101,6 @@ class OutputTargetFactory(private val ctx: Context, private val config: ConfigSt
 
     private companion object {
         const val TAG = "Straw"
+        const val SRT_MIME = "application/x-subrip"
     }
 }

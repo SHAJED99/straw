@@ -4,7 +4,7 @@ Last updated: 2026-12-24
 
 The work plan for v1.0 is a tree of phases, done top to bottom; each phase depends on the ones above it. Section numbers (§) point to [SDD.md](SDD.md); FR numbers point to [BRD.md](BRD.md).
 
-**Now:** Phase 3 (native download engine): the media step (merge, MP3/M4A conversion, subtitles), then the engine update and the V8 challenge solver, which YouTube now needs.
+**Now:** Phase 3 (native download engine): the engine update (EngineUpdater) and the V8 challenge solver, which YouTube now needs; then PendingCleanup.
 
 Legend: `[x]` done · `[ ]` not started · *(Should)* may slip to v1.1
 
@@ -55,11 +55,18 @@ Legend: `[x]` done · `[ ]` not started · *(Should)* may slip to v1.1
   - [x] PartDownloader, ProgressParser, SpaceChecker, TaskRunner; Processor for files that need no processing (the rest is the media step); 15 new JVM tests (61 in all)
   - [x] On the phone: a direct MP4 lands in Movies/Straw; a YouTube M4A lands in Music/Straw with its thumbnail; pause keeps the parts and resume continues from 33 MB; a 720p merge downloads both parts and stops with E10 (media step not built), and Retry reuses the parts in 2 s; cancel deletes the work dir
   - [x] Phone tests: 21 of 21 pass, three runs in a row (`TaskRepositoryTest` gained `setPlan`/`setOutput`). One earlier run reported failures whose report was lost; they did not come back
-- [ ] Media step: bring the S-09 `media/` classes and `libstrawmedia.so` (LAME, Opus) to main; add MuxerSupport, SubtitleConverter (§7.5, §8.7)
+- [x] Media step: bring the S-09 `media/` classes and `libstrawmedia.so` (LAME, Opus) to main; add MuxerSupport, SubtitleConverter (§7.5, §8.7)
   - [x] ThumbnailSaver (JPEG, longest side 1280 px)
-  - [ ] Save subtitles beside the file (SRS-STO-05); they are downloaded but not saved yet
+  - [x] Remuxer, AudioTranscoder, OpusDecoder, LameEncoder, WebmAudioReader from `spike/engine`, with a cancelled flag; `libstrawmedia.so` built by CMake (0.36 MB arm64)
+  - [x] Processor: Merge, Rewrap, ConvertAudio; stage and percent while processing; outputs written as `.part` and reused by Retry
+  - [x] MuxerSupport (AV1 in MP4: yes on Android 15), SubtitleConverter (VTT → SRT)
+  - [x] Save subtitles beside the file (SRS-STO-05): Android 15 accepts `.srt` in Movies/Straw
+  - [x] Tests: 6 new JVM tests (67 in all); `ProcessorTest` 5 of 5 and all 27 phone tests pass
+  - [x] Phone checks with real downloads: 720p H.264 + AAC → MP4, 1440p VP9 + Opus → WebM (532 MB), Opus → MP3 (two videos), subtitles; all read back with both tracks and full duration
+  - [x] Fixed: AAC conversion hung on short inputs (spike bug); pause during processing left the task stuck, so pause and network loss now leave PROCESSING tasks alone
   - [ ] YouTube M4A (format 140) is saved as yt-dlp's DASH M4A: check it plays in common players, rewrap if not
-  - [ ] Check HLS rewrap (MPEG-TS → MP4), the MuxerSupport probe on Android 8–13, and `.srt` files beside videos in MediaStore
+  - [ ] Check HLS rewrap (MPEG-TS → MP4), and the MuxerSupport probe and `.srt` beside videos on Android 8–13
+  - [ ] Merge(MP4, true) (Opus audio converted to AAC, then merged) on a real download; only the AAC conversion is tested so far
 - [ ] Storage: OutputTarget (MediaStoreItem, LegacyFile, SafDocument), FileNamer, cleanup (§7.6)
   - [x] OutputTarget (all three), OutputTargetFactory, FileNamer, MediaStoreGateway, WorkDirs; WRITE/READ_EXTERNAL_STORAGE up to API 28
   - [ ] PendingCleanup at start-up (leftover pending items and work dirs of failed or removed tasks)
@@ -70,6 +77,7 @@ Legend: `[x]` done · `[ ]` not started · *(Should)* may slip to v1.1
 - [ ] Engine update: EngineManager, EngineUpdater for yt-dlp, FR-10 (§7.8)
   - [ ] **Needed for YouTube:** the bundled yt-dlp 2025.11.12 gets HTTP 403 on YouTube media; 2026.12.12 works
   - [ ] JsChallengeBridge (V8, D-10): with QuickJS the new yt-dlp needs 48 s for YouTube info on screen and over 90 s in the background
+  - [ ] A resumed task fetches the info again; with QuickJS this failed a recovered task with E99 after a restart. Consider keeping the info JSON in the work dir for a few hours
 - [ ] Bridge: StrawHostApi implementation, ShareActivity, event stream (§7.9)
 - [ ] Notifications: progress, done, failed, time limit (§7.10)
   - [x] Channels, summary "Downloading x of y", done, failed, time limit
@@ -125,3 +133,4 @@ Legend: `[x]` done · `[ ]` not started · *(Should)* may slip to v1.1
 | 2026-12-24 | Pipeline first part built: format resolver, yt-dlp argument builder and runner, info cache and fetcher, ErrorMapper. On the phone, YouTube info takes 11–23 s and resolves as designed. Fixed: the timeout waited for yt-dlp to exit (46 s) instead of killing it; YouTube offered ~150 auto-translated subtitle languages, now only the original. |
 | 2026-12-24 | Pipeline download half and storage built: tasks now download for real. Direct MP4 and YouTube M4A files land in Movies/Straw and Music/Straw with thumbnails; pause, resume, retry and cancel behave as designed; merges stop with E10 until the media step. Found: YouTube refuses the bundled yt-dlp (HTTP 403); a current yt-dlp works but needs the V8 solver to be fast enough. Fixed on the phone: a 0-byte flash on resume and a lost final progress value. |
 | 2026-12-24 | Phone tests for the download half: 21 of 21 pass, three runs in a row. Gradle's install gives up before the Xiaomi's on-screen prompt is answered; installing with adb and running `am instrument` works. |
+| 2026-12-24 | Media step built: merging, MP3 and AAC conversion and subtitles work on the phone with real downloads (720p MP4, 1440p WebM, MP3, SRT beside the video). Fixed a hang in the spike's AAC encoder loop and a task stuck in Processing after a pause. 67 JVM tests and 27 phone tests pass. SDD 0.9. |

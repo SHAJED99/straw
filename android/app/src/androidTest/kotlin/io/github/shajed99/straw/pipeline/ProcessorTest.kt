@@ -1,0 +1,156 @@
+package io.github.shajed99.straw.pipeline
+
+import android.media.MediaExtractor
+import android.media.MediaFormat
+import androidx.test.core.app.ApplicationProvider
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import io.github.shajed99.straw.bridge.MediaKind
+import io.github.shajed99.straw.bridge.TaskStage
+import io.github.shajed99.straw.errors.ErrorCode
+import io.github.shajed99.straw.errors.StrawError
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import java.io.File
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import kotlin.math.PI
+import kotlin.math.sin
+
+/**
+ * SDD 8.7 audio rows on the phone's own codecs: ConvertAudio to MP3 and AAC, Rewrap of an
+ * audio-only file, reuse of a finished output, cancel, and a broken part (E10). The source is
+ * a WAV written here, so no fixture files are needed. Video merges are checked with real
+ * downloads (PROGRESS.md).
+ */
+@RunWith(AndroidJUnit4::class)
+class ProcessorTest {
+    private lateinit var dir: File
+    private val processor = Processor()
+
+    @Before fun setUp() {
+        dir = File(ApplicationProvider.getApplicationContext<android.content.Context>().cacheDir, "processor-test")
+        dir.deleteRecursively()
+        dir.mkdirs()
+    }
+
+    @After fun tearDown() {
+        dir.deleteRecursively()
+    }
+
+    @Test fun convertsToMp3AndDeletesThePart() = runBlocking {
+        val wav = wav(File(dir, "a.wav"), seconds = 3)
+        val stages = mutableListOf<TaskStage>()
+        var last = 0.0
+        val out = processor.process(
+            plan(Processing.ConvertAudio(AudioTarget.MP3_192), "mp3"), parts(PartRole.AUDIO to wav), dir,
+            onStage = { stages += it }, onPercent = { last = it },
+        )
+        assertEquals("out.mp3", out.name)
+        assertEquals(listOf(TaskStage.CONVERTING), stages)
+        assertEquals(100.0, last, 0.0)
+        assertFalse(wav.exists())
+        assertDuration(out, "audio/mpeg", 3.0)
+        // 192 kbps CBR: about 72 KB for 3 s.
+        assertTrue(out.length() in 60_000L..90_000L)
+    }
+
+    @Test fun convertsToAacInM4a() = runBlocking {
+        val wav = wav(File(dir, "a.wav"), seconds = 3)
+        val out = processor.process(plan(Processing.ConvertAudio(AudioTarget.AAC_128), "m4a"), parts(PartRole.AUDIO to wav), dir)
+        assertEquals("out.m4a", out.name)
+        assertDuration(out, MediaFormat.MIMETYPE_AUDIO_AAC, 3.0)
+    }
+
+    @Test fun rewrapsAudioOnlyAndReusesTheOutput() = runBlocking {
+        val wav = wav(File(dir, "a.wav"), seconds = 2)
+        val m4a = processor.process(plan(Processing.ConvertAudio(AudioTarget.AAC_128), "m4a"), parts(PartRole.AUDIO to wav), dir)
+        val single = File(dir, "s.m4a").also { m4a.renameTo(it) }
+
+        val out = processor.process(plan(Processing.Rewrap, "m4a"), parts(PartRole.SINGLE to single), dir)
+        assertDuration(out, MediaFormat.MIMETYPE_AUDIO_AAC, 2.0)
+        assertFalse(single.exists())
+
+        // A second run (Retry) finds out.m4a and does nothing.
+        val stamp = out.lastModified()
+        val again = processor.process(plan(Processing.Rewrap, "m4a"), parts(), dir, onStage = { fail("no stage expected") })
+        assertEquals(out, again)
+        assertEquals(stamp, again.lastModified())
+    }
+
+    @Test fun cancelStopsAndDeletesTheOutput() = runBlocking {
+        val wav = wav(File(dir, "a.wav"), seconds = 120)
+        val job = launch(Dispatchers.Default, start = CoroutineStart.UNDISPATCHED) {
+            processor.process(plan(Processing.ConvertAudio(AudioTarget.MP3_192), "mp3"), parts(PartRole.AUDIO to wav), dir)
+        }
+        delay(500)
+        val started = System.nanoTime()
+        job.cancel()
+        job.join()
+        assertTrue("stopped within 2 s", System.nanoTime() - started < 2_000_000_000L)
+        assertFalse(File(dir, "out.mp3").exists())
+        assertFalse(File(dir, "out.mp3.part").exists())
+        assertTrue("the part stays for the next run", wav.exists())
+    }
+
+    @Test fun brokenPartIsE10AndKeepsThePart() = runBlocking {
+        val junk = File(dir, "a.webm").apply { writeBytes(ByteArray(4096) { it.toByte() }) }
+        try {
+            processor.process(plan(Processing.ConvertAudio(AudioTarget.MP3_192), "mp3"), parts(PartRole.AUDIO to junk), dir)
+            fail("expected E10")
+        } catch (e: StrawError) {
+            assertEquals(ErrorCode.E10, e.code)
+        }
+        assertTrue(junk.exists())
+        assertFalse(File(dir, "out.mp3.part").exists())
+    }
+
+    // ------------------------------------------------------------------ helpers
+
+    private fun plan(processing: Processing, ext: String) = DownloadPlan(
+        parts = emptyList(), processing = processing, outputExt = ext, outputMime = "audio/x",
+        kind = MediaKind.AUDIO, subtitleLangs = emptyList(), estimatedBytes = null, useAria2c = false, label = "test",
+    )
+
+    private fun parts(vararg p: Pair<PartRole, File>) = DownloadedParts(mapOf(*p), null, emptyMap())
+
+    private fun assertDuration(file: File, mime: String, seconds: Double) {
+        val ex = MediaExtractor().apply { setDataSource(file.absolutePath) }
+        try {
+            assertEquals(1, ex.trackCount)
+            val f = ex.getTrackFormat(0)
+            assertEquals(mime, f.getString(MediaFormat.KEY_MIME))
+            val d = f.getLong(MediaFormat.KEY_DURATION) / 1e6
+            assertEquals("duration of ${file.name}", seconds, d, 0.15)
+        } finally {
+            ex.release()
+        }
+    }
+
+    /** 44.1 kHz stereo 16-bit sine (440 Hz left, 660 Hz right). */
+    private fun wav(file: File, seconds: Int): File {
+        val rate = 44_100
+        val frames = rate * seconds
+        val data = frames * 4
+        val b = ByteBuffer.allocate(44 + data).order(ByteOrder.LITTLE_ENDIAN)
+        b.put("RIFF".toByteArray()).putInt(36 + data).put("WAVE".toByteArray())
+        b.put("fmt ".toByteArray()).putInt(16).putShort(1).putShort(2).putInt(rate).putInt(rate * 4).putShort(4).putShort(16)
+        b.put("data".toByteArray()).putInt(data)
+        for (i in 0 until frames) {
+            b.putShort((sin(2 * PI * 440 * i / rate) * 12000).toInt().toShort())
+            b.putShort((sin(2 * PI * 660 * i / rate) * 12000).toInt().toShort())
+        }
+        file.writeBytes(b.array())
+        return file
+    }
+}

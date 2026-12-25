@@ -7,6 +7,7 @@ import io.github.shajed99.straw.bridge.DownloadConfig
 import io.github.shajed99.straw.bridge.EnqueueRequest
 import io.github.shajed99.straw.bridge.FormatChoice
 import io.github.shajed99.straw.bridge.MediaKind
+import io.github.shajed99.straw.bridge.TaskStage
 import io.github.shajed99.straw.bridge.TaskStatus
 import io.github.shajed99.straw.core.Clock
 import io.github.shajed99.straw.data.NativeDb
@@ -43,6 +44,8 @@ class TaskSchedulerTest {
     private val started = Channel<Long>(Channel.UNLIMITED)
     private val results = ConcurrentHashMap<Long, CompletableDeferred<TaskOutcome>>()
     private val notes = Collections.synchronizedList(mutableListOf<String>())
+    /** Fake runs of these ids move to PROCESSING before they wait for their result. */
+    private val processing = Collections.synchronizedSet(mutableSetOf<Long>())
     private lateinit var scheduler: TaskScheduler
 
     private val notifier = object : TaskNotifier {
@@ -59,6 +62,7 @@ class TaskSchedulerTest {
         repo = TaskRepository(db.tasks(), TaskEventBus(), Clock.SYSTEM)
         scheduler = TaskScheduler(repo, config, net, { t ->
             TaskRun {
+                if (t.id in processing) repo.transition(t.id, TaskStatus.PROCESSING, TaskStage.MERGING)
                 started.send(t.id)
                 result(t.id).await()
             }
@@ -121,6 +125,23 @@ class TaskSchedulerTest {
         assertEquals(TaskStatus.CANCELLED, status(b))
         assertTrue("cancel $b" in notes)
         assertFalse(scheduler.pause(a))   // not running any more
+    }
+
+    @Test fun processingCannotBePausedAndOutlivesNetworkLoss() = test {
+        val (a, b) = add("a", "b")
+        processing += a
+        val loop = async { scheduler.runUntilIdle() }
+        started.receive(); started.receive()
+        assertFalse(scheduler.pause(a))
+        assertEquals(TaskStatus.PROCESSING, status(a))
+
+        net.value = NetworkMonitor.State(connected = false, unmetered = false)
+        awaitStatus(b, TaskStatus.WAITING_FOR_NETWORK)
+        assertEquals(TaskStatus.PROCESSING, status(a))
+        result(a).complete(done(a))
+        assertEquals(TaskScheduler.IdleReason.WaitingForNetwork(unmetered = false), loop.await())
+        assertEquals(TaskStatus.COMPLETED, status(a))
+        assertFalse(scheduler.cancel(a))   // finished
     }
 
     @Test fun networkLossWaitsAndReturnRequeues() = test {

@@ -54,6 +54,10 @@ class TaskRepository(
 ) {
     private val mutex = Mutex()
     private val live = ConcurrentHashMap<Long, Progress>()
+    /** 0–100 of the current media step (MERGING, CONVERTING) of a PROCESSING task; memory only. */
+    private val stepPercent = ConcurrentHashMap<Long, Double>()
+    /** Ids of PROCESSING tasks, so the scheduler can decide without a database read. */
+    private val processingIds = ConcurrentHashMap.newKeySet<Long>()
     private val changeFlow = MutableSharedFlow<Unit>(
         extraBufferCapacity = 1,
         onBufferOverflow = BufferOverflow.DROP_OLDEST,
@@ -151,6 +155,8 @@ class TaskRepository(
                 live.remove(id)
                 throttle.forget(id)
             }
+            stepPercent.remove(id)
+            if (to == TaskStatus.PROCESSING) processingIds.add(id) else processingIds.remove(id)
             u = patch(u)
             dao.update(u)
             u
@@ -165,9 +171,22 @@ class TaskRepository(
         val updated = mutex.withLock {
             val t = dao.get(id) ?: return
             if (t.status !in TaskStateMachine.running || t.stage == stage) return
+            stepPercent.remove(id)
             t.copy(stage = stage, updatedAtMs = clock.nowMs()).also { dao.update(it) }
         }
         bus.emit(eventOf(updated))
+    }
+
+    /** Percent (0–100) of the current media step of a PROCESSING task; emits through ProgressThrottle. */
+    suspend fun stepProgress(id: Long, percent: Double) {
+        stepPercent[id] = percent.coerceIn(0.0, 100.0)
+        if (!throttle.check(id).emit) return
+        val t = dao.get(id)
+        if (t == null || t.status != TaskStatus.PROCESSING) {
+            stepPercent.remove(id)
+            return
+        }
+        bus.emit(eventOf(t))
     }
 
     /** Stores the network retries used so far (0–3, SRS-DL-07). */
@@ -243,6 +262,9 @@ class TaskRepository(
         event?.let(bus::emit)
     }
 
+    /** True while the task is PROCESSING: it can no longer be paused and needs no network (PRD task states). */
+    fun isProcessing(id: Long): Boolean = id in processingIds
+
     /** Last progress of a running task, with speed and time left, for snapshots. */
     fun liveProgress(id: Long): Progress? = live[id]
 
@@ -263,6 +285,8 @@ class TaskRepository(
     suspend fun remove(id: Long) {
         mutex.withLock { dao.delete(listOf(id)) }
         live.remove(id)
+        stepPercent.remove(id)
+        processingIds.remove(id)
         throttle.forget(id)
         changeFlow.tryEmit(Unit)
     }
@@ -289,7 +313,8 @@ class TaskRepository(
             taskId = t.id,
             status = t.status,
             stage = t.stage,
-            percent = percentOf(downloaded, total),
+            // While processing, the bar shows the media step; the byte counts stay as downloaded.
+            percent = if (t.status == TaskStatus.PROCESSING) stepPercent[t.id] else percentOf(downloaded, total),
             downloadedBytes = downloaded,
             totalBytes = total,
             speedBps = p?.speedBps,

@@ -99,8 +99,11 @@ class TaskScheduler(
         }
     }
 
-    /** Stops a running task as Paused. False when the task is not running here. */
-    fun pause(id: Long): Boolean = stop(id, Stop.PAUSE)
+    /**
+     * Stops a running task as Paused. False when the task is not running here, or is PROCESSING:
+     * the PRD has no Processing → Paused move, and the media step takes seconds.
+     */
+    fun pause(id: Long): Boolean = if (repo.isProcessing(id)) false else stop(id, Stop.PAUSE)
 
     /** Stops a running task as Cancelled. False when the task is not running here. */
     fun cancel(id: Long): Boolean = stop(id, Stop.CANCEL)
@@ -122,7 +125,9 @@ class TaskScheduler(
             for (t in repo.nextQueued(free)) start(scope, t, wake)
         } else {
             synchronized(lock) {
+                // The media step needs no network; it finishes and the loop waits after it.
                 running.forEach { (id, job) ->
+                    if (repo.isProcessing(id)) return@forEach
                     stops.putIfAbsent(id, Stop.NETWORK)
                     job.cancel()
                 }
@@ -164,7 +169,11 @@ class TaskScheduler(
         } catch (e: CancellationException) {
             val reason = synchronized(lock) { stops[t.id] } ?: Stop.SYSTEM
             withContext(NonCancellable) {
-                repo.transition(t.id, reason.next)
+                // A pause or network stop that raced the move to PROCESSING is refused; queue the
+                // task again so it is not left PROCESSING with no run (its parts are kept).
+                if (!repo.transition(t.id, reason.next) && reason != Stop.CANCEL) {
+                    repo.transition(t.id, TaskStatus.QUEUED)
+                }
                 if (reason == Stop.CANCEL) {
                     notifier.cancelTask(t.id)
                     runCatching { onCancelled(t.id) }.onFailure { Log.w(TAG, "task ${t.id}: cleanup failed", it) }

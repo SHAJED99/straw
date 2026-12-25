@@ -17,7 +17,7 @@ class MediaStoreGateway(private val resolver: ContentResolver) {
         MediaKind.AUDIO -> MediaStore.Audio.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
     }
 
-    private fun relativePath(kind: MediaKind) = if (kind == MediaKind.VIDEO) "Movies/Straw/" else "Music/Straw/"
+    fun relativePath(kind: MediaKind) = if (kind == MediaKind.VIDEO) "Movies/Straw/" else "Music/Straw/"
 
     /** Inserts an item with IS_PENDING = 1, hidden from other apps until [publish]. */
     fun insertPending(kind: MediaKind, displayName: String, mime: String): Uri {
@@ -29,6 +29,21 @@ class MediaStoreGateway(private val resolver: ContentResolver) {
         }
         return resolver.insert(collection(kind), values)
             ?: throw java.io.IOException("MediaStore refused to create $displayName")
+    }
+
+    /**
+     * A non-media file (an .srt) in [relativePath], pending like [insertPending]. MediaProvider
+     * may refuse some MIME types in Movies/; the caller then tries Download/Straw/.
+     */
+    fun insertPendingFile(relativePath: String, displayName: String, mime: String): Uri {
+        val values = ContentValues().apply {
+            put(MediaStore.MediaColumns.DISPLAY_NAME, displayName)
+            put(MediaStore.MediaColumns.MIME_TYPE, mime)
+            put(MediaStore.MediaColumns.RELATIVE_PATH, relativePath)
+            put(MediaStore.MediaColumns.IS_PENDING, 1)
+        }
+        return resolver.insert(MediaStore.Files.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY), values)
+            ?: throw java.io.IOException("MediaStore refused to create $displayName in $relativePath")
     }
 
     /** The name MediaStore actually gave the item (it renames on a clash). */

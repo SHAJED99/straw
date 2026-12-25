@@ -7,6 +7,7 @@ import android.util.Log
 import com.yausername.aria2c.Aria2c
 import com.yausername.youtubedl_android.YoutubeDL
 import io.github.shajed99.straw.data.ConfigStore
+import io.github.shajed99.straw.media.MuxerSupport
 import io.github.shajed99.straw.data.InfoCache
 import io.github.shajed99.straw.data.NativeDb
 import io.github.shajed99.straw.data.TaskEntity
@@ -71,6 +72,7 @@ object ServiceLocator {
     val processor = Processor()
     /** SRS-DL-21: parts one after the other on low-RAM phones. */
     var lowRam = false
+    lateinit var muxerSupport: MuxerSupport
         private set
     val clock: Clock = Clock.SYSTEM
     val dispatchers = AppDispatchers()
@@ -94,7 +96,9 @@ object ServiceLocator {
         initialised = true
         this.app = app
         db = NativeDb.open(app)
-        config = ConfigStore(app.getSharedPreferences(ConfigStore.PREFS, Context.MODE_PRIVATE))
+        val prefs = app.getSharedPreferences(ConfigStore.PREFS, Context.MODE_PRIVATE)
+        config = ConfigStore(prefs)
+        muxerSupport = MuxerSupport(prefs, File(app.cacheDir, "muxer"))
         tasks = TaskRepository(db.tasks(), bus, clock)
         network = NetworkMonitor(app)
         notifications = Notifications(app).also { it.createChannels() }
@@ -135,7 +139,9 @@ object ServiceLocator {
     }
 
     private fun runnerFor(task: TaskEntity): TaskRun =
-        TaskRunner(task, tasks, info, downloader, processor, targets, workDirs, thumbsDir, lowRam)
+        TaskRunner(task, tasks, info, downloader, processor, targets, workDirs, thumbsDir, lowRam) {
+            muxerSupport.mp4Accepts("av01")
+        }
 
     /** Cancel: the work dir and any half-saved file go within 5 s (SRS-DL-12). */
     private suspend fun cleanUpCancelled(id: Long) {

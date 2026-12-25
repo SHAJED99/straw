@@ -96,7 +96,8 @@ class DebugEnqueueReceiver : BroadcastReceiver() {
         sl.scope.launch {
             try {
                 val id = sl.tasks.insert(listOf(EnqueueRequest(
-                    url = url, normalisedUrl = url, choice = choice, subtitleLangs = emptyList(),
+                    url = url, normalisedUrl = url, choice = choice,
+                    subtitleLangs = intent.getStringExtra("subs")?.split(",")?.map { it.trim() }?.filter { it.isNotEmpty() }.orEmpty(),
                     infoToken = intent.getStringExtra("token"),
                 ))).single()
                 Log.i(TAG, "debug: queued task $id for $url")

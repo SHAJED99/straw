@@ -43,6 +43,14 @@ android {
         }
     }
 
+    // libstrawmedia.so: LAME (MP3 encoder) and libopus (Opus decoder), SDD D-11.
+    externalNativeBuild {
+        cmake {
+            path = file("src/main/cpp/CMakeLists.txt")
+            version = "3.22.1"
+        }
+    }
+
     buildTypes {
         release {
             // TODO: Add your own signing config for the release build.
