@@ -40,7 +40,7 @@ AppUpdateOffer? selectRelease(
   }
   final names = (data['assets'] as List).map((a) => a['name']).toSet();
   String? apk;
-  for (final abi in abis) {
+  for (final abi in [...abis, 'universal']) {
     final name = 'straw-$version-$abi.apk';
     if (names.contains(name)) {
       apk = '$website/releases/download/$tag/$name';
@@ -55,15 +55,70 @@ AppUpdateOffer? selectRelease(
   );
 }
 
+/// GitHub's public latest-release redirect works independently of REST quotas.
+/// Reconstruct asset URLs locally, only from a canonical tag for this project.
+Future<AppUpdateOffer?> releaseFromWeb(
+  http.Client client,
+  String current,
+  List<String> abis,
+) async {
+  final request = http.Request('HEAD', Uri.parse('$website/releases/latest'))
+    ..followRedirects = false;
+  final response = await client
+      .send(request)
+      .timeout(const Duration(seconds: 15));
+  await response.stream.drain<void>().timeout(const Duration(seconds: 15));
+  final location = response.headers['location'];
+  if (![301, 302, 303, 307, 308].contains(response.statusCode) ||
+      location == null) {
+    throw const FormatException('Missing release redirect');
+  }
+  if (location == '$website/releases') throw const NoRelease();
+  const prefix = '$website/releases/tag/';
+  if (!location.startsWith(prefix)) {
+    throw const FormatException('Unexpected repository');
+  }
+  final tag = location.substring(prefix.length);
+  final version = SemVer.tryParse(tag);
+  final installed = SemVer.tryParse(current);
+  if (version == null || tag != 'v$version' || installed == null) {
+    throw const FormatException('Invalid release version');
+  }
+  if (!(version > installed)) return null;
+  final sums = await client
+      .get(Uri.parse('$website/releases/download/$tag/SHA256SUMS.txt'))
+      .timeout(const Duration(seconds: 15));
+  final names = [...abis, 'universal'].map((abi) => 'straw-$version-$abi.apk');
+  return selectRelease(
+    {
+      'tag_name': tag,
+      'draft': false,
+      'prerelease': false,
+      'assets': [
+        if (sums.statusCode == 200)
+          for (final name in names)
+            if (checksum(sums.body, name) != null) {'name': name},
+      ],
+    },
+    current,
+    abis,
+  );
+}
+
+class NoRelease implements Exception {
+  const NoRelease();
+}
+
 class Updates {
-  Updates(this.api, this.db);
+  Updates(this.api, this.db, {http.Client? client})
+    : client = client ?? http.Client();
   final StrawHostApi api;
   final AppDatabase db;
   final offer = Rxn<AppUpdateOffer>();
   final busy = false.obs;
   final message = ''.obs;
   final installed = ''.obs;
-  final client = http.Client();
+  final http.Client client;
   int get now => DateTime.now().millisecondsSinceEpoch;
   Future<void> save(AppUpdateStateCompanion changes) async {
     await db.update(db.appUpdateState).write(changes);
@@ -77,12 +132,6 @@ class Updates {
       final device = await api.deviceInfo();
       installed.value = device.appVersion;
       final row = await db.select(db.appUpdateState).getSingle();
-      if ((row.rateLimitedUntilMs ?? 0) > now) {
-        if (manual) {
-          message.value = "Couldn't check for updates. Try again later.";
-        }
-        return;
-      }
       final dismissed = now - (row.dismissedAtMs ?? 0) < 3 * dayMs;
       if (!manual && (!auto || now - (row.lastCheckedAtMs ?? 0) < dayMs)) {
         final v = SemVer.tryParse(row.latestVersion ?? '');
@@ -100,27 +149,35 @@ class Updates {
         return;
       }
       await save(AppUpdateStateCompanion(lastCheckedAtMs: Value(now)));
-      final res = await client
-          .get(
-            Uri.https('api.github.com', '/repos/$repo/releases/latest'),
-            headers: {'User-Agent': 'Straw/${device.appVersion}'},
-          )
-          .timeout(const Duration(seconds: 15));
-      if (res.statusCode == 403 || res.statusCode == 429) {
-        await save(
-          AppUpdateStateCompanion(rateLimitedUntilMs: Value(now + dayMs)),
-        );
+      final AppUpdateOffer? next;
+      if ((row.rateLimitedUntilMs ?? 0) > now) {
+        next = await releaseFromWeb(client, device.appVersion, device.abis);
+      } else {
+        final res = await client
+            .get(
+              Uri.https('api.github.com', '/repos/$repo/releases/latest'),
+              headers: {'User-Agent': 'Straw/${device.appVersion}'},
+            )
+            .timeout(const Duration(seconds: 15));
+        if (res.statusCode == 403 || res.statusCode == 429) {
+          final reset = int.tryParse(res.headers['x-ratelimit-reset'] ?? '');
+          final until = reset == null
+              ? now + 3600000
+              : (reset * 1000).clamp(now + 60000, now + dayMs).toInt();
+          await save(AppUpdateStateCompanion(rateLimitedUntilMs: Value(until)));
+          next = await releaseFromWeb(client, device.appVersion, device.abis);
+        } else if (res.statusCode == 404) {
+          throw const NoRelease();
+        } else if (res.statusCode == 200) {
+          next = selectRelease(
+            jsonDecode(utf8.decode(res.bodyBytes)) as Map<String, dynamic>,
+            device.appVersion,
+            device.abis,
+          );
+        } else {
+          throw http.ClientException('GitHub HTTP ${res.statusCode}');
+        }
       }
-      if (res.statusCode == 404) {
-        if (manual) message.value = 'No public release is available.';
-        return;
-      }
-      if (res.statusCode != 200) throw const FormatException();
-      final next = selectRelease(
-        jsonDecode(utf8.decode(res.bodyBytes)) as Map<String, dynamic>,
-        device.appVersion,
-        device.abis,
-      );
       await save(
         AppUpdateStateCompanion(
           latestVersion: Value(next?.version.toString()),
@@ -136,6 +193,17 @@ class Updates {
           ? null
           : next;
       if (manual && next == null) message.value = 'Straw is up to date.';
+    } on NoRelease {
+      offer.value = null;
+      await save(
+        const AppUpdateStateCompanion(
+          latestVersion: Value(null),
+          releaseNotes: Value(null),
+          releaseUrl: Value(null),
+          apkUrl: Value(null),
+        ),
+      );
+      if (manual) message.value = 'No public release is available.';
     } catch (e, stack) {
       Diagnostics.record('Update check', e, stack);
       if (manual) {

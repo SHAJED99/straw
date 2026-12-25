@@ -781,7 +781,7 @@ class GithubClient {
   GithubClient(this._http, {required String repo, required String appVersion});
   /// GET https://api.github.com/repos/<repo>/releases/latest
   /// Headers: Accept: application/vnd.github+json, User-Agent: Straw/<appVersion>.
-  /// 404 → null. 403/429 → throws RateLimitedException. Other errors → throws.
+  /// 404 → null. 403/429 → use the public latest-release redirect. Other errors → throws.
   Future<GithubRelease?> latestRelease();
   /// Downloads a small text asset (SHA256SUMS.txt), max 64 KB.
   Future<String> fetchText(String url);
@@ -796,7 +796,7 @@ abstract final class Sha256Sums {
 // data/repositories/app_update_service.dart (SRS-UPD-01…12)
 class AppUpdateService {
   AppUpdateService(this._db, this._github, this._native, this._settings, this._clock);
-  /// Runs only if auto-check is on, 24 h have passed and not rate-limited; force skips those rules.
+  /// Runs only if auto-check is on, 24 h have passed and the daily check is due. Manual checks skip the daily throttle.
   /// Returns an offer if the latest release is newer than the installed version.
   Future<AppUpdateOffer?> check({required bool force});
   /// Offer to show in the Home banner, honouring dismissal (3 days).
@@ -2104,7 +2104,7 @@ Name: `FileNamer.unique(FileNamer.sanitize(title, id), ext) { nameExists(it) }`.
 
 ### 8.11 Update checks
 
-- App (Dart, `AppUpdateService.check`): skip unless forced or (auto-check on, `now − lastCheckedAt ≥ 24 h`, `now ≥ rateLimitedUntil`). `latestRelease()`; null or draft or prerelease → none. `SemVer.tryParse(tagName)` null → none. Not greater than installed → none. Pick the asset (6.6). On 403/429 set `rateLimitedUntil = now + 24 h`; show "Couldn't check for updates. Try again later." only when forced.
+- App (Dart, `AppUpdateService.check`): skip unless forced or (auto-check on, `now − lastCheckedAt ≥ 24 h`). `latestRelease()`; null or draft or prerelease → none. `SemVer.tryParse(tagName)` null → none. Not greater than installed → none. Pick the asset (6.6). On 403/429, pause REST calls until the GitHub reset time (one hour by default). During backoff, use the official latest-release HEAD redirect, require a canonical project version tag and select a matching ABI or universal APK listed in SHA256SUMS.txt. Manual checks can use this fallback immediately.
 - Banner: show if an offer exists and not (`dismissedVersion == version` and `now − dismissedAt < 3 days`).
 - Engine (Kotlin, `EngineManager.check`): skip unless forced or (auto-check on, 7 days passed, network unmetered). Compare yt-dlp versions (`YYYY.MM.DD[.N]`) by numeric parts.
 

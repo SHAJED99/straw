@@ -116,7 +116,8 @@ Legend: `[x]` done · `[ ]` outstanding · *(Should)* may slip to v1.1
 
 ## 5. Release pipeline
 
-- [ ] Create the signing key and an offline backup; add the GitHub Actions secrets
+- [x] Create the production signing key outside the repository
+- [ ] Back up the signing credentials offline and configure GitHub Actions signing secrets
 - [ ] Actions workflow: a version tag builds signed per-ABI APKs and `SHA256SUMS.txt`
 - [x] versionCode = base × 10 + ABI digit
 - [ ] Publish the README, privacy policy and contribution guide
@@ -140,6 +141,7 @@ Legend: `[x]` done · `[ ]` outstanding · *(Should)* may slip to v1.1
 
 | Date | What changed |
 | --- | --- |
+| 2026-12-26 | Prepared v0.1.1 for public distribution. The app updater checks the official release redirect during GitHub REST backoff. Added four fallback tests. Analysis clean and 47 Flutter tests passed. |
 | 2026-12-26 | Engine checks and installation controls now appear only in Settings. The share sheet skips the automatic engine update check. |
 | 2026-12-26 | Reproduced startup crash on Pixel 8 Pro after activation. R8 removed reflective ZIP extra-field constructors required by Commons Compress. Added a release keep rule. Installed in place and confirmed engine startup in 699 ms. Include first-run engine extraction in release smoke tests. |
 | 2026-12-25 | Added the mint straw and download arrow SVG, Android adaptive and monochrome vectors, density icons and Flutter header asset. |

@@ -2,7 +2,7 @@
 
 A free, open-source Android video downloader. Share a video from any app to Straw, pick a quality, and it downloads in the background into your gallery.
 
-**Status:** early development. There is no release yet.
+**Early release.** Download signed APKs from [GitHub Releases](https://github.com/SHAJED99/straw/releases/latest), the only official download source. Choose the universal APK if you are unsure which CPU your phone uses. Android 8 or later is required.
 
 ## Rules
 
