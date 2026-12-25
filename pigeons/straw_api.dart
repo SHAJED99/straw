@@ -236,6 +236,7 @@ abstract class StrawHostApi {
   void openFile(String contentUri, String mimeType);          // ACTION_VIEW chooser ("Open with…")
   void shareFiles(List<String> contentUris, String mimeType);
   @async List<bool> filesExist(List<String> contentUris);
+  @async Map<String, String> savedSubtitles(String contentUri);
   @async bool deleteFile(String contentUri);
 
   // Share activity (SRS-INP)

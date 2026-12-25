@@ -149,7 +149,12 @@ class TaskRepository(
                     rawError = (error?.raw ?: error?.message)?.cutUtf8(RAW_ERROR_MAX_BYTES),
                 )
                 to == TaskStatus.QUEUED && t.status == TaskStatus.FAILED ->
-                    u = u.copy(errorCode = null, rawError = null, attempt = 0)
+                    // Never retry a rejected media URL from cached metadata. Keep
+                    // local parts and preserve the fast retry for processing/storage.
+                    u = u.copy(
+                        errorCode = null, rawError = null, attempt = 0,
+                        infoToken = if (t.errorCode in listOf("E06", "E10")) t.infoToken else null,
+                    )
             }
             if (to !in TaskStateMachine.running) {
                 live.remove(id)
@@ -160,6 +165,14 @@ class TaskRepository(
             u = patch(u)
             dao.update(u)
             u
+        }
+        if (to == TaskStatus.FAILED) {
+            val http = Regex("""(?i)HTTP(?: Error)?[ :]+([45]\d\d)\b""")
+                .find(updated.rawError.orEmpty())?.groupValues?.get(1)
+            io.github.shajed99.straw.core.Diagnostics.record(
+                "Download ${updated.errorCode} bytes=${updated.downloadedBytes}" +
+                    (http?.let { " HTTP $it" } ?: "")
+            )
         }
         bus.emit(eventOf(updated))
         changeFlow.tryEmit(Unit)
@@ -198,13 +211,14 @@ class TaskRepository(
     }
 
     /** Stores what the run resolved: title, thumbnail and duration (kept if null), size estimate and label. */
-    suspend fun setPlan(id: Long, plan: DownloadPlan, title: String?, thumbnailUrl: String?, durationSec: Long?) {
+    suspend fun setPlan(id: Long, plan: DownloadPlan, title: String?, thumbnailUrl: String?, durationSec: Long?, infoToken: String? = null) {
         val updated = mutex.withLock {
             val t = dao.get(id) ?: return
             t.copy(
                 title = title ?: t.title,
                 thumbnailUrl = thumbnailUrl ?: t.thumbnailUrl,
                 durationSec = durationSec ?: t.durationSec,
+                infoToken = infoToken ?: t.infoToken,
                 estimatedBytes = plan.estimatedBytes,
                 totalBytes = t.totalBytes ?: plan.estimatedBytes,
                 formatLabel = plan.label,
@@ -305,7 +319,7 @@ class TaskRepository(
     /** True when any task is Queued, Downloading, Processing or Waiting for network. */
     suspend fun hasWork(): Boolean = dao.workCount() > 0
 
-    private fun eventOf(t: TaskEntity): TaskEvent {
+    fun eventOf(t: TaskEntity): TaskEvent {
         val p = live[t.id]
         val downloaded = p?.downloadedBytes ?: t.downloadedBytes
         val total = p?.totalBytes ?: t.totalBytes

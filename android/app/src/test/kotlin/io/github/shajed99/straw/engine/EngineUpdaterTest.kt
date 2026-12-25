@@ -23,6 +23,14 @@ class EngineUpdaterTest {
         "https://github.com/yt-dlp/yt-dlp/releases/download/2026.12.20/SHA2-256SUMS",
     )
 
+    @Test fun stableRedirectPinsBothFilesAndRejectsUnexpectedTags() {
+        val root = "https://github.com/yt-dlp/yt-dlp/releases/tag/"
+        assertEquals(release, EngineUpdater.releaseFromLocation(root + release.tag))
+        assertNull(EngineUpdater.releaseFromLocation(root + "2026.12.20/other"))
+        assertNull(EngineUpdater.releaseFromLocation(root + "nightly"))
+        assertNull(EngineUpdater.releaseFromLocation("https://example.org/tag/2026.12.20"))
+    }
+
     private class FakeHttp(val files: Map<String, ByteArray>) : HttpsClient("test") {
         override suspend fun getText(url: String) = String(files.getValue(url))
         override suspend fun download(url: String, to: File, onProgress: (Long, Long?) -> Unit) {

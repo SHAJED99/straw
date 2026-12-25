@@ -29,3 +29,19 @@ enum ErrorCode {
   /// Errors that a newer engine may fix (SRS-ENG-06).
   bool get suggestsEngineUpdate => this == e01 || this == e07 || this == e99;
 }
+
+String failureReason(String? code) => switch (ErrorCode.fromCode(code)) {
+  ErrorCode.e01 => "Straw can't download from this link.",
+  ErrorCode.e02 =>
+    'Private videos and links that need a login are unsupported.',
+  ErrorCode.e03 => 'This video is copy-protected.',
+  ErrorCode.e04 => 'This video is unavailable in your country.',
+  ErrorCode.e05 => 'Check your internet connection.',
+  ErrorCode.e06 => 'Free up storage and try again.',
+  ErrorCode.e07 => 'This video is no longer available.',
+  ErrorCode.e08 => 'Age-restricted videos require a login.',
+  ErrorCode.e09 => 'The site is limiting downloads. Try again later.',
+  ErrorCode.e10 => 'Could not process the downloaded file.',
+  ErrorCode.e11 => 'Wait until the live stream ends.',
+  ErrorCode.e99 => 'Download failed. Try again or check for engine updates.',
+};

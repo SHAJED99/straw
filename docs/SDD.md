@@ -1887,25 +1887,11 @@ open class HttpsClient(private val userAgent: String) {
 
 ### 7.9 Bridge and activities
 
-```kotlin
-// bridge/StrawApiImpl.kt — implements the generated StrawHostApi; one instance per Flutter engine
-class StrawApiImpl(private val activity: Activity?, private val locator: ServiceLocator) : StrawHostApi {
-    // Each method: run on Dispatchers.IO (or Main for activity work), map errors with ErrorMapper.toFlutterError.
-    // enqueue → repo.insert → QueueStarter.ensureRunning.
-    // pause/cancel → scheduler.pause/cancel if running, else repo.transition.
-    // resume/retry → repo.transition(QUEUED) (retry also resets attempt) → QueueStarter.ensureRunning.
-    // configure → config.config = it → QueueStarter.ensureRunning (parallel count may allow more).
-}
+`BridgeActivity` creates an engine in a shared FlutterEngineGroup. MainActivity runs `main` with plugins and ShareActivity runs `shareMain` from main.dart with automatic plugin registration disabled. The share engine uses Pigeon only. The main engine imports completed tasks into Drift in a transaction and acknowledges the task IDs afterwards. A repeated import checks the native ID and content URI before acknowledging.
 
-// bridge/TaskEventsHandler.kt — generated stream handler; collects TaskEventBus.events and sends to the sink
-class TaskEventsHandler : TaskEventsStreamHandler()
+Each activity registers StrawApiImpl and its TaskEventsStreamHandler on the engine messenger. AndroidApi manages permission and folder results, file actions and update installation. Activity cleanup cancels the UI scope. The queue runs independently. Every host IO call waits for startup recovery. A process-wide mutex serializes duplicate checks and enqueue across both engines.
 
-class MainActivity : FlutterActivity()   // configureFlutterEngine: register StrawApiImpl, events, flutter API;
-                                         // onNewIntent: launch URI from notification → StrawFlutterApi.onLaunchUri
-class ShareActivity : FlutterActivity()  // translucent theme, BackgroundMode.transparent,
-                                         // engine = FlutterEngineGroup.createAndRunEngine(entrypoint "shareMain");
-                                         // keeps the intent's EXTRA_TEXT for takeSharedText(); onNewIntent → onSharedText
-```
+PendingCleanup runs before the queue starts. It keeps failed and paused work directories for retry and deletes cancelled, completed and orphaned task directories. It limits MediaStore deletion to pending rows owned by this package in Straw folders and preserves active output IDs. On older Android versions it only removes legacy partials recorded in Room. Untracked public files are left alone.
 
 ### 7.10 Notifications
 
@@ -2303,3 +2289,5 @@ Other findings: the Wi-Fi used had flaky DNS (`[Errno 7] No address associated w
 | 0.8 | 2026-12-24 | Pipeline download half as built: `ProgressParser` + `sumProgress`, `SpaceChecker` (bytes already in the work dir count), `PartDownloader` on `YtDlpRunner` (no `stop`), `Processor` (None only so far), `TaskRunner` constructor, `setPlan` with duration, `clearOutput`. Storage: `OutputTarget.location`, `OutputTargetFactory.create` without taskId and with `discard`, `WorkDirs`, `MediaStoreGateway.displayName`. `TaskScheduler` gets an `onCancelled` hook. 8.2 rules for leftovers, retries, progress and cancel. Measured: the bundled yt-dlp (2025.11.12) gets HTTP 403 on YouTube media; 2026.12.12 works but its info call takes 48 s in the foreground and over 90 s in the background with QuickJS, so YouTube needs `EngineUpdater` and `JsChallengeBridge` (D-10) before release. |
 | 0.9 | 2026-12-24 | Media step as built: `libstrawmedia.so` and the `media/` classes from S-09, with a `cancelled` flag in `Remuxer` and `AudioTranscoder`, optional `Remuxer.Input`, and a fix for `toAac` hanging when an earlier drain took the end-of-stream buffer; `MuxerSupport` is a class cached per Android build; `SubtitleConverter`; `Processor` with `onStage`, `.part` outputs and `finishedOutput`; `TaskRepository.stepProgress` and `isProcessing`; `TaskScheduler` refuses pause and network stops during PROCESSING (PRD has no Processing → Paused); `OutputTargetFactory.createSubtitle`. Android 15 accepts `.srt` files in Movies/Straw. |
 | 0.10 | 2026-12-25 | Engine update and V8 solver as built: `EngineManager` (prefs keys, `installedVersion`, `states`, `autoCheck` property), `EngineGate` (new), `EngineUpdater` installs a `Release` and gets `runVersion`, `JsChallengeBridge.installPlugin`, `HttpsClient.getText` (was `getJson`) and `allowed`. `YtDlpRunner` takes `gate` and a suspend `prepare` instead of `extraArgs`. `BuildConfig.BUNDLED_YTDLP` = 2025.11.12. Manifest sets `usesCleartextTraffic="false"` (SRS-COM-01). |
+| 0.11 | 2026-12-25 | S-08 on Xiaomi 21121119SG (Android 13), yt-dlp 2026.12.12. YouTube info took 18.607 s foreground and 28.074 s background, of which V8 used 4.046 s and 1.032 s respectively. These are two individual samples with different scripts. The background run is close to the 30 s timeout. Rejected loopback POST requests now half-close the response and drain the incoming body for up to 250 ms to prevent a TCP reset. |
+| 0.12 | 2026-12-25 | Added recovery cleanup, bridge and share engine, task progress notifications and a first Flutter interface. The main engine uses MaterialApp with GetX bindings and a DownloadController. |

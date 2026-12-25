@@ -136,6 +136,20 @@ class JsChallengeBridge(private val ctx: Context) {
             write(bytes)
             flush()
         }
+        if (code == 403 || code == 405) {
+            // A rejected POST can still have bytes in flight. Send EOF before
+            // closing, then drain a bounded body so TCP doesn't reset the reply.
+            s.shutdownOutput()
+            s.soTimeout = 250
+            var remaining = len.coerceIn(0, MAX_BODY)
+            val buffer = ByteArray(8192)
+            val deadline = System.nanoTime() + 250_000_000L
+            while (remaining > 0 && System.nanoTime() < deadline) {
+                val count = input.read(buffer, 0, minOf(buffer.size, remaining))
+                if (count < 0) break
+                remaining -= count
+            }
+        }
     }
 
     private fun tokenMatches(given: String?): Boolean =

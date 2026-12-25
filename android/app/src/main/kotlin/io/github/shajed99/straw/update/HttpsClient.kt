@@ -16,6 +16,20 @@ import java.net.URL
  */
 open class HttpsClient(private val userAgent: String) {
 
+    /** Inspect a public release redirect without downloading the whole release page. */
+    open suspend fun redirect(url: String): String? = withContext(Dispatchers.IO) {
+        require(allowed(url))
+        val c = URL(url).openConnection() as HttpURLConnection
+        try {
+            c.connectTimeout = 15_000
+            c.readTimeout = 15_000
+            c.instanceFollowRedirects = false
+            c.requestMethod = "HEAD"
+            c.setRequestProperty("User-Agent", userAgent)
+            if (c.responseCode in 300..399) c.getHeaderField("Location") else null
+        } finally { c.disconnect() }
+    }
+
     /** GET as UTF-8 text (JSON or a checksum file). */
     open suspend fun getText(url: String): String = withContext(Dispatchers.IO) {
         open(url).let { c ->

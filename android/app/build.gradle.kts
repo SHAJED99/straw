@@ -7,6 +7,8 @@ plugins {
     id("dev.flutter.flutter-gradle-plugin")
 }
 
+val releaseStore = providers.environmentVariable("STRAW_KEYSTORE").orNull
+
 android {
     namespace = "io.github.shajed99.straw"
     compileSdk = flutter.compileSdkVersion
@@ -15,10 +17,6 @@ android {
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
-    }
-
-    kotlinOptions {
-        jvmTarget = JavaVersion.VERSION_17.toString()
     }
 
     defaultConfig {
@@ -58,12 +56,47 @@ android {
         }
     }
 
+    signingConfigs {
+        if (releaseStore != null) {
+            create("production") {
+                storeFile = file(releaseStore)
+                storePassword = System.getenv("STRAW_STORE_PASSWORD")
+                keyAlias = System.getenv("STRAW_KEY_ALIAS")
+                keyPassword = System.getenv("STRAW_KEY_PASSWORD")
+            }
+        }
+    }
     buildTypes {
         release {
-            // TODO: Add your own signing config for the release build.
-            // Signing with the debug keys for now, so `flutter run --release` works.
-            signingConfig = signingConfigs.getByName("debug")
+            proguardFile("proguard-rules.pro")
+            check(releaseStore != null || System.getenv("GITHUB_ACTIONS") != "true") {
+                "GitHub releases require a signing key"
+            }
+            signingConfig = signingConfigs.getByName(if (releaseStore == null) "debug" else "production")
         }
+    }
+}
+
+androidComponents {
+    onVariants(selector().withBuildType("release")) { variant ->
+        val (major, minor, patch) = flutter.versionName.split('.').map(String::toInt)
+        require(minor in 0..99 && patch in 0..99)
+        val base = (major * 10000 + minor * 100 + patch) * 10
+        variant.outputs.forEach { output ->
+            val digit = when (output.filters.firstOrNull { it.filterType.name == "ABI" }?.identifier) {
+                "armeabi-v7a" -> 1
+                "arm64-v8a" -> 2
+                "x86_64" -> 3
+                else -> 0
+            }
+            output.versionCode.set(base + digit)
+        }
+    }
+}
+
+kotlin {
+    compilerOptions {
+        jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
     }
 }
 

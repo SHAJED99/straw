@@ -70,6 +70,18 @@ class TaskRepositoryTest {
         job.cancel()
     }
 
+    @Test fun retryRefreshesRejectedLinksButResumeKeepsMetadata() = runTest {
+        val id = repo.insert(listOf(req("a").copy(infoToken = "cached"))).single()
+        repo.transition(id, TaskStatus.DOWNLOADING)
+        repo.transition(id, TaskStatus.PAUSED)
+        repo.transition(id, TaskStatus.QUEUED)
+        assertEquals("cached", repo.get(id)!!.infoToken)
+        repo.transition(id, TaskStatus.DOWNLOADING)
+        repo.transition(id, TaskStatus.FAILED, error = StrawError(ErrorCode.E99, "HTTP Error 403: Forbidden"))
+        repo.transition(id, TaskStatus.QUEUED)
+        assertNull(repo.get(id)!!.infoToken)
+    }
+
     @Test fun refusesMovesOutsideTheTable() = runTest {
         val id = repo.insert(listOf(req("a"))).single()
         assertFalse(repo.transition(id, TaskStatus.COMPLETED))

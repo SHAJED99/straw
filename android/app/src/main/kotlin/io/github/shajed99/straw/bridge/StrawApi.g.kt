@@ -1423,6 +1423,7 @@ interface StrawHostApi {
   fun openFile(contentUri: String, mimeType: String)
   fun shareFiles(contentUris: List<String>, mimeType: String)
   fun filesExist(contentUris: List<String>, callback: (Result<List<Boolean>>) -> Unit)
+  fun savedSubtitles(contentUri: String, callback: (Result<Map<String, String>>) -> Unit)
   fun deleteFile(contentUri: String, callback: (Result<Boolean>) -> Unit)
   fun takeSharedText(): String?
   fun takeLaunchUri(): String?
@@ -1962,6 +1963,26 @@ interface StrawHostApi {
             val args = message as List<Any?>
             val contentUrisArg = args[0] as List<String>
             api.filesExist(contentUrisArg) { result: Result<List<Boolean>> ->
+              val error = result.exceptionOrNull()
+              if (error != null) {
+                reply.reply(StrawApiPigeonUtils.wrapError(error))
+              } else {
+                val data = result.getOrNull()
+                reply.reply(StrawApiPigeonUtils.wrapResult(data))
+              }
+            }
+          }
+        } else {
+          channel.setMessageHandler(null)
+        }
+      }
+      run {
+        val channel = BasicMessageChannel<Any?>(binaryMessenger, "dev.flutter.pigeon.straw.StrawHostApi.savedSubtitles$separatedMessageChannelSuffix", codec)
+        if (api != null) {
+          channel.setMessageHandler { message, reply ->
+            val args = message as List<Any?>
+            val contentUriArg = args[0] as String
+            api.savedSubtitles(contentUriArg) { result: Result<Map<String, String>> ->
               val error = result.exceptionOrNull()
               if (error != null) {
                 reply.reply(StrawApiPigeonUtils.wrapError(error))

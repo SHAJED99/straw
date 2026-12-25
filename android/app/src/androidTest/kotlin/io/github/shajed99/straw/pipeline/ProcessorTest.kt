@@ -115,6 +115,35 @@ class ProcessorTest {
         assertFalse(File(dir, "out.mp3.part").exists())
     }
 
+    private fun fixture(asset: String, name: String): File = File(dir, name).also { file ->
+        androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().context.assets.open(asset).use { src ->
+            file.outputStream().use { src.copyTo(it) }
+        }
+    }
+
+    private fun assertVideoAndAudio(out: File) {
+        val ex = MediaExtractor()
+        try {
+            ex.setDataSource(out.absolutePath)
+            val formats = (0 until ex.trackCount).map { ex.getTrackFormat(it) }
+            assertEquals(setOf("video/avc", "audio/mp4a-latm"), formats.map { it.getString(MediaFormat.KEY_MIME) }.toSet())
+            for (format in formats) assertEquals(2.0, format.getLong(MediaFormat.KEY_DURATION) / 1e6, 0.2)
+        } finally { ex.release() }
+    }
+
+    @Test fun rewrapsMpegTransportStream() = runBlocking {
+        val src = fixture("test-hls.ts", "s.ts")
+        assertVideoAndAudio(processor.process(plan(Processing.Rewrap, "mp4"),
+            parts(PartRole.SINGLE to src), dir))
+    }
+
+    @Test fun mergesAvcWithConvertedOpus() = runBlocking {
+        val video = fixture("test-avc.mp4", "v.mp4")
+        val audio = fixture("test-opus.webm", "a.webm")
+        assertVideoAndAudio(processor.process(plan(Processing.Merge(Container.MP4, true), "mp4"),
+            parts(PartRole.VIDEO to video, PartRole.AUDIO to audio), dir))
+    }
+
     // ------------------------------------------------------------------ helpers
 
     private fun plan(processing: Processing, ext: String) = DownloadPlan(

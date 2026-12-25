@@ -14,6 +14,7 @@ class ErrorMapperTest {
         val ffmpegNoise = "WARNING: ffmpeg-location /data/app/lib/libffmpeg.so does not exist! Continuing without ffmpeg.\n" +
             "WARNING: ffmpeg not found. The downloaded format may not be the best available.\n"
         mapOf(
+            "ERROR: [youtube] BaW_jenozKc: This video is unavailable" to ErrorCode.E07,
             "ERROR: [generic] This video is DRM protected" to ErrorCode.E03,
             "ERROR: [youtube] x: This live event will begin in 3 hours." to ErrorCode.E11,
             "ERROR: [youtube] x: Sign in to confirm your age. This video may be inappropriate for some users." to ErrorCode.E08,

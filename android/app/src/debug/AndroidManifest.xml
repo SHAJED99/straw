@@ -9,6 +9,7 @@
         <!-- Debug builds only: queue a task from adb (see DebugEnqueueReceiver). -->
         <receiver
             android:name=".debug.DebugEnqueueReceiver"
+            android:permission="android.permission.DUMP"
             android:exported="true" />
     </application>
 </manifest>

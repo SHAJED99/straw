@@ -31,7 +31,7 @@ object ErrorMapper {
                 any("getaddrinfo", "name or service not known", "network is unreachable")(s)) ||
                 any("no address associated with hostname", "[errno 7]", "connection reset", "timed out")(s)
         },
-        Rule(ErrorCode.E07, any("video unavailable", "has been removed", "does not exist", "http error 404", "http error 410")),
+        Rule(ErrorCode.E07, any("video unavailable", "video is unavailable", "has been removed", "does not exist", "http error 404", "http error 410")),
         Rule(ErrorCode.E01, any("unsupported url", "no video formats found", "no media found")),
     )
 

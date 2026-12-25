@@ -162,11 +162,21 @@ object ServiceLocator {
                 ready.completeExceptionally(t)
             }
         }
+        scope.launch {
+            bus.events.collect { event ->
+                runCatching { notifications.progress(event) { tasks.get(event.taskId)?.title } }
+                    .onFailure { Log.w(TAG, "Cannot show task progress", it) }
+            }
+        }
         recovered = scope.async {
             // A process that died mid-download left tasks Downloading; put them back in the queue.
             val moved = tasks.recoverAfterProcessStart()
             if (moved > 0) Log.i(TAG, "recovered $moved task(s) to Queued")
+            runCatching { io.github.shajed99.straw.storage.PendingCleanup.run(app, tasks, targets) }
+                .onFailure { Log.w(TAG, "Startup cleanup incomplete", it) }
             infoCache.deleteOlderThan()
+            runCatching { io.github.shajed99.straw.update.AppInstaller.recover() }
+                .onFailure { Log.w(TAG, "Update recovery failed", it) }
         }
         scope.launch {
             recovered.await()
@@ -180,7 +190,7 @@ object ServiceLocator {
         }
 
     /** Cancel: the work dir and any half-saved file go within 5 s (SRS-DL-12). */
-    private suspend fun cleanUpCancelled(id: Long) {
+    suspend fun cleanUpCancelled(id: Long) {
         tasks.get(id)?.outputUri?.let { targets.discard(it) }
         workDirs.delete(id)
     }

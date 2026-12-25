@@ -1,0 +1,5 @@
+<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+    <background android:drawable="@color/straw_teal"/>
+    <foreground android:drawable="@drawable/straw_foreground"/>
+    <monochrome android:drawable="@drawable/straw_mono"/>
+</adaptive-icon>

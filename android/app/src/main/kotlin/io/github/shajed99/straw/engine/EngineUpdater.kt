@@ -30,7 +30,12 @@ open class EngineUpdater(
     /** Latest stable release tag (= version), e.g. '2026.12.12'. */
     suspend fun latestVersion(): String = latestRelease().tag
 
-    open suspend fun latestRelease(): Release = parseRelease(http.getText(LATEST_URL))
+    open suspend fun latestRelease(): Release {
+        // The stable release page is independent of the shared GitHub REST quota.
+        // Pin both assets to one validated tag, even if a new release lands mid-update.
+        val location = http.redirect("$RELEASES/latest")
+        return location?.let(::releaseFromLocation) ?: parseRelease(http.getText(LATEST_URL))
+    }
 
     /**
      * Downloads [release]'s 'yt-dlp' asset to yt-dlp.new, checks it against SHA2-256SUMS, keeps the
@@ -85,6 +90,15 @@ open class EngineUpdater(
     }
 
     companion object {
+        private const val RELEASES = "https://github.com/yt-dlp/yt-dlp/releases"
+        internal fun releaseFromLocation(location: String): Release? {
+            val prefix = "$RELEASES/tag/"
+            if (!location.startsWith(prefix)) return null
+            val tag = location.removePrefix(prefix)
+            if (!Regex("""[0-9]{4}\.[0-9]{2}\.[0-9]{2}(\.[0-9]+)?""").matches(tag)) return null
+            return Release(tag, "$RELEASES/download/$tag/$BINARY", "$RELEASES/download/$tag/$SUMS")
+        }
+
         const val LATEST_URL = "https://api.github.com/repos/yt-dlp/yt-dlp/releases/latest"
         const val BINARY = "yt-dlp"
         private const val SUMS = "SHA2-256SUMS"

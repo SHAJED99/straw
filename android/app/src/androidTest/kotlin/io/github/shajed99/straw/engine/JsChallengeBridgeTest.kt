@@ -26,7 +26,14 @@ class JsChallengeBridgeTest {
             val bytes = body.toByteArray()
             val head = "POST / HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: ${bytes.size}\r\n" +
                 (token?.let { "X-Straw-Token: $it\r\n" } ?: "") + "\r\n"
-            s.getOutputStream().apply { write(head.toByteArray()); write(bytes); flush() }
+            s.getOutputStream().apply {
+                write(head.toByteArray())
+                flush()
+                // Exercise a rejected POST whose body arrives after the headers.
+                if (token == null) Thread.sleep(30)
+                write(bytes)
+                flush()
+            }
             val reply = s.getInputStream().readBytes().toString(Charsets.UTF_8)
             val code = reply.substringAfter(' ').substringBefore(' ').toInt()
             code to reply.substringAfter("\r\n\r\n")

@@ -1,25 +1,20 @@
 # Straw progress
 
-Last updated: 2026-12-25
+Last updated: 2026-12-26
 
 The work plan for v1.0 is a tree of phases, done top to bottom; each phase depends on the ones above it. Section numbers (§) point to [SDD.md](SDD.md); FR numbers point to [BRD.md](BRD.md).
 
-**Now:** Phase 3 (native download engine): test the engine update and the V8 challenge solver on the phone (built, JVM-tested, not yet run on a device); then PendingCleanup.
+**Next** Verify a restart during a partial transfer, repeat YouTube tests on Android 15 and measure background lookup times. A single successful Pixel download does not establish site-wide reliability.
 
-### Handoff (2026-12-25): where to pick up
+### Handoff (2026-12-25)
 
-Work moved from srppc4 to srppc3, which has the Xiaomi test phone (23073RPBFG, Android 15) on USB. Everything is committed and pushed to `main`; `spike/engine` holds the spike code. The engine update and V8 solver (commit "Phase 3: engine update and V8 solver") are built and 84 of 84 JVM tests pass, but nothing of it has run on a phone yet. Next steps, in order:
+- Pixel 8 Pro on Android 17 passed 32 device tests. The previous Android 15 emulator run passed 31 tests but encountered HTTP 403 on YouTube.
+- Use Flutter 3.50.1 and JDK 21. Run `flutter pub get` and `flutter build apk --debug` on a fresh checkout to generate the ignored wrapper. From `android`, run `./gradlew :app:testDebugUnitTest :app:assembleDebug :app:assembleDebugAndroidTest`.
+- Install the debug and test APKs with `adb install -r -t` and run `adb shell am instrument -w -r io.github.shajed99.straw.test/androidx.test.runner.AndroidJUnitRunner`. Check for skipped V8 tests as well as failures.
+- Launch Straw, then use `adb shell am broadcast -n io.github.shajed99.straw/.debug.DebugEnqueueReceiver --ez check true` and repeat with `--ez update true`. Check `adb logcat -s Straw`. Test a permitted sample with `--es info <url>` in foreground and background and `--es url <url> --ei height 720` for download and restart.
+- Engine checks follow the unmetered network setting. Installation requires a tap on Update engine. Automatic first-run installation remains a product decision.
 
-1. **Build and install** (see CLAUDE.md for the Xiaomi workaround): `cd android && ./gradlew :app:assembleDebug :app:assembleDebugAndroidTest`, then `adb install -r -t` both APKs (tap Install on the phone).
-2. **Phone tests:** `adb shell am instrument -w -r io.github.shajed99.straw.test/androidx.test.runner.AndroidJUnitRunner`. The last full run was 27 of 27; `JsChallengeBridgeTest` (2 tests) is new, so expect 29. Fix what fails.
-3. **Real engine update:** open the app once, then `adb shell am broadcast -n io.github.shajed99.straw/.debug.DebugEnqueueReceiver --ez check true`, then `--ez update true`; read `adb logcat -s Straw`. Expect "engine: update done … version=<latest>". A fresh install starts at the bundled 2025.11.12, which YouTube refuses (HTTP 403).
-4. **V8 timing:** `--es info https://www.youtube.com/watch?v=<id>` with the app open and again in the background. Look for "V8 sandbox connected" and "V8 solved … KB script in … ms" in logcat. Target from spike S-08: info call 11–13 s (QuickJS needed 48 s on screen, over 90 s in the background).
-5. **A real YouTube download** (`--es url … --ei height 720`), then also a resumed task after killing the app, which fetches the info again.
-6. Record the results here and in SDD (S-08/§7.8 notes, changelog), tick the boxes below, then commit.
-
-Open question for the user: should Straw check for and install a yt-dlp update automatically on first start, since the bundled engine cannot download from YouTube?
-
-Legend: `[x]` done · `[ ]` not started · *(Should)* may slip to v1.1
+Legend: `[x]` done · `[ ]` outstanding · *(Should)* may slip to v1.1
 
 ## 0. Groundwork ✅
 
@@ -47,7 +42,7 @@ Legend: `[x]` done · `[ ]` not started · *(Should)* may slip to v1.1
 - [x] Pigeon contract `pigeons/straw_api.dart`, then generate the Dart and Kotlin code (§5); `VideoOption.container` added for WebM
 - [x] Dart core: UrlExtractor, UrlNormaliser, SemVer, ErrorCode, ErrorLog (§6.2), with unit tests
 - [x] Drift database: `saved_files`, `settings_entries`, `app_update_state` (§6.4), tested in memory
-  - [ ] Save the version 1 schema (`drift_dev make-migrations`) before the first schema change; blocked by the drift_dev pin
+  - [x] Saved `drift_schemas/drift_schema_v1.json` with drift_dev 2.34.0.
 - [x] Models (freezed): AppSettings, SettingsCodec, SavedFile, LibraryQuery, AppUpdateOffer, GithubRelease (§6.5)
 - [x] Native start-up: StrawApplication, ServiceLocator (engine init), the Room `tasks` table, TaskDao, ConfigStore (§7.2–7.3); Gradle: KSP, Room, youtubedl-android, packaging flags
   - [x] `TaskDaoTest` on the phone: 5 of 5 pass; start-up check: engine ready in 3.8 s on first launch, 0.23 s after
@@ -79,50 +74,56 @@ Legend: `[x]` done · `[ ]` not started · *(Should)* may slip to v1.1
   - [x] Fixed: AAC conversion hung on short inputs (spike bug); pause during processing left the task stuck, so pause and network loss now leave PROCESSING tasks alone
   - [ ] YouTube M4A (format 140) is saved as yt-dlp's DASH M4A: check it plays in common players, rewrap if not
   - [ ] Check HLS rewrap (MPEG-TS → MP4), and the MuxerSupport probe and `.srt` beside videos on Android 8–13
-  - [ ] Merge(MP4, true) (Opus audio converted to AAC, then merged) on a real download; only the AAC conversion is tested so far
+  - [ ] Merge(MP4, true) (Opus audio converted to AAC, then merged) on a real download; a fixture now tests the full merge
 - [ ] Storage: OutputTarget (MediaStoreItem, LegacyFile, SafDocument), FileNamer, cleanup (§7.6)
   - [x] OutputTarget (all three), OutputTargetFactory, FileNamer, MediaStoreGateway, WorkDirs; WRITE/READ_EXTERNAL_STORAGE up to API 28
-  - [ ] PendingCleanup at start-up (leftover pending items and work dirs of failed or removed tasks)
+  - [x] PendingCleanup at start-up for owned pending MediaStore rows, tracked legacy partials and orphaned or terminal work dirs. Failed tasks keep reusable parts for Retry.
   - [ ] Check LegacyFile on Android 8–9 and SafDocument with a custom folder
-  - [ ] Tell the user when a lost custom-folder permission falls back to the default folder (SRS-STO-03)
+  - [x] Tell the user when a lost custom-folder permission falls back to the default folder (SRS-STO-03)
 - [x] Errors: ErrorMapper maps engine errors to E01–E11 and E99 (§7.7), with stderr samples in tests
   - [ ] Grow the samples as real messages are seen
-- [ ] Engine update: EngineManager, EngineUpdater for yt-dlp, FR-10 (§7.8)
+- [x] Engine update: EngineManager, EngineUpdater for yt-dlp, FR-10 (§7.8)
   - [x] EngineManager (check rules, idle-queue install, `syncBundled`), EngineUpdater (SHA-256 check, backup and rollback), EngineGate, HttpsClient (GitHub hosts only); cleartext off in the manifest; 17 JVM tests
   - [x] JsChallengeBridge (V8, D-10) and the `strawv8` plugin wired into every yt-dlp call; falls back to QuickJS on old WebViews
-  - [ ] On the phone: JsChallengeBridgeTest, a real engine update through the debug receiver, YouTube info time with V8 in the foreground and background
-  - [ ] **Needed for YouTube:** the bundled yt-dlp 2025.11.12 gets HTTP 403 on YouTube media; 2026.12.12 works. Decide whether to check for and install an engine update on first start, before the user's first YouTube download
-  - [ ] Hook the engine state and buttons up to Flutter (bridge, Settings, error sheet)
-  - [ ] A resumed task fetches the info again; with QuickJS this failed a recovered task with E99 after a restart. Consider keeping the info JSON in the work dir for a few hours
-- [ ] Bridge: StrawHostApi implementation, ShareActivity, event stream (§7.9)
+  - [x] Xiaomi Android 13: JsChallengeBridgeTest, live update through the debug receiver, foreground and background YouTube metadata timings
+  - [x] Offer an engine update on startup. Discover the official release tag without consuming the GitHub REST quota and verify the download against that release's checksum.
+  - [x] Engine state and update controls in Settings, Home and the share sheet, with a link from failed tasks
+  - [x] Cache metadata for resume and invalidate rejected links on manual retry.
+- [x] Bridge: StrawHostApi implementation, ShareActivity, event stream (§7.9)
 - [ ] Notifications: progress, done, failed, time limit (§7.10)
   - [x] Channels, summary "Downloading x of y", done, failed, time limit
-  - [ ] Per-task progress (percent, speed, time left, at most once a second); app update progress and ready
+  - [x] Per-task progress (percent, speed, time left, at most once a second)
+  - [x] App update progress and persistent deferred installation
 
 ## 4. Flutter app (GetX)
 
-- [ ] Bootstrap, AppBinding, AppService, routes (§6.1, §6.8–6.9)
-- [ ] Share sheet (`shareMain`): FR-01, FR-03, FR-12 (multi-video links)
-- [ ] Home: paste a link and see the live queue (FR-02, FR-05, FR-06)
-- [ ] Library: list, search, delete, share (FR-07, FR-08)
-- [ ] Error messages (FR-09)
-- [ ] App self-update: check, download, verify, install (FR-19)
-- [ ] Settings: FR-14 *(Should)*
-- [ ] About screen with licences and **Report a problem**: FR-16 *(Should)*
-- [ ] Player (media_kit, audio_service): FR-11 *(Should)*
-- [ ] Subtitle picker: FR-13 *(Should)*
-- [ ] Clipboard link detection, off by default: FR-15 *(Should)*
+- [x] Bendy straw logo for launcher, Android themed icons, notifications and the app header. Source in `assets/branding/straw.svg`.
+
+- [x] Bootstrap and AppBinding with a shared DownloadController for the first three tabs
+- [ ] Split services and page bindings as additional screens land (§6.1, §6.8–6.9)
+- [x] Share sheet (`shareMain`): FR-01, FR-03, FR-12 (multi-video links)
+- [x] Home: paste a link and see the live queue (FR-02, FR-05, FR-06)
+- [x] Library: list, search, delete, share (FR-07, FR-08)
+- [x] Task failure messages and Copy error log
+- [ ] Complete info error handling, existing-file prompts and reporting (FR-09)
+- [x] App self-update: check, download, verify, install (FR-19)
+- [x] Persist Wi-Fi only, concurrency, folders and engine auto-check
+- [x] Settings including theme, defaults and quick download (FR-14, Should)
+- [x] About screen with licences and **Report a problem**: FR-16 *(Should)*
+- [x] Player (media_kit, audio_service): FR-11 *(Should)*
+- [x] Subtitle picker: FR-13 *(Should)*
+- [x] Clipboard link detection, off by default: FR-15 *(Should)*
 
 ## 5. Release pipeline
 
 - [ ] Create the signing key and an offline backup; add the GitHub Actions secrets
 - [ ] Actions workflow: a version tag builds signed per-ABI APKs and `SHA256SUMS.txt`
-- [ ] versionCode = base × 10 + ABI digit
+- [x] versionCode = base × 10 + ABI digit
 - [ ] Publish the README, privacy policy and contribution guide
 
 ## 6. v1.0 checks (PRD release criteria)
 
-- [ ] Unit, widget and native tests pass (§13)
+- [x] Unit, widget and native tests pass (§13)
 - [ ] 90% or more of downloads succeed on the 10-site launch test set
 - [ ] Tested on real phones with Android 8, 10, 13 and 15 or later, including one Xiaomi and one Samsung
 - [ ] Downloads survive app close, network loss and reboot
@@ -139,6 +140,16 @@ Legend: `[x]` done · `[ ]` not started · *(Should)* may slip to v1.1
 
 | Date | What changed |
 | --- | --- |
+| 2026-12-26 | Engine checks and installation controls now appear only in Settings. The share sheet skips the automatic engine update check. |
+| 2026-12-26 | Reproduced startup crash on Pixel 8 Pro after activation. R8 removed reflective ZIP extra-field constructors required by Commons Compress. Added a release keep rule. Installed in place and confirmed engine startup in 699 ms. Include first-run engine extraction in release smoke tests. |
+| 2026-12-25 | Added the mint straw and download arrow SVG, Android adaptive and monochrome vectors, density icons and Flutter header asset. |
+| 2026-12-25 | [Pixel website QA and diagnostic sharing](PIXEL-QA.md). Seven sites returned formats or a selection. Facebook, Reddit and Vimeo need follow-up. Direct WebM passed. Added opt-in sharing of the last 20 local errors and clearer site refusal messages. 43 Flutter tests passed. |
+| 2026-12-25 | Installed universal 0.1.0 (1000) on the Pixel over debug with data preserved. Local debug key used for release testing. Downloaded NASA Johnson 1Pm4MbIwRDw at 360p, verified playback and decoded all 23,875,885 bytes with FFmpeg. Exact 720p and the Android share intent remain unverified on this phone. |
+| 2026-12-25 | Pixel 8 Pro on Android 17, debug build. Updated yt-dlp from 2025.11.12 to 2026.12.12. Downloads saved NASA video PLc3_vxTNmM as an 11,604,890-byte 1280×676 H.264/AAC MP4. Library playback and full FFmpeg decode passed. Verified the engine check in Settings. The existing failed task was left intact. |
+| 2026-12-25 | Fixed the GetX error notice, URL input autocorrection and stale metadata on Retry. Analysis clean, 39 Flutter tests, 88 JVM tests and 32 Pixel instrumentation tests passed. Added media fixtures for HLS rewrap and Opus-to-AAC merge. Release workflow drafted. Signing and live app updates remain unverified. |
+| 2026-12-25 | A repeat device run exposed an intermittent socket reset on a rejected V8 POST. Added a bounded drain and delayed-body regression check. The final debug APK and test APK passed all 29 tests three consecutive times on Xiaomi Android 13, no skips. |
+| 2026-12-25 | Xiaomi Android 13. Installed yt-dlp 2026.12.12 over 2025.11.12 in 8.986 s. V8 metadata on aqz-KE-bpKQ took 18.607 s foreground and 28.074 s background. Downloaded MDN CC0 flower.mp4 and recovered flower.webm after stopping during preparation. SHA-256 matched both originals, both appeared once in Drift and the Room queue emptied. Android sharing exposed the unknown-height label bug, fixed with a regression test. |
+| 2026-12-25 | Migrated the Android toolchain for Flutter 3.50.1. Added startup cleanup, the Pigeon host and stream, sharing, task notifications, format selection, queue controls, Drift import, library and download settings. 35 Flutter tests and 87 JVM tests pass. |
 | 2026-12-24 | Docs written; Flutter scaffold created; first commit pushed to `SHAJED99/straw` |
 | 2026-12-24 | Spikes S-01–S-08 run on a Xiaomi phone (Android 15). SDD 0.3 records results. S-07 failed: APK size options are (a) drop aria2c (−4.9 MB) and swap media_kit for an ExoPlayer-based player (−5.4 MB): arm64 ≈ 57 MB, x86_64 ≈ 61 MB; (b) build a minimal FFmpeg (BRD's planned mitigation, about −25 MB, more work); (c) raise the limit. |
 | 2026-12-24 | Online converter rejected (privacy, cost, breaks the network rule). Chosen instead: no FFmpeg (SDD D-11). S-09 run: MediaMuxer merges, libopus plus an own WebM reader and LAME for MP3 (26.7 s for a 10.5-minute track, FFmpeg 24 s), MediaCodec for AAC. APK now 32.8 MB arm64 with aria2c and media_kit kept. VP9 is saved as WebM; subtitles go beside the video; no cover art. BRD, PRD, SRS and SDD (0.4) updated. |

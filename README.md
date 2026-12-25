@@ -10,7 +10,7 @@ Straw downloads only public videos. It does not bypass DRM, paywalls, logins or 
 
 ## Build
 
-Requires Flutter (stable) and the Android SDK.
+Tested with Flutter 3.50.1, JDK 21 and the Android SDK (API 36, CMake 3.22.1). The first Flutter Android build generates the Gradle wrapper.
 
 ```sh
 flutter pub get

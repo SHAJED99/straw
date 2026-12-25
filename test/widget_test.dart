@@ -1,13 +1,251 @@
+import 'package:straw/core/diagnostics.dart';
+import 'package:straw/preferences.dart';
+import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flutter/services.dart';
 import 'package:get/get.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:straw/data/db/app_database.dart';
+import 'package:straw/data/native/straw_api.g.dart';
+import 'package:straw/download_controller.dart';
 import 'package:straw/main.dart';
+import 'package:straw/download_views.dart';
+
+class FakeApi extends StrawHostApi {
+  @override
+  Future<void> configure(DownloadConfig config) async {}
+  @override
+  Future<void> setEngineAutoCheck(bool enabled) async {}
+  @override
+  Future<DeviceInfo> deviceInfo() async => DeviceInfo(
+    sdkInt: 33,
+    abis: ['arm64-v8a'],
+    manufacturer: 'test',
+    model: 'test',
+    appVersion: '0.1.0',
+    versionCode: 1,
+    isLowRam: false,
+  );
+  final queued = <EnqueueRequest>[];
+  bool closed = false;
+  @override
+  Future<List<TaskSnapshot>> listTasks() async => [];
+  @override
+  Future<String?> takeLaunchUri() async => null;
+  @override
+  Future<String?> takeSharedText() async => 'See https://example.org/movie';
+  @override
+  Future<EngineState> engineState() async =>
+      EngineState(version: '1', updating: false);
+  int engineChecks = 0;
+  @override
+  Future<EngineState> checkEngineUpdate(bool force) {
+    engineChecks++;
+    return engineState();
+  }
+
+  @override
+  Future<int?> findActiveTask(String normalisedUrl) async => null;
+  @override
+  Future<bool> notificationsAllowed() async => true;
+  @override
+  Future<bool> requestLegacyStoragePermission() async => true;
+  @override
+  Future<void> showToast(String message) async {}
+  @override
+  Future<void> closeShareSheet() async {
+    closed = true;
+  }
+
+  @override
+  Future<List<int>> enqueue(List<EnqueueRequest> requests) async {
+    queued.addAll(requests);
+    return [1];
+  }
+
+  @override
+  Future<MediaInfo> getInfo(String url) async => MediaInfo(
+    kind: InfoKind.single,
+    sourceUrl: url,
+    id: 'id',
+    extractorKey: 'Generic',
+    title: 'Test movie',
+    isLive: false,
+    hasDrm: false,
+    videoOptions: [
+      VideoOption(
+        height: 720,
+        codecLabel: 'H.264',
+        container: 'MP4',
+        needsProcessing: false,
+        mayNotPlayOnOldPhones: false,
+      ),
+    ],
+    audioOptions: [],
+    subtitles: [],
+    infoToken: 'cached',
+    entries: [],
+    hasMoreEntries: false,
+    isChannel: false,
+  );
+}
 
 void main() {
   setUp(() => Get.testMode = true);
   tearDown(Get.reset);
+  test('direct files with unknown height keep their original format label', () {
+    expect(
+      videoLabel(
+        VideoOption(
+          height: 0,
+          codecLabel: 'Original',
+          container: 'MP4',
+          needsProcessing: false,
+          mayNotPlayOnOldPhones: false,
+        ),
+      ),
+      'Original · MP4',
+    );
+  });
 
-  testWidgets('placeholder app shows the name', (tester) async {
+  testWidgets('reviewing a report is local until Share is selected', (
+    tester,
+  ) async {
+    final calls = <MethodCall>[];
+    final messenger = tester.binding.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(Diagnostics.channel, (call) async {
+      calls.add(call);
+      return call.method == 'read' ? 'Lookup HTTP 403' : null;
+    });
+    addTearDown(
+      () => messenger.setMockMethodCallHandler(Diagnostics.channel, null),
+    );
+    final controller = Get.put(
+      DownloadController(
+        FakeApi(),
+        AppDatabase(NativeDatabase.memory()),
+        const Stream.empty(),
+      ),
+    );
     await tester.pumpWidget(const StrawApp());
-    expect(find.text('Straw'), findsOneWidget);
+    await tester.pumpAndSettle();
+    final report = reportIssue(controller);
+    await tester.pumpAndSettle();
+    expect(
+      tester.widget<SelectableText>(find.byType(SelectableText)).data,
+      contains('Lookup HTTP 403'),
+    );
+    expect(calls.map((e) => e.method), ['read']);
+    await tester.tap(find.text('Share'));
+    await tester.pumpAndSettle();
+    await report;
+    expect(calls.last.method, 'share');
+    expect(calls.last.arguments, contains('Android API 33'));
+    expect(calls.last.arguments, isNot(contains('https://')));
+    await tester.pumpWidget(const SizedBox());
+    Get.delete<DownloadController>();
+    await tester.pumpAndSettle();
+  });
+
+  testWidgets('home rejects missing links and switches to settings', (
+    tester,
+  ) async {
+    Get.put(
+      DownloadController(
+        FakeApi(),
+        AppDatabase(NativeDatabase.memory()),
+        const Stream.empty(),
+      ),
+    );
+    await tester.pumpWidget(const StrawApp());
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('I agree'));
+    await tester.pumpAndSettle();
+    final link = tester.widget<TextField>(find.byType(TextField).first);
+    expect(link.autocorrect, isFalse);
+    expect(link.enableSuggestions, isFalse);
+    await tester.tap(find.text('Find formats'));
+    await tester.pumpAndSettle();
+    expect(find.text('Paste a valid video link.'), findsOneWidget);
+    Get.find<DownloadController>().engine.value = EngineState(
+      version: '1',
+      latestKnown: '2',
+      updating: false,
+    );
+    await tester.pumpAndSettle();
+    expect(find.byType(EnginePanel), findsNothing);
+    await tester.tap(find.text('Settings'));
+    await tester.pumpAndSettle();
+    expect(find.text('Theme'), findsOneWidget);
+    Get.find<DownloadController>().report(
+      PlatformException(
+        code: 'E99',
+        message: 'Could not check for an engine update',
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Could not check for an engine update'), findsOneWidget);
+    await tester.scrollUntilVisible(
+      find.byType(EnginePanel),
+      300,
+      scrollable: find.byType(Scrollable).first,
+    );
+    expect(find.text('Update engine'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox());
+    Get.delete<DownloadController>();
+    await tester.pumpAndSettle();
+  });
+  testWidgets(
+    'share chooses a format and passes the cached token to the queue',
+    (tester) async {
+      final api = FakeApi();
+      Get.put(
+        DownloadController(
+          api,
+          AppDatabase(NativeDatabase.memory()),
+          const Stream.empty(),
+          sharing: true,
+        ),
+      );
+      await tester.pumpWidget(const StrawApp(share: true));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('I agree'));
+      await tester.pumpAndSettle();
+      expect(find.byType(EnginePanel), findsNothing);
+      expect(api.engineChecks, 0);
+      await tester.tap(find.textContaining('720p'));
+      await tester.pumpAndSettle();
+      expect(api.queued.single.choice.maxHeight, 720);
+      expect(api.queued.single.infoToken, 'cached');
+      expect(api.closed, isTrue);
+      await tester.pumpWidget(const SizedBox());
+      Get.delete<DownloadController>();
+      await tester.pumpAndSettle();
+    },
+  );
+  test('repeated completion delivery creates one library record', () async {
+    final db = AppDatabase(NativeDatabase.memory());
+    addTearDown(db.close);
+    final done = CompletedTask(
+      taskId: 1,
+      contentUri: 'content://video/1',
+      displayName: 'test.mp4',
+      mimeType: 'video/mp4',
+      kind: MediaKind.video,
+      sizeBytes: 10,
+      title: 'Test',
+      sourceUrl: 'https://example.org',
+      normalisedUrl: 'https://example.org',
+      choice: FormatChoice(kind: MediaKind.video),
+      formatLabel: 'MP4',
+      completedAtMs: 100,
+    );
+    await importFiles(db, [done]);
+    await importFiles(db, [done]);
+    expect(
+      (await db.select(db.savedFiles).get()).single.choiceKey,
+      'video:best',
+    );
   });
 }

@@ -10,6 +10,9 @@ import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.net.Uri
 import android.os.Build
+import android.os.SystemClock
+import io.github.shajed99.straw.bridge.TaskEvent
+import io.github.shajed99.straw.queue.TaskStateMachine
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
@@ -92,6 +95,53 @@ class Notifications(private val ctx: Context) : TaskNotifier {
 
     /** Clears the time-limit notice once the queue runs again. */
     fun clearTimeLimit() = nm.cancel(ID_TIME_LIMIT)
+
+    private val lastProgress = mutableMapOf<Long, Long>()
+
+    /** Called sequentially by the event collector. Never throttle removal. */
+    suspend fun progress(event: TaskEvent, title: suspend () -> String?) {
+        val id = event.taskId
+        if (event.status !in TaskStateMachine.running) {
+            lastProgress.remove(id)
+            nm.cancel(progressId(id))
+            return
+        }
+        val now = SystemClock.elapsedRealtime()
+        if (now - (lastProgress[id] ?: -1000L) < 1000L) return
+        lastProgress[id] = now
+        val percent = event.percent?.toInt()?.coerceIn(0, 100)
+        val details = listOfNotNull(
+            event.stage?.name?.lowercase()?.replace('_', ' '),
+            percent?.let { "$it%" },
+            event.speedBps?.let { "${it / 1024} KB/s" },
+            event.etaSec?.let { "${it / 60}m ${it % 60}s left" },
+        ).joinToString(" · ")
+        post(progressId(id), NotificationCompat.Builder(ctx, CH_DOWNLOADS)
+            .setSmallIcon(R.drawable.ic_stat_straw)
+            .setContentTitle(title() ?: "Straw download")
+            .setContentText(details)
+            .setProgress(100, percent ?: 0, percent == null)
+            .setOnlyAlertOnce(true).setSilent(true).setOngoing(true)
+            .setContentIntent(activity(appIntent(), progressId(id))).build())
+    }
+
+    fun updateProgress(done: Long, total: Long?) {
+        val percent = total?.takeIf { it > 0 }?.let { (100 * done / it).toInt() }
+        post(ID_UPDATE_PROGRESS, NotificationCompat.Builder(ctx, CH_UPDATES)
+            .setSmallIcon(R.drawable.ic_stat_straw).setContentTitle("Downloading Straw update")
+            .setProgress(100, percent ?: 0, percent == null).setOnlyAlertOnce(true).setOngoing(true).build())
+    }
+
+    fun clearUpdateProgress() = nm.cancel(ID_UPDATE_PROGRESS)
+
+    fun updateReady(intent: Intent) {
+        post(ID_UPDATE_READY, NotificationCompat.Builder(ctx, CH_UPDATES)
+            .setSmallIcon(R.drawable.ic_stat_straw)
+            .setContentTitle("Straw update ready")
+            .setContentText("Tap to install")
+            .setContentIntent(activity(intent, ID_UPDATE_READY))
+            .setAutoCancel(true).build())
+    }
 
     private fun summaryNotification(active: Int, total: Int) = NotificationCompat.Builder(ctx, CH_DOWNLOADS)
         .setSmallIcon(R.drawable.ic_stat_straw)

@@ -29,6 +29,10 @@ class OutputTargetFactory(private val ctx: Context, private val config: ConfigSt
             if (tree != null) {
                 if (hasPermission(tree)) return@withContext saf(Uri.parse(tree), "$base.$ext", mime)
                 Log.w(TAG, "custom folder permission lost; saving to the default folder")
+                withContext(Dispatchers.Main) {
+                    android.widget.Toast.makeText(ctx, "Folder access lost. Saving to the default Straw folder.",
+                        android.widget.Toast.LENGTH_LONG).show()
+                }
             }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 val gateway = MediaStoreGateway(resolver)
@@ -87,6 +91,39 @@ class OutputTargetFactory(private val ctx: Context, private val config: ConfigSt
         ),
         "Straw",
     )
+
+    private val captions get() = ctx.getSharedPreferences("saved_subtitles", Context.MODE_PRIVATE)
+
+    fun rememberSubtitle(video: String, lang: String, location: String) {
+        val entries = captions.getStringSet(video, emptySet()).orEmpty()
+        captions.edit().putStringSet(video, entries + "$lang\n$location").apply()
+    }
+
+    fun savedSubtitles(video: String): Map<String, String> {
+        val result = mutableMapOf<String, String>()
+        var budget = 4 * 1024 * 1024
+        for (entry in captions.getStringSet(video, emptySet()).orEmpty()) {
+            if (budget == 0) break
+            val uri = Uri.parse(entry.substringAfter('\n'))
+            runCatching {
+                resolver.openInputStream(uri)?.bufferedReader()?.use { reader ->
+                    val data = CharArray(minOf(8192, budget))
+                    val text = StringBuilder()
+                    while (true) {
+                        val n = reader.read(data)
+                        if (n < 0) break
+                        if (text.length + n > budget) return@use
+                        text.append(data, 0, n)
+                    }
+                    result[entry.substringBefore('\n')] = text.toString()
+                    budget -= text.length
+                }
+            }
+        }
+        return result
+    }
+
+    fun forgetSubtitles(video: String) { captions.edit().remove(video).apply() }
 
     private fun hasPermission(tree: String): Boolean =
         resolver.persistedUriPermissions.any { it.uri.toString() == tree && it.isWritePermission }

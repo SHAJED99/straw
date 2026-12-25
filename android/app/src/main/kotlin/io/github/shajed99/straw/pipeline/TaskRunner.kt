@@ -71,7 +71,7 @@ class TaskRunner(
         val choice = FormatChoice(task.kind, task.maxHeight?.toLong(), task.audioFormat)
         val langs = task.subtitleLangs.split(',').filter { it.isNotBlank() }
         val plan = FormatResolver.plan(ytInfo, choice, langs, av1InMp4())
-        repo.setPlan(id, plan, ytInfo.title, ytInfo.thumbnail, ytInfo.duration?.toLong())
+        repo.setPlan(id, plan, ytInfo.title, ytInfo.thumbnail, ytInfo.duration?.toLong(), infoJson.nameWithoutExtension)
         Log.i(TAG, "task $id: ${plan.label}, parts ${plan.parts.joinToString { "${it.role.stem}=${it.formatId}" }}")
 
         SpaceChecker.check(plan, workDir, null)
@@ -176,7 +176,8 @@ class TaskRunner(
             var target: OutputTarget? = null
             try {
                 target = targets.createSubtitle(task.kind, video.displayName, lang)
-                target.commit(file) { }
+                val result = target.commit(file) { }
+                targets.rememberSubtitle(video.uri, lang, result.uri)
                 Log.i(TAG, "task ${task.id}: subtitle saved as ${target.displayName}")
             } catch (e: CancellationException) {
                 withContext(NonCancellable) { target?.abort() }
