@@ -1,6 +1,6 @@
 # Straw — Software Design Document
 
-Dec 24, 2026 · Version 0.9 (draft)
+Dec 25, 2026 · Version 0.10 (draft)
 
 ## 1. Introduction
 
@@ -1155,8 +1155,9 @@ abstract final class AppPages {
 ├─ storage/     OutputTarget.kt, OutputTargetFactory.kt, FileNamer.kt, MediaStoreGateway.kt,
 │               SafGateway.kt, PendingCleanup.kt
 ├─ errors/      ErrorCode.kt, StrawError.kt, ErrorMapper.kt
-├─ engine/      EngineManager.kt, EngineUpdater.kt, JsChallengeBridge.kt
-├─ update/      ApkDownloader.kt, ApkInstaller.kt, InstallResultReceiver.kt, PendingInstall.kt, Sha256.kt
+├─ engine/      EngineManager.kt, EngineUpdater.kt, EngineGate.kt, JsChallengeBridge.kt
+├─ update/      ApkDownloader.kt, ApkInstaller.kt, InstallResultReceiver.kt, PendingInstall.kt, Sha256.kt,
+│               HttpsClient.kt
 ├─ notify/      Notifications.kt
 └─ system/      DeviceInfoProvider.kt, Permissions.kt, FileActions.kt
 ```
@@ -1186,7 +1187,7 @@ object ServiceLocator {
 }
 ```
 
-`init` order: create the singletons, create notification channels, then on `Dispatchers.IO`: `YoutubeDL.getInstance().init(app)`, `Aria2c.getInstance().init(app)` (first run unpacks Python: under 7 s on a budget phone, ~0.1 s afterwards), `engine.syncBundled()`, copy `assets/straw_jsc.py` to `filesDir/ytdlp-plugins/straw/yt_dlp_plugins/extractor/` → complete `engineReady`; `tasks.recoverAfterProcessStart()` (SRS-DL-09); `PendingCleanup.run()`; `PendingInstall.cleanStale()`; if `tasks.hasWork()` → `QueueStarter.ensureRunning()`.
+`init` order: create the singletons, create notification channels, then on `Dispatchers.IO`: `YoutubeDL.getInstance().init(app)`, `Aria2c.getInstance().init(app)` (first run unpacks Python: under 7 s on a budget phone, ~0.1 s afterwards), `engine.syncBundled()`, `jsBridge.installPlugin()` (copies `assets/straw_jsc.py` to `filesDir/ytdlp-plugins/straw/yt_dlp_plugins/extractor/`) → complete `engineReady`; `tasks.recoverAfterProcessStart()` (SRS-DL-09); `PendingCleanup.run()`; `PendingInstall.cleanStale()`; if `tasks.hasWork()` → `QueueStarter.ensureRunning()`.
 
 Every pipeline call awaits `engineReady` first. A failed initialisation fails tasks with E99 and the raw cause.
 
@@ -1463,10 +1464,13 @@ class TaskScheduler(
 )
 
 // pipeline/YtDlpRunner.kt — one yt-dlp process. Awaits engineReady (failure → E99), adds
-// YtDlpArgs.common + extraArgs() (JsChallengeBridge) + args and --cache-dir as an option.
+// YtDlpArgs.common + prepare() + args and --cache-dir as an option. ServiceLocator's prepare starts
+// JsChallengeBridge on first use and returns its ytDlpArgs() (empty if V8 is unavailable). Each
+// process runs inside EngineGate.use, so none starts during an engine swap (SRS-ENG-05).
 // The blocking execute() runs in its own scope, so a timeout (→ E99) or cancel kills the
 // process (destroyProcessById) at once instead of waiting for it. Non-zero exit → ErrorMapper.
-class YtDlpRunner(engineReady: Deferred<Unit>, cacheDir: File, extraArgs: () -> List<String> = { emptyList() }) {
+class YtDlpRunner(engineReady: Deferred<Unit>, cacheDir: File, gate: EngineGate = EngineGate(),
+                  prepare: suspend () -> List<String> = { emptyList() }) {
     suspend fun run(args: List<String>, timeoutMs: Long? = null, onLine: ((String) -> Unit)? = null): String  // stdout
 }
 
@@ -1760,44 +1764,81 @@ object ErrorMapper {
 ### 7.8 Engine and app update
 
 ```kotlin
-// engine/EngineManager.kt (SRS-ENG-01…06)
-class EngineManager(private val prefs: SharedPreferences, private val updater: EngineUpdater,
-                    private val scheduler: TaskScheduler, private val network: NetworkMonitor) {
+// engine/EngineManager.kt (SRS-ENG-01…06). State in SharedPreferences straw_native:
+// engine.version, engine.latestKnown, engine.lastCheckedAtMs, engine.autoCheck (default true).
+class EngineManager(prefs: SharedPreferences, updater: EngineUpdater, gate: EngineGate,
+                    queueBusy: StateFlow<Boolean>,          // TaskScheduler.isBusy
+                    unmetered: () -> Boolean, clock: Clock,
+                    bundledVersion: String,                 // BuildConfig.BUNDLED_YTDLP
+                    libraryVersion: () -> String?,          // YoutubeDL.version(ctx): set only by its own updater
+                    reinstallBundled: () -> Unit) {         // delete the engine file, YoutubeDL.init_ytdlp
+    val states: StateFlow<EngineState>                    // for the Flutter event stream
     fun state(): EngineState
-    fun setAutoCheck(enabled: Boolean)
-    /** force = false: only if auto-check on, 7 days passed, network unmetered. */
+    var autoCheck: Boolean                                // JVM setter is setAutoCheck
+    /** force = false: only if auto-check on, 7 days since the last check (or never), network unmetered;
+     *  else returns the stored state. Stores latestKnown only if newer than the installed version.
+     *  GitHub failure → E99. */
     suspend fun check(force: Boolean): EngineState
-    /** Waits for scheduler.isBusy == false, then updater.install(). Keeps the old engine on failure. */
+    /** updating = true; fetches the latest release; if newer, waits for queueBusy == false, then
+     *  gate.exclusive { updater.install(release) }. Failure → E99, the old engine stays and latestKnown is
+     *  kept. The returned state always has updating = false. */
     suspend fun update(): EngineState
-    /** After an app update: youtubedl-android copies its bundled yt-dlp only when no engine file exists, so a
-     *  newer bundled engine would never replace an older downloaded one. If BuildConfig's bundled yt-dlp
-     *  version is newer than the installed one, delete the engine file and re-run YoutubeDL.init_ytdlp. */
+    /** Start-up, after YoutubeDL.init: youtubedl-android copies its bundled yt-dlp only when no engine file
+     *  exists, so a newer bundled engine would never replace an older downloaded one. If bundledVersion is
+     *  newer than installedVersion(), calls reinstallBundled(). Also records the version and drops a
+     *  latestKnown that is no longer newer. */
     fun syncBundled()
+    /** engine.version, else libraryVersion(), else bundledVersion (no process is started). */
+    fun installedVersion(): String
+    companion object { fun isDue(nowMs: Long, lastCheckedAtMs: Long?, autoCheck: Boolean, unmetered: Boolean): Boolean }
+}
+
+// engine/EngineGate.kt (SRS-ENG-05)
+class EngineGate {
+    suspend fun <T> use(block: suspend () -> T): T         // every yt-dlp process; waits while a swap runs
+    /** Stops new processes, waits for running ones to end, runs block. EngineManager calls it only after the
+     *  queue is idle, so a task started meanwhile waits in use() instead of deadlocking the swap. */
+    suspend fun <T> exclusive(block: suspend () -> T): T
 }
 
 // engine/EngineUpdater.kt (confirmed by S-03)
 // The engine file is <noBackupFilesDir>/youtubedl-android/yt-dlp/yt-dlp (a Python zipapp, ~3 MB).
 // youtubedl-android's own updater verifies no checksum and deletes the old file first, so Straw does not use it.
-class EngineUpdater(private val http: HttpsClient) {
-    /** GET https://api.github.com/repos/yt-dlp/yt-dlp/releases/latest → tag (version). */
+open class EngineUpdater(http: HttpsClient, engineFile: File,
+                         runVersion: suspend () -> String) {  // 'yt-dlp --version' through YoutubeDL directly
+    data class Release(val tag: String, val binaryUrl: String, val sumsUrl: String)
+    /** GET https://api.github.com/repos/yt-dlp/yt-dlp/releases/latest → tag (version) and asset URLs. */
     suspend fun latestVersion(): String
-    /** Downloads the release's 'yt-dlp' asset and 'SHA2-256SUMS' to yt-dlp.new, verifies the hash, keeps the
-     *  current file as yt-dlp.bak, moves yt-dlp.new into place and runs '--version'. If that fails or reports
-     *  another version, restores yt-dlp.bak and throws. Throws on hash mismatch; the old engine stays. */
-    suspend fun install(version: String)
+    open suspend fun latestRelease(): Release
+    /** Downloads the 'yt-dlp' asset to yt-dlp.new and checks it against the 'SHA2-256SUMS' line for yt-dlp,
+     *  keeps the current file as yt-dlp.bak, moves yt-dlp.new into place and runs '--version'. If that
+     *  fails or reports another version, restores yt-dlp.bak and throws. Throws on hash mismatch; the old
+     *  engine stays. The caller holds EngineGate.exclusive. */
+    open suspend fun install(release: Release)
+    companion object {
+        fun parseRelease(body: String): Release
+        fun checksumFor(sums: String, name: String): String?   // 'hash  name' or 'hash *name'
+        fun compareVersions(a: String, b: String): Int          // '2026.12.12.1' > '2026.12.12'
+    }
 }
 
 // engine/JsChallengeBridge.kt (D-10, S-08)
 class JsChallengeBridge(private val ctx: Context) {
+    /** Start-up: copies assets/straw_jsc.py to <filesDir>/ytdlp-plugins/straw/yt_dlp_plugins/extractor/.
+     *  The plugin registers nothing on a yt-dlp without the JS challenge API (the bundled 2025.11.12). */
+    fun installPlugin()
     /** Lazily connects JavaScriptSandbox (0.3–0.7 s) and opens a ServerSocket on 127.0.0.1:0 with a random
-     *  32-digit token. Returns false if JavaScriptSandbox.isSupported() is false (old WebView): yt-dlp then
-     *  falls back to QuickJS. Requires JS_FEATURE_EVALUATE_WITHOUT_TRANSACTION_LIMIT (scripts are 3.5–5 MB). */
+     *  32-digit token. Returns false if JavaScriptSandbox.isSupported() is false (old WebView) or
+     *  JS_FEATURE_EVALUATE_WITHOUT_TRANSACTION_LIMIT is missing (scripts are 3.5–5 MB): yt-dlp then falls back
+     *  to QuickJS. */
     suspend fun ensureStarted(): Boolean
     /** Extra yt-dlp arguments: '--plugin-dirs <filesDir>/ytdlp-plugins' and
      *  '--extractor-args youtube-strawv8:port=<port>;token=<token>'. Empty when not started. */
     fun ytDlpArgs(): List<String>
-    // Each POST body (needs header X-Straw-Token) is evaluated in a new isolate (max heap 512 MB) with a
-    // console.log shim and a global structuredClone polyfill; the response is what the script printed.
+    // Only POST with header X-Straw-Token (compared in constant time) and a body up to 32 MB; else 403/405/413.
+    // Each body is evaluated in a new isolate (max heap 512 MB) with a console.log shim and a global
+    // structuredClone polyfill; the response is what the script printed. If the sandbox process died, it
+    // reconnects once. The app's own cleartext ban does not apply: yt-dlp's Python uses native sockets.
     fun stop()
 }
 
@@ -1834,11 +1875,13 @@ class InstallResultReceiver : BroadcastReceiver()          // STATUS_PENDING_USE
 // update/Sha256.kt
 object Sha256 { fun ofFile(file: File): String }            // lower-case hex, streamed in 64 KB blocks
 
-// HttpsClient: HttpURLConnection wrapper; https only; User-Agent 'Straw/<version>'; follows
-// redirects only to github.com, api.github.com and *.githubusercontent.com (SRS-COM-03, 04).
-class HttpsClient(private val userAgent: String) {
-    suspend fun getJson(url: String): String
-    suspend fun download(url: String, to: File, onProgress: (Long, Long?) -> Unit)
+// update/HttpsClient.kt: HttpURLConnection wrapper; https only; User-Agent 'Straw/<version>'; follows
+// redirects by hand (at most 5), each hop only to github.com, api.github.com or *.githubusercontent.com
+// (SRS-COM-03, 04). Open, so tests can fake it.
+open class HttpsClient(private val userAgent: String) {
+    open suspend fun getText(url: String): String         // JSON or a checksum file
+    open suspend fun download(url: String, to: File, onProgress: (Long, Long?) -> Unit = { _, _ -> })
+    companion object { fun allowed(url: String): Boolean }
 }
 ```
 
@@ -2168,7 +2211,7 @@ sequenceDiagram
 - `ShareActivity`: `theme="@style/Theme.Straw.Translucent"`, `taskAffinity=""`, `excludeFromRecents="true"`, `launchMode="singleTask"`, intent filter `ACTION_SEND` + `text/plain` (SRS-SW-01). It spawns its engine with `DartEntrypoint(bundlePath, "package:straw/share_main.dart", "shareMain")` (a name alone is only looked up in `main.dart`) and `setAutomaticallyRegisterPlugins(false)`, registering only Drift/sqlite, path_provider and Pigeon, so `libmpv` and audio_service are not loaded (S-05). Its window background draws a native sheet placeholder so a cold open (3–4 s on a budget phone) shows something at once.
 - `<service android:name="androidx.work.impl.foreground.SystemForegroundService" android:foregroundServiceType="dataSync" tools:node="merge" />`.
 - `InstallResultReceiver` (not exported).
-- Debug builds only (`src/debug`): exported `DebugEnqueueReceiver`, which queues a task from adb (`am broadcast -n io.github.shajed99.straw/.debug.DebugEnqueueReceiver --es url <url> [--ei height 720] [--es audio mp3|m4a] [--es subs en,fr]`) to test the native engine without Flutter; `--es token <t>` passes an info cache token as the share sheet would. With `--es info <url> [--el timeout <ms>]` it logs the fetched info, options and plans (tag `Straw`); `--el pause|cancel|resume <id>` acts on a task; `--es ytdlp 'arg|arg'` runs yt-dlp with those arguments and logs its output (tag `StrawYtDlp`); `--ez update true` updates yt-dlp with youtubedl-android's own updater until `EngineUpdater` exists. Android blocks it while the app is force-stopped; open the app once first.
+- Debug builds only (`src/debug`): exported `DebugEnqueueReceiver`, which queues a task from adb (`am broadcast -n io.github.shajed99.straw/.debug.DebugEnqueueReceiver --es url <url> [--ei height 720] [--es audio mp3|m4a] [--es subs en,fr]`) to test the native engine without Flutter; `--es token <t>` passes an info cache token as the share sheet would. With `--es info <url> [--el timeout <ms>]` it logs the fetched info, options and plans (tag `Straw`); `--el pause|cancel|resume <id>` acts on a task; `--es ytdlp 'arg|arg'` runs yt-dlp with those arguments and logs its output (tag `StrawYtDlp`); `--ez check true` runs `EngineManager.check(force = true)` and `--ez update true` runs `EngineManager.update()`, logging the engine state. Android blocks it while the app is force-stopped; open the app once first.
 - `FileProvider` is not needed: shared files are MediaStore or SAF URIs; on API 26–28 the file is shared through its MediaStore URI after scanning.
 
 **network_security_config.xml:** `cleartextTrafficPermitted="false"` for the base config (SRS-COM-01). Video sites served over plain HTTP are fetched by yt-dlp's Python stack, which this setting does not govern (SRS-COM-02).
@@ -2211,6 +2254,10 @@ sequenceDiagram
 | `YtDlpArgsTest.kt` | Kotlin unit | 8.5 |
 | `WebmAudioReaderTest.kt`, `SubtitleConverterTest.kt` | Kotlin unit; the WebM is built in the test | D-11 |
 | `ProcessorTest.kt` | Android instrumented; the source is a WAV written by the test, so no fixtures | 8.7 audio rows: ConvertAudio to MP3 and AAC, audio-only Rewrap, reuse of `out.<ext>`, cancel within 2 s with the part kept, a broken part is E10. Video merges are checked with real downloads (PROGRESS.md). |
+| `EngineUpdaterTest.kt` | Kotlin unit, temp folder, fake `HttpsClient` | SRS-ENG-04: install, checksum mismatch, engine that does not run, wrong version; release and checksum parsing; version order; SRS-COM-03 host rules |
+| `EngineManagerTest.kt` | Kotlin unit, in-memory SharedPreferences | SRS-ENG-02, 03, 05: due rule, forced check, update waits for an idle queue, failure keeps the version, `syncBundled` |
+| `EngineGateTest.kt` | Kotlin unit | SRS-ENG-05: swap waits for running processes, new ones wait for the swap |
+| `JsChallengeBridgeTest.kt` | Android instrumented | D-10: evaluates with the token only, fresh isolate per script, 4 MB script, plugin copied |
 | `ProgressParserTest.kt` | Kotlin unit | progress lines, NA values, summed progress (8.2) |
 | `SpaceCheckerTest.kt` | Kotlin unit | 8.10 |
 | `PartDownloaderFilesTest.kt` | Kotlin unit, temp folder | finished, partial and extra files in the work dir |
@@ -2255,3 +2302,4 @@ Other findings: the Wi-Fi used had flaky DNS (`[Errno 7] No address associated w
 | 0.7 | 2026-12-24 | Pipeline first part as built: `YtDlpRunner` (process killed on timeout or cancel); `InfoFetcher` takes the runner, task info timeout 90 s; `FormatResolver` takes `av1InMp4`; 8.1: audio language preference, no surround or DRC audio, progressive fallback, M4A HLS rewrap, MP3 from a progressive file, direct-link labels, YouTube `-orig` caption rule; 8.6: YouTube's "uploader has not made this video available in your country" is E04. YouTube info measured at 11–23 s without the V8 solver on the reference phone. |
 | 0.8 | 2026-12-24 | Pipeline download half as built: `ProgressParser` + `sumProgress`, `SpaceChecker` (bytes already in the work dir count), `PartDownloader` on `YtDlpRunner` (no `stop`), `Processor` (None only so far), `TaskRunner` constructor, `setPlan` with duration, `clearOutput`. Storage: `OutputTarget.location`, `OutputTargetFactory.create` without taskId and with `discard`, `WorkDirs`, `MediaStoreGateway.displayName`. `TaskScheduler` gets an `onCancelled` hook. 8.2 rules for leftovers, retries, progress and cancel. Measured: the bundled yt-dlp (2025.11.12) gets HTTP 403 on YouTube media; 2026.12.12 works but its info call takes 48 s in the foreground and over 90 s in the background with QuickJS, so YouTube needs `EngineUpdater` and `JsChallengeBridge` (D-10) before release. |
 | 0.9 | 2026-12-24 | Media step as built: `libstrawmedia.so` and the `media/` classes from S-09, with a `cancelled` flag in `Remuxer` and `AudioTranscoder`, optional `Remuxer.Input`, and a fix for `toAac` hanging when an earlier drain took the end-of-stream buffer; `MuxerSupport` is a class cached per Android build; `SubtitleConverter`; `Processor` with `onStage`, `.part` outputs and `finishedOutput`; `TaskRepository.stepProgress` and `isProcessing`; `TaskScheduler` refuses pause and network stops during PROCESSING (PRD has no Processing → Paused); `OutputTargetFactory.createSubtitle`. Android 15 accepts `.srt` files in Movies/Straw. |
+| 0.10 | 2026-12-25 | Engine update and V8 solver as built: `EngineManager` (prefs keys, `installedVersion`, `states`, `autoCheck` property), `EngineGate` (new), `EngineUpdater` installs a `Release` and gets `runVersion`, `JsChallengeBridge.installPlugin`, `HttpsClient.getText` (was `getJson`) and `allowed`. `YtDlpRunner` takes `gate` and a suspend `prepare` instead of `extraArgs`. `BuildConfig.BUNDLED_YTDLP` = 2025.11.12. Manifest sets `usesCleartextTraffic="false"` (SRS-COM-01). |

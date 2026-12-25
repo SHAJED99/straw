@@ -31,6 +31,13 @@ android {
         versionCode = flutter.versionCode
         versionName = flutter.versionName
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        // The yt-dlp inside youtubedl-android (res/raw/ytdlp); EngineManager.syncBundled compares it.
+        // Update it with the youtubedl-android version.
+        buildConfigField("String", "BUNDLED_YTDLP", "\"2025.11.12\"")
+    }
+
+    buildFeatures {
+        buildConfig = true
     }
 
     packaging {
@@ -80,6 +87,8 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
     implementation("androidx.work:work-runtime-ktx:2.12.0")
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.9.0")
+    // V8 sandbox for YouTube's JS challenges (D-10).
+    implementation("androidx.javascriptengine:javascriptengine:1.1.1")
 
     testImplementation("junit:junit:4.13.2")
 

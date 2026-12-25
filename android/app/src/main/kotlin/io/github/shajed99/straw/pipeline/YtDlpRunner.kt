@@ -3,6 +3,7 @@ package io.github.shajed99.straw.pipeline
 import com.yausername.youtubedl_android.YoutubeDL
 import com.yausername.youtubedl_android.YoutubeDLException
 import com.yausername.youtubedl_android.YoutubeDLRequest
+import io.github.shajed99.straw.engine.EngineGate
 import io.github.shajed99.straw.errors.ErrorCode
 import io.github.shajed99.straw.errors.ErrorMapper
 import io.github.shajed99.straw.errors.StrawError
@@ -19,13 +20,16 @@ import java.util.concurrent.atomic.AtomicLong
 
 /**
  * Runs one yt-dlp process through youtubedl-android (SDD 7.5). Waits for the engine first, adds
- * the common options, the cache folder (as an option, D-10) and [extraArgs] (JsChallengeBridge).
- * Cancelling the caller kills the process. A non-zero exit becomes a StrawError via ErrorMapper.
+ * the common options, the cache folder (as an option, D-10) and what [prepare] returns
+ * (JsChallengeBridge, started on first use). Each process runs inside [gate], so none starts while
+ * EngineManager swaps the engine file. Cancelling the caller kills the process. A non-zero exit
+ * becomes a StrawError via ErrorMapper.
  */
 class YtDlpRunner(
     private val engineReady: Deferred<Unit>,
     private val cacheDir: File,
-    private val extraArgs: () -> List<String> = { emptyList() },
+    private val gate: EngineGate = EngineGate(),
+    private val prepare: suspend () -> List<String> = { emptyList() },
 ) {
     private val ids = AtomicLong()
     private val processScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -39,9 +43,13 @@ class YtDlpRunner(
         } catch (t: Throwable) {
             throw StrawError(ErrorCode.E99, "The download engine failed to start", t.stackTraceToString())
         }
+        return gate.use { execute(args, timeoutMs, onLine) }
+    }
+
+    private suspend fun execute(args: List<String>, timeoutMs: Long?, onLine: ((String) -> Unit)?): String {
         val pid = "straw-${ids.incrementAndGet()}"
         val request = YoutubeDLRequest(emptyList<String>())
-            .addCommands(YtDlpArgs.common + extraArgs() + args)
+            .addCommands(YtDlpArgs.common + prepare() + args)
             .addOption("--cache-dir", cacheDir.absolutePath)
         // The blocking call runs outside the caller's scope: a timeout or cancel must kill the
         // process first, not wait for the thread stuck inside execute().

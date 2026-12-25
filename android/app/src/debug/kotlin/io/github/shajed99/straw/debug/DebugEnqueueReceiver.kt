@@ -31,8 +31,9 @@ import java.io.File
  * warnings shown) and logs every output line (tag StrawYtDlp).
  * With `--el pause <id>` or `--el cancel <id>` it stops a running task as the app's buttons will;
  * `--el resume <id>` puts a Paused or Failed task back in the queue.
- * With `--ez update true` it updates yt-dlp through youtubedl-android's own updater (stable channel),
- * to try a newer engine before EngineUpdater exists.
+ * With `--ez check true` it asks GitHub for the latest yt-dlp (EngineManager.check(force = true));
+ * with `--ez update true` it installs it as the app's Update button will (checksum, backup, waits for
+ * an idle queue). Both log the engine state (tag Straw).
  */
 class DebugEnqueueReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
@@ -55,15 +56,22 @@ class DebugEnqueueReceiver : BroadcastReceiver() {
             }
             return
         }
-        if (intent.getBooleanExtra("update", false)) {
+        val engineOp = when {
+            intent.getBooleanExtra("update", false) -> "update"
+            intent.getBooleanExtra("check", false) -> "check"
+            else -> null
+        }
+        if (engineOp != null) {
             val pending = goAsync()
             ServiceLocator.scope.launch {
+                val t0 = System.currentTimeMillis()
                 try {
                     ServiceLocator.engineReady.await()
-                    val status = YoutubeDL.getInstance().updateYoutubeDL(context.applicationContext, YoutubeDL.UpdateChannel.STABLE)
-                    Log.i(RAW, "update: $status, now ${YoutubeDL.getInstance().version(context.applicationContext)}")
-                } catch (e: Exception) {
-                    Log.i(RAW, "update failed: $e")
+                    Log.i(TAG, "engine: before ${ServiceLocator.engine.state()}")
+                    val state = if (engineOp == "update") ServiceLocator.engine.update() else ServiceLocator.engine.check(force = true)
+                    Log.i(TAG, "engine: $engineOp done in ${System.currentTimeMillis() - t0} ms → $state")
+                } catch (e: StrawError) {
+                    Log.i(TAG, "engine: $engineOp failed: ${e.code} ${e.message}\n${e.raw?.take(2000)}")
                 } finally {
                     pending.finish()
                 }

@@ -1,10 +1,23 @@
 # Straw progress
 
-Last updated: 2026-12-24
+Last updated: 2026-12-25
 
 The work plan for v1.0 is a tree of phases, done top to bottom; each phase depends on the ones above it. Section numbers (§) point to [SDD.md](SDD.md); FR numbers point to [BRD.md](BRD.md).
 
-**Now:** Phase 3 (native download engine): the engine update (EngineUpdater) and the V8 challenge solver, which YouTube now needs; then PendingCleanup.
+**Now:** Phase 3 (native download engine): test the engine update and the V8 challenge solver on the phone (built, JVM-tested, not yet run on a device); then PendingCleanup.
+
+### Handoff (2026-12-25): where to pick up
+
+Work moved from srppc4 to srppc3, which has the Xiaomi test phone (23073RPBFG, Android 15) on USB. Everything is committed and pushed to `main`; `spike/engine` holds the spike code. The engine update and V8 solver (commit "Phase 3: engine update and V8 solver") are built and 84 of 84 JVM tests pass, but nothing of it has run on a phone yet. Next steps, in order:
+
+1. **Build and install** (see CLAUDE.md for the Xiaomi workaround): `cd android && ./gradlew :app:assembleDebug :app:assembleDebugAndroidTest`, then `adb install -r -t` both APKs (tap Install on the phone).
+2. **Phone tests:** `adb shell am instrument -w -r io.github.shajed99.straw.test/androidx.test.runner.AndroidJUnitRunner`. The last full run was 27 of 27; `JsChallengeBridgeTest` (2 tests) is new, so expect 29. Fix what fails.
+3. **Real engine update:** open the app once, then `adb shell am broadcast -n io.github.shajed99.straw/.debug.DebugEnqueueReceiver --ez check true`, then `--ez update true`; read `adb logcat -s Straw`. Expect "engine: update done … version=<latest>". A fresh install starts at the bundled 2025.11.12, which YouTube refuses (HTTP 403).
+4. **V8 timing:** `--es info https://www.youtube.com/watch?v=<id>` with the app open and again in the background. Look for "V8 sandbox connected" and "V8 solved … KB script in … ms" in logcat. Target from spike S-08: info call 11–13 s (QuickJS needed 48 s on screen, over 90 s in the background).
+5. **A real YouTube download** (`--es url … --ei height 720`), then also a resumed task after killing the app, which fetches the info again.
+6. Record the results here and in SDD (S-08/§7.8 notes, changelog), tick the boxes below, then commit.
+
+Open question for the user: should Straw check for and install a yt-dlp update automatically on first start, since the bundled engine cannot download from YouTube?
 
 Legend: `[x]` done · `[ ]` not started · *(Should)* may slip to v1.1
 
@@ -75,8 +88,11 @@ Legend: `[x]` done · `[ ]` not started · *(Should)* may slip to v1.1
 - [x] Errors: ErrorMapper maps engine errors to E01–E11 and E99 (§7.7), with stderr samples in tests
   - [ ] Grow the samples as real messages are seen
 - [ ] Engine update: EngineManager, EngineUpdater for yt-dlp, FR-10 (§7.8)
-  - [ ] **Needed for YouTube:** the bundled yt-dlp 2025.11.12 gets HTTP 403 on YouTube media; 2026.12.12 works
-  - [ ] JsChallengeBridge (V8, D-10): with QuickJS the new yt-dlp needs 48 s for YouTube info on screen and over 90 s in the background
+  - [x] EngineManager (check rules, idle-queue install, `syncBundled`), EngineUpdater (SHA-256 check, backup and rollback), EngineGate, HttpsClient (GitHub hosts only); cleartext off in the manifest; 17 JVM tests
+  - [x] JsChallengeBridge (V8, D-10) and the `strawv8` plugin wired into every yt-dlp call; falls back to QuickJS on old WebViews
+  - [ ] On the phone: JsChallengeBridgeTest, a real engine update through the debug receiver, YouTube info time with V8 in the foreground and background
+  - [ ] **Needed for YouTube:** the bundled yt-dlp 2025.11.12 gets HTTP 403 on YouTube media; 2026.12.12 works. Decide whether to check for and install an engine update on first start, before the user's first YouTube download
+  - [ ] Hook the engine state and buttons up to Flutter (bridge, Settings, error sheet)
   - [ ] A resumed task fetches the info again; with QuickJS this failed a recovered task with E99 after a restart. Consider keeping the info JSON in the work dir for a few hours
 - [ ] Bridge: StrawHostApi implementation, ShareActivity, event stream (§7.9)
 - [ ] Notifications: progress, done, failed, time limit (§7.10)
@@ -134,3 +150,4 @@ Legend: `[x]` done · `[ ]` not started · *(Should)* may slip to v1.1
 | 2026-12-24 | Pipeline download half and storage built: tasks now download for real. Direct MP4 and YouTube M4A files land in Movies/Straw and Music/Straw with thumbnails; pause, resume, retry and cancel behave as designed; merges stop with E10 until the media step. Found: YouTube refuses the bundled yt-dlp (HTTP 403); a current yt-dlp works but needs the V8 solver to be fast enough. Fixed on the phone: a 0-byte flash on resume and a lost final progress value. |
 | 2026-12-24 | Phone tests for the download half: 21 of 21 pass, three runs in a row. Gradle's install gives up before the Xiaomi's on-screen prompt is answered; installing with adb and running `am instrument` works. |
 | 2026-12-24 | Media step built: merging, MP3 and AAC conversion and subtitles work on the phone with real downloads (720p MP4, 1440p WebM, MP3, SRT beside the video). Fixed a hang in the spike's AAC encoder loop and a task stuck in Processing after a pause. 67 JVM tests and 27 phone tests pass. SDD 0.9. |
+| 2026-12-25 | Engine update and V8 solver built: checksum-verified yt-dlp updates with rollback that wait for an idle queue, and YouTube's JS challenges sent to WebView's V8 sandbox over a loopback port with a per-process token. 84 JVM tests pass. Phone tests not run yet: work moves to srppc3, which has the phone (see Handoff). SDD 0.10. |

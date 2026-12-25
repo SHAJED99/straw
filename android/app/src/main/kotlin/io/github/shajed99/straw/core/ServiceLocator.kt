@@ -6,12 +6,18 @@ import android.content.Context
 import android.util.Log
 import com.yausername.aria2c.Aria2c
 import com.yausername.youtubedl_android.YoutubeDL
+import com.yausername.youtubedl_android.YoutubeDLRequest
+import io.github.shajed99.straw.BuildConfig
 import io.github.shajed99.straw.data.ConfigStore
 import io.github.shajed99.straw.media.MuxerSupport
 import io.github.shajed99.straw.data.InfoCache
 import io.github.shajed99.straw.data.NativeDb
 import io.github.shajed99.straw.data.TaskEntity
 import io.github.shajed99.straw.data.TaskRepository
+import io.github.shajed99.straw.engine.EngineGate
+import io.github.shajed99.straw.engine.EngineManager
+import io.github.shajed99.straw.engine.EngineUpdater
+import io.github.shajed99.straw.engine.JsChallengeBridge
 import io.github.shajed99.straw.notify.Notifications
 import io.github.shajed99.straw.pipeline.InfoFetcher
 import io.github.shajed99.straw.pipeline.PartDownloader
@@ -25,6 +31,7 @@ import io.github.shajed99.straw.queue.TaskRun
 import io.github.shajed99.straw.queue.TaskScheduler
 import io.github.shajed99.straw.storage.OutputTargetFactory
 import io.github.shajed99.straw.storage.WorkDirs
+import io.github.shajed99.straw.update.HttpsClient
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
@@ -74,6 +81,13 @@ object ServiceLocator {
     var lowRam = false
     lateinit var muxerSupport: MuxerSupport
         private set
+    lateinit var http: HttpsClient
+        private set
+    val engineGate = EngineGate()
+    lateinit var jsBridge: JsChallengeBridge
+        private set
+    lateinit var engine: EngineManager
+        private set
     val clock: Clock = Clock.SYSTEM
     val dispatchers = AppDispatchers()
 
@@ -108,8 +122,28 @@ object ServiceLocator {
         targets = OutputTargetFactory(app, config)
         scheduler = TaskScheduler(tasks, config.changes, network.state, ::runnerFor, notifications, ::cleanUpCancelled)
         infoCache = InfoCache(File(app.cacheDir, "info"), clock)
-        // JsChallengeBridge.ytDlpArgs() joins extraArgs with the engine work (D-10).
-        ytdlp = YtDlpRunner(engineReady, File(app.cacheDir, "ytdlp"))
+        http = HttpsClient("Straw/${BuildConfig.VERSION_NAME}")
+        jsBridge = JsChallengeBridge(app)
+        ytdlp = YtDlpRunner(engineReady, File(app.cacheDir, "ytdlp"), engineGate) {
+            if (jsBridge.ensureStarted()) jsBridge.ytDlpArgs() else emptyList()
+        }
+        val engineFile = File(app.noBackupFilesDir, "youtubedl-android/yt-dlp/yt-dlp")
+        engine = EngineManager(
+            prefs = prefs,
+            updater = EngineUpdater(http, engineFile) {
+                YoutubeDL.getInstance().execute(YoutubeDLRequest(emptyList<String>()).addOption("--version")).out
+            },
+            gate = engineGate,
+            queueBusy = scheduler.isBusy,
+            unmetered = { network.state.value.unmetered },
+            clock = clock,
+            bundledVersion = BuildConfig.BUNDLED_YTDLP,
+            libraryVersion = { YoutubeDL.getInstance().version(app) },
+            reinstallBundled = {
+                engineFile.delete()
+                YoutubeDL.getInstance().init_ytdlp(app, engineFile.parentFile!!)
+            },
+        )
         info = InfoFetcher(ytdlp, infoCache)
         downloader = PartDownloader(ytdlp)
 
@@ -118,6 +152,8 @@ object ServiceLocator {
                 val t0 = clock.nowMs()
                 YoutubeDL.getInstance().init(app)
                 Aria2c.getInstance().init(app)
+                engine.syncBundled()
+                jsBridge.installPlugin()
                 Log.i(TAG, "engine ready in ${clock.nowMs() - t0} ms")
                 ready.complete(Unit)
             } catch (t: Throwable) {
