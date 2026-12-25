@@ -1,6 +1,7 @@
 import 'package:get/get.dart';
 
 import 'core/error_code.dart';
+import 'core/choice_key.dart';
 import 'preferences.dart';
 import 'package:material_ui/material_ui.dart';
 import 'data/native/straw_api.g.dart';
@@ -185,7 +186,8 @@ class FormatPicker extends GetView<DownloadController> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            if (media.thumbnailUrl?.startsWith('https://') == true)
+            if (media.kind == InfoKind.single &&
+                media.thumbnailUrl?.startsWith('https://') == true)
               ClipRRect(
                 borderRadius: const BorderRadius.vertical(
                   top: Radius.circular(12),
@@ -205,7 +207,9 @@ class FormatPicker extends GetView<DownloadController> {
               ),
               subtitle: Text(
                 [
-                  media.uploader ?? 'Choose a format to download',
+                  media.kind == InfoKind.multi
+                      ? 'Select videos and choose a quality'
+                      : media.uploader ?? 'Choose a format to download',
                   if (media.durationSec case final int seconds)
                     '${seconds ~/ 60}:${(seconds % 60).toString().padLeft(2, '0')}',
                 ].join(' · '),
@@ -218,45 +222,7 @@ class FormatPicker extends GetView<DownloadController> {
             ),
             const Divider(),
             if (media.kind == InfoKind.multi) ...[
-              for (final entry in c.entries)
-                CheckboxListTile(
-                  title: Text(
-                    entry.title ?? entry.url,
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                  subtitle: entry.unavailableCode == null
-                      ? null
-                      : const Text('Unavailable'),
-                  value: c.selected.contains(entry.index),
-                  onChanged: entry.unavailableCode != null || busy
-                      ? null
-                      : (v) {
-                          if (v == true) {
-                            c.selected.add(entry.index);
-                          } else {
-                            c.selected.remove(entry.index);
-                          }
-                        },
-                ),
-              if (c.more.value)
-                TextButton(
-                  onPressed: busy ? null : c.loadMore,
-                  child: const Text('Load more'),
-                ),
-              option(
-                'Best video · ${c.selected.length} selected',
-                FormatChoice(kind: MediaKind.video),
-              ),
-              option(
-                '720p or lower',
-                FormatChoice(kind: MediaKind.video, maxHeight: 720),
-              ),
-              for (final f in AudioFormat.values)
-                option(
-                  f.name.toUpperCase(),
-                  FormatChoice(kind: MediaKind.audio, audioFormat: f),
-                ),
+              const _PlaylistPicker(),
             ] else ...[
               if (media.subtitles.isNotEmpty)
                 ExpansionTile(
@@ -295,6 +261,156 @@ class FormatPicker extends GetView<DownloadController> {
       );
     });
   }
+}
+
+class _PlaylistPicker extends GetView<DownloadController> {
+  const _PlaylistPicker();
+
+  @override
+  Widget build(BuildContext context) => Obx(() {
+    final c = controller;
+    final busy = c.busy.value;
+    final selected = c.selected.length;
+    final choice = c.playlistChoice.value;
+    final choices = <String, FormatChoice>{
+      'Best available': FormatChoice(kind: MediaKind.video),
+      for (final h in {
+        2160,
+        1440,
+        1080,
+        720,
+        480,
+        360,
+        240,
+        144,
+        ?choice.maxHeight,
+      })
+        '${h}p': FormatChoice(kind: MediaKind.video, maxHeight: h),
+      for (final audio in AudioFormat.values)
+        'Audio · ${audio.name.toUpperCase()}': FormatChoice(
+          kind: MediaKind.audio,
+          audioFormat: audio,
+        ),
+    };
+    final entries = c.entries.toList();
+    final more = c.more.value;
+    final available = entries
+        .where((e) => e.unavailableCode == null)
+        .map((e) => e.index)
+        .toSet();
+    final all = available.isNotEmpty && c.selected.containsAll(available);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
+          child: DropdownButtonFormField<String>(
+            key: ValueKey(choice.key),
+            initialValue: choice.key,
+            isExpanded: true,
+            decoration: const InputDecoration(
+              labelText: 'Download quality',
+              border: OutlineInputBorder(),
+            ),
+            items: [
+              for (final item in choices.entries)
+                DropdownMenuItem(value: item.value.key, child: Text(item.key)),
+            ],
+            onChanged: busy
+                ? null
+                : (key) {
+                    if (key == null) return;
+                    c.playlistChoice.value = choices.values.firstWhere(
+                      (v) => v.key == key,
+                    );
+                  },
+          ),
+        ),
+        if (choice.maxHeight != null)
+          const Padding(
+            padding: EdgeInsets.symmetric(horizontal: 16),
+            child: Text('Quality may vary by video.'),
+          ),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+          child: Wrap(
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              TextButton(
+                onPressed: busy || available.isEmpty
+                    ? null
+                    : () {
+                        if (all) {
+                          c.selected.clear();
+                        } else {
+                          c.selected.addAll(available);
+                        }
+                      },
+                child: Text(
+                  all
+                      ? 'Clear selection'
+                      : more
+                      ? 'Select loaded'
+                      : 'Select all',
+                ),
+              ),
+              FilledButton.icon(
+                onPressed: busy || selected == 0
+                    ? null
+                    : () => c.enqueue(choice),
+                icon: const Icon(Icons.download_rounded),
+                label: Text('Download ($selected)'),
+              ),
+            ],
+          ),
+        ),
+        const Divider(height: 1),
+        ConstrainedBox(
+          constraints: BoxConstraints(
+            maxHeight: MediaQuery.sizeOf(context).height * .32,
+          ),
+          child: ListView.builder(
+            primary: false,
+            shrinkWrap: true,
+            padding: EdgeInsets.zero,
+            itemCount: entries.length + (more ? 1 : 0),
+            itemBuilder: (context, index) {
+              if (index == entries.length) {
+                return TextButton(
+                  onPressed: busy ? null : c.loadMore,
+                  child: const Text('Load more'),
+                );
+              }
+              final entry = entries[index];
+              return Obx(
+                () => CheckboxListTile(
+                  title: Text(
+                    entry.title ?? entry.url,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                  subtitle: entry.unavailableCode == null
+                      ? null
+                      : const Text('Unavailable'),
+                  value: c.selected.contains(entry.index),
+                  onChanged: entry.unavailableCode != null || busy
+                      ? null
+                      : (v) {
+                          if (v == true) {
+                            c.selected.add(entry.index);
+                          } else {
+                            c.selected.remove(entry.index);
+                          }
+                        },
+                ),
+              );
+            },
+          ),
+        ),
+      ],
+    );
+  });
 }
 
 class TaskCard extends GetView<DownloadController> {

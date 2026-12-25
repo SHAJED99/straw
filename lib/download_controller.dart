@@ -46,6 +46,7 @@ class DownloadController extends GetxController
   final tab = 0.obs;
   final info = Rxn<MediaInfo>();
   final selected = <int>{}.obs;
+  final playlistChoice = FormatChoice(kind: MediaKind.video).obs;
   final entries = <MultiEntry>[].obs;
   final more = false.obs;
   final subtitles = <String>{}.obs;
@@ -295,6 +296,7 @@ class DownloadController extends GetxController
         Diagnostics.record('Lookup', error.value);
         return;
       }
+      playlistChoice.value = settings.value!.defaultChoice;
       entries.assignAll(media.entries);
       if (!media.isChannel) {
         selected.addAll(

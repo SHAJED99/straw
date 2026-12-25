@@ -326,6 +326,17 @@ class AboutSection extends GetView<DownloadController> {
   Widget build(BuildContext context) => Column(
     children: [
       ListTile(
+        title: const Text('Share Straw'),
+        subtitle: const Text('Send the official Android download link'),
+        leading: const Icon(Icons.share_outlined),
+        onTap: () => controller.guard(
+          () => Diagnostics.channel.invokeMethod<void>(
+            'shareApp',
+            'Get Straw for Android\n$website/releases/latest',
+          ),
+        ),
+      ),
+      ListTile(
         title: const Text('About Straw'),
         subtitle: const Text('GPL-3.0-or-later'),
         leading: const Icon(Icons.info_outline),

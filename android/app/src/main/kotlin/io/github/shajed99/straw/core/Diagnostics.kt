@@ -46,10 +46,11 @@ object Diagnostics {
                         "record" -> record(call.arguments as String)
                         "read" -> return@setMethodCallHandler result.success(history())
                         "clear" -> prefs?.edit()?.clear()?.apply()
-                        "share" -> {
+                        "share", "shareApp" -> {
+                            val title = if (call.method == "shareApp") "Share Straw" else "Share Straw report"
                             val send = Intent(Intent.ACTION_SEND).setType("text/plain")
                                 .putExtra(Intent.EXTRA_TEXT, call.arguments as String)
-                            context.startActivity(Intent.createChooser(send, "Share Straw report"))
+                            context.startActivity(Intent.createChooser(send, title))
                         }
                         else -> return@setMethodCallHandler result.notImplemented()
                     }

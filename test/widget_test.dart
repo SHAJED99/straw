@@ -26,6 +26,7 @@ class FakeApi extends StrawHostApi {
     versionCode: 1,
     isLowRam: false,
   );
+  MediaInfo? playlist;
   final queued = <EnqueueRequest>[];
   bool closed = false;
   @override
@@ -64,30 +65,32 @@ class FakeApi extends StrawHostApi {
   }
 
   @override
-  Future<MediaInfo> getInfo(String url) async => MediaInfo(
-    kind: InfoKind.single,
-    sourceUrl: url,
-    id: 'id',
-    extractorKey: 'Generic',
-    title: 'Test movie',
-    isLive: false,
-    hasDrm: false,
-    videoOptions: [
-      VideoOption(
-        height: 720,
-        codecLabel: 'H.264',
-        container: 'MP4',
-        needsProcessing: false,
-        mayNotPlayOnOldPhones: false,
-      ),
-    ],
-    audioOptions: [],
-    subtitles: [],
-    infoToken: 'cached',
-    entries: [],
-    hasMoreEntries: false,
-    isChannel: false,
-  );
+  Future<MediaInfo> getInfo(String url) async =>
+      playlist ??
+      MediaInfo(
+        kind: InfoKind.single,
+        sourceUrl: url,
+        id: 'id',
+        extractorKey: 'Generic',
+        title: 'Test movie',
+        isLive: false,
+        hasDrm: false,
+        videoOptions: [
+          VideoOption(
+            height: 720,
+            codecLabel: 'H.264',
+            container: 'MP4',
+            needsProcessing: false,
+            mayNotPlayOnOldPhones: false,
+          ),
+        ],
+        audioOptions: [],
+        subtitles: [],
+        infoToken: 'cached',
+        entries: [],
+        hasMoreEntries: false,
+        isChannel: false,
+      );
 }
 
 void main() {
@@ -106,6 +109,51 @@ void main() {
       ),
       'Original · MP4',
     );
+  });
+
+  testWidgets('Share Straw sends only the public download link and label', (
+    tester,
+  ) async {
+    final calls = <MethodCall>[];
+    final messenger = tester.binding.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(Diagnostics.channel, (call) async {
+      // Startup may record the test environment's simulated update failure.
+      if (call.method != 'record') calls.add(call);
+      return null;
+    });
+    addTearDown(
+      () => messenger.setMockMethodCallHandler(Diagnostics.channel, null),
+    );
+    Get.put(
+      DownloadController(
+        FakeApi(),
+        AppDatabase(NativeDatabase.memory()),
+        const Stream.empty(),
+      ),
+    );
+    await tester.pumpWidget(const StrawApp());
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('I agree'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Settings'));
+    await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(
+      find.text('Share Straw'),
+      250,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.pumpAndSettle();
+    expect(calls, isEmpty);
+    await tester.tap(find.text('Share Straw'));
+    await tester.pumpAndSettle();
+    expect(calls.single.method, 'shareApp');
+    expect(
+      calls.single.arguments,
+      'Get Straw for Android\nhttps://github.com/SHAJED99/straw/releases/latest',
+    );
+    await tester.pumpWidget(const SizedBox());
+    Get.delete<DownloadController>();
+    await tester.pumpAndSettle();
   });
 
   testWidgets('reviewing a report is local until Share is selected', (
@@ -224,6 +272,76 @@ void main() {
       await tester.pumpAndSettle();
     },
   );
+  testWidgets(
+    'long playlist keeps quality visible and applies it only to selected videos',
+    (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(410, 920);
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final api = FakeApi();
+      api.playlist = MediaInfo(
+        kind: InfoKind.multi,
+        sourceUrl: 'https://example.org/list',
+        id: 'list',
+        extractorKey: 'Generic',
+        title: 'Example collection',
+        isLive: false,
+        hasDrm: false,
+        videoOptions: [],
+        audioOptions: [],
+        subtitles: [],
+        isChannel: true,
+        hasMoreEntries: false,
+        entries: List.generate(
+          50,
+          (i) => MultiEntry(
+            index: i + 1,
+            title: 'Sample $i',
+            url: 'https://example.org/$i',
+            unavailableCode: i == 2 ? 'E02' : null,
+          ),
+        ),
+      );
+      Get.put(
+        DownloadController(
+          api,
+          AppDatabase(NativeDatabase.memory()),
+          const Stream.empty(),
+          sharing: true,
+        ),
+      );
+      await tester.pumpWidget(const StrawApp(share: true));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('I agree'));
+      await tester.pumpAndSettle();
+      expect(find.text('Download (0)').hitTestable(), findsOneWidget);
+      await tester.tap(find.text('Select all'));
+      await tester.pumpAndSettle();
+      expect(find.text('Download (49)'), findsOneWidget);
+      await tester.tap(find.text('Clear selection'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Sample 1'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('1080p').hitTestable());
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('480p').hitTestable().last);
+      await tester.pumpAndSettle();
+      expect(api.queued, isEmpty);
+      await tester.drag(find.text('Sample 1'), const Offset(0, -470));
+      await tester.pumpAndSettle();
+      expect(find.text('480p').hitTestable(), findsOneWidget);
+      await tester.tap(find.text('Download (1)'));
+      await tester.pumpAndSettle();
+      expect(api.queued.single.url, 'https://example.org/1');
+      expect(api.queued.single.choice.maxHeight, 480);
+      expect(api.closed, isTrue);
+      await tester.pumpWidget(const SizedBox());
+      Get.delete<DownloadController>();
+      await tester.pumpAndSettle();
+    },
+  );
+
   test('repeated completion delivery creates one library record', () async {
     final db = AppDatabase(NativeDatabase.memory());
     addTearDown(db.close);

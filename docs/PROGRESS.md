@@ -141,6 +141,9 @@ Legend: `[x]` done · `[ ]` outstanding · *(Should)* may slip to v1.1
 
 | Date | What changed |
 | --- | --- |
+| 2026-12-26 | Prepared v0.1.2 with playlist quality selection and app sharing. Analysis clean, 49 Flutter tests and 88 JVM tests passed. |
+| 2026-12-26 | Added Share Straw to Settings. The Android chooser shares the official latest-release link without report or device data. |
+| 2026-12-26 | Reworked multi-video selection for long playlists. The quality picker and selected count sit above an independently scrolling list. Added a 50-item regression test for quality selection and unavailable items. |
 | 2026-12-26 | Prepared v0.1.1 for public distribution. The app updater checks the official release redirect during GitHub REST backoff. Added four fallback tests. Analysis clean and 47 Flutter tests passed. |
 | 2026-12-26 | Engine checks and installation controls now appear only in Settings. The share sheet skips the automatic engine update check. |
 | 2026-12-26 | Reproduced startup crash on Pixel 8 Pro after activation. R8 removed reflective ZIP extra-field constructors required by Commons Compress. Added a release keep rule. Installed in place and confirmed engine startup in 699 ms. Include first-run engine extraction in release smoke tests. |
