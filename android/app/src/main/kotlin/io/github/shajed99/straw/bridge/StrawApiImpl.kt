@@ -26,6 +26,7 @@ class StrawApiImpl(activity: BridgeActivity, messenger: BinaryMessenger) : Andro
 
     override fun getInfo(url: String, callback: (Result<MediaInfo>) -> Unit) = io(callback) {
         require(isWebUrl(url))
+        sl.prepareEngine()
         val (info, token) = sl.info.fetch(url)
         info.media(url, token, sl.muxerSupport.mp4Accepts("av01"))
     }
@@ -40,10 +41,26 @@ class StrawApiImpl(activity: BridgeActivity, messenger: BinaryMessenger) : Andro
         require(requests.isNotEmpty() && requests.all { isWebUrl(it.url) })
         enqueueLock.withLock {
             val unique = requests.distinctBy { it.normalisedUrl }
-            val fresh = unique.filter { tasks.findActive(it.normalisedUrl) == null }
-            if (fresh.isEmpty()) throw FlutterError("E99", "Already in the download queue")
-            tasks.insert(fresh).also { QueueStarter.ensureRunning(sl.app) }
+            val ids = mutableListOf<Long>()
+            for (r in unique) {
+                if (tasks.findActive(r.normalisedUrl) != null) continue
+                val failed = tasks.findFailed(r.normalisedUrl)
+                if (failed == null) ids += tasks.insert(listOf(r))
+                else if (requeue(failed, r)) ids += failed
+            }
+            if (ids.isEmpty()) throw FlutterError("ALREADY_QUEUED", "Already in downloads")
+            QueueStarter.ensureRunning(sl.app)
+            ids
         }
+    }
+
+    /** Sharing a failed video again restarts it. Parts of another format must not be reused. */
+    private suspend fun requeue(id: Long, r: EnqueueRequest): Boolean {
+        val old = tasks.get(id) ?: return false
+        val same = old.kind == r.choice.kind && old.maxHeight == r.choice.maxHeight?.toInt() &&
+            old.audioFormat == r.choice.audioFormat && old.subtitleLangs == r.subtitleLangs.joinToString(",")
+        if (!same) sl.cleanUpCancelled(id)
+        return tasks.requeueFailed(id, r)
     }
 
     override fun pause(taskId: Long, callback: (Result<Unit>) -> Unit) = io(callback) {

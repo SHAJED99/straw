@@ -422,6 +422,7 @@ class TaskCard extends GetView<DownloadController> {
     final api = c.api;
     final status = task.status;
     final percent = task.percent;
+    final rejected = task.rawError?.contains('HTTP Error 403') == true;
     Widget action(
       IconData icon,
       String label,
@@ -469,8 +470,8 @@ class TaskCard extends GetView<DownloadController> {
             ),
             if (status == TaskStatus.failed) ...[
               Text(
-                task.rawError?.contains('HTTP Error 403') == true
-                    ? 'The site rejected the media link. Retry will request fresh links.'
+                rejected
+                    ? 'The site refused the download. Update the engine, or retry with fresh links.'
                     : failureReason(task.errorCode),
               ),
               Wrap(
@@ -484,10 +485,23 @@ class TaskCard extends GetView<DownloadController> {
                     child: const Text('Report a problem'),
                   ),
                   if (ErrorCode.fromCode(task.errorCode).suggestsEngineUpdate)
-                    TextButton(
-                      onPressed: () => c.tab.value = 2,
-                      child: const Text('Engine settings'),
-                    ),
+                    Obx(() {
+                      if (!rejected && c.engine.value?.latestKnown == null) {
+                        return TextButton(
+                          onPressed: () => c.tab.value = 2,
+                          child: const Text('Engine settings'),
+                        );
+                      }
+                      final updating = c.engineBusy.value;
+                      return TextButton(
+                        onPressed: updating
+                            ? null
+                            : () => c.updateEngineAndRetry(task),
+                        child: Text(
+                          updating ? 'Updating engine…' : 'Update engine',
+                        ),
+                      );
+                    }),
                 ],
               ),
             ],

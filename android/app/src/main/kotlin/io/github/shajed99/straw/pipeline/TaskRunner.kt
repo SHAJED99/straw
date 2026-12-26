@@ -46,6 +46,9 @@ class TaskRunner(
     private val av1InMp4: () -> Boolean = { false },
 ) : TaskRun {
 
+    /** Network retries used by this task, over all its steps (SRS-DL-07). */
+    private var attempt = task.attempt
+
     override suspend fun run(): TaskOutcome = try {
         runSteps()
     } catch (e: CancellationException) {
@@ -67,7 +70,7 @@ class TaskRunner(
             repo.clearOutput(id)
         }
 
-        val (ytInfo, infoJson) = info.forTask(task)
+        val (ytInfo, infoJson) = withRetries(TaskStage.PREPARING) { info.forTask(task) }
         val choice = FormatChoice(task.kind, task.maxHeight?.toLong(), task.audioFormat)
         val langs = task.subtitleLangs.split(',').filter { it.isNotBlank() }
         val plan = FormatResolver.plan(ytInfo, choice, langs, av1InMp4())
@@ -81,7 +84,7 @@ class TaskRunner(
             Log.i(TAG, "task $id: reusing the processed file")
             DownloadedParts(emptyMap(), PartDownloader.thumbnailIn(workDir), PartDownloader.subtitlesIn(workDir))
         } else {
-            downloadWithRetries(plan, infoJson, workDir)
+            withRetries(TaskStage.DOWNLOADING) { downloadOnce(plan, infoJson, workDir) }
         }
 
         val file = if (plan.needsProcessing) {
@@ -112,12 +115,11 @@ class TaskRunner(
     }
 
     /** Network errors (E05) are retried after 5 s, 30 s and 2 min (SRS-DL-07). */
-    private suspend fun downloadWithRetries(plan: DownloadPlan, infoJson: File, workDir: File): DownloadedParts {
-        var attempt = task.attempt
-        repo.setStage(task.id, TaskStage.DOWNLOADING)
+    private suspend fun <T> withRetries(stage: TaskStage, block: suspend () -> T): T {
+        repo.setStage(task.id, stage)
         while (true) {
             try {
-                return downloadOnce(plan, infoJson, workDir)
+                return block()
             } catch (e: StrawError) {
                 val wait = if (RetryPolicy.isRetryable(e.code)) RetryPolicy.delayFor(attempt) else null
                 if (wait == null) throw e
@@ -126,7 +128,7 @@ class TaskRunner(
                 repo.setAttempt(task.id, attempt)
                 repo.setStage(task.id, TaskStage.WAITING_TO_RETRY)
                 delay(wait * 1000)
-                repo.setStage(task.id, TaskStage.DOWNLOADING)
+                repo.setStage(task.id, stage)
             }
         }
     }

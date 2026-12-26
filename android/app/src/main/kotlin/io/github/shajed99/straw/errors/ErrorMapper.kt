@@ -14,6 +14,9 @@ object ErrorMapper {
 
     private fun any(vararg words: String): (String) -> Boolean = { s -> words.any { it in s } }
 
+    /** yt-dlp's words for a connection closed early: "3911 bytes read[, 90 more expected]", "Downloaded 10 bytes, expected 90 bytes". */
+    private val incompleteRead = Regex("""\b\d+ bytes read\b|\bdownloaded \d+ bytes, expected \d+ bytes""")
+
     /** First matching rule wins. Input is lower-cased stderr without WARNING lines. */
     private val rules = listOf(
         Rule(ErrorCode.E03, any("drm")),
@@ -29,7 +32,12 @@ object ErrorMapper {
         Rule(ErrorCode.E05) { s ->
             ("unable to download webpage" in s &&
                 any("getaddrinfo", "name or service not known", "network is unreachable")(s)) ||
-                any("no address associated with hostname", "[errno 7]", "connection reset", "timed out")(s)
+                any("no address associated with hostname", "[errno 7]", "connection reset", "timed out")(s) ||
+                any(
+                    "connection aborted", "remote end closed connection", "content too short",
+                    "record layer failure", "eof occurred in violation of protocol", "unexpected_eof_while_reading",
+                )(s) ||
+                incompleteRead.containsMatchIn(s)
         },
         Rule(ErrorCode.E07, any("video unavailable", "video is unavailable", "has been removed", "does not exist", "http error 404", "http error 410")),
         Rule(ErrorCode.E01, any("unsupported url", "no video formats found", "no media found")),

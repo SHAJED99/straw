@@ -26,6 +26,14 @@ class ErrorMapperTest {
             "ERROR: [youtube] x: Unable to download webpage: <urlopen error [Errno 7] No address associated with hostname>" to ErrorCode.E05,
             "ERROR: [vimeo] 1: Unable to download webpage: HTTP Error 404: Not Found" to ErrorCode.E07,
             "ERROR: Unsupported URL: https://example.com/page" to ErrorCode.E01,
+            "ERROR: unable to download video data: 3911 bytes read" to ErrorCode.E05,
+            "ERROR: unable to download video data: 3911 bytes read, 519353 more expected" to ErrorCode.E05,
+            "ERROR: unable to download video data: [SSL] record layer failure (_ssl.c:2580)" to ErrorCode.E05,
+            "ERROR: unable to download video data: ('Connection aborted.', RemoteDisconnected('Remote end closed connection without response'))" to ErrorCode.E05,
+            "ERROR: \r[download] Got error: Downloaded 44000 bytes, expected 7041968 bytes. Giving up after 10 retries" to ErrorCode.E05,
+            "ERROR: content too short (expected 100 bytes and served 40)" to ErrorCode.E05,
+            // A refusal is not a dropped connection: it needs a newer engine, not a retry.
+            "ERROR: unable to download video data: HTTP Error 403: Forbidden" to ErrorCode.E99,
             "ERROR: something new" to ErrorCode.E99,
         ).forEach { (stderr, expected) -> assertEquals(stderr, expected, code(ffmpegNoise + stderr)) }
     }

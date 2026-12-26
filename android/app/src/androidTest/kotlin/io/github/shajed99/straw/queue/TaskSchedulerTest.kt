@@ -107,6 +107,19 @@ class TaskSchedulerTest {
         assertFalse(scheduler.isBusy.value)
     }
 
+    @Test fun preparesOnceTheNetworkIsUpAndBeforeTheFirstTask() = test {
+        val order = Collections.synchronizedList(mutableListOf<String>())
+        net.value = NetworkMonitor.State(connected = false, unmetered = false)
+        add("a")
+        val s = TaskScheduler(repo, config, net, { t -> TaskRun { order += "run"; done(t.id) } }, notifier,
+            beforeStart = { order += "prepare" })
+        s.runUntilIdle()
+        assertTrue(order.isEmpty())
+        net.value = NetworkMonitor.State(connected = true, unmetered = true)
+        assertEquals(TaskScheduler.IdleReason.Empty, s.runUntilIdle())
+        assertEquals(listOf("prepare", "run"), order.toList())
+    }
+
     @Test fun crashInRunFailsWithE99() = test {
         val id = add("a").single()
         val s = TaskScheduler(repo, config, net, { TaskRun { error("boom") } }, notifier)

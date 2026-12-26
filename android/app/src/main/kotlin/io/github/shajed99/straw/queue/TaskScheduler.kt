@@ -38,6 +38,8 @@ class TaskScheduler(
     private val notifier: TaskNotifier,
     /** Runs after a running task is cancelled: deletes its work dir and leftovers (SRS-DL-12). */
     private val onCancelled: suspend (Long) -> Unit = {},
+    /** Runs before a task starts while none is running: the engine may be replaced here (SRS-ENG-07). */
+    private val beforeStart: suspend () -> Unit = {},
 ) {
     sealed interface IdleReason {
         data object Empty : IdleReason
@@ -121,6 +123,8 @@ class TaskScheduler(
         val allowed = network.value.allows(cfg.wifiOnly)
         if (allowed) {
             for (t in repo.byStatus(TaskStatus.WAITING_FOR_NETWORK)) repo.transition(t.id, TaskStatus.QUEUED)
+            // The network is known to be up here; at worker start it may not be yet.
+            if (runningCount() == 0 && repo.nextQueued(1).isNotEmpty()) beforeStart()
             val free = cfg.parallelDownloads.toInt() - runningCount()
             for (t in repo.nextQueued(free)) start(scope, t, wake)
         } else {

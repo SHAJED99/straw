@@ -28,6 +28,11 @@ class InfoCache(private val dir: File, private val clock: Clock) {
         return if (clock.nowMs() - f.lastModified() < maxAgeMs) f else null
     }
 
+    /** Drops everything: links found by an old engine may be refused by the site. */
+    fun clear() {
+        dir.listFiles()?.forEach { it.delete() }
+    }
+
     fun deleteOlderThan(ageMs: Long = 24 * 3_600_000) {
         val now = clock.nowMs()
         dir.listFiles()?.forEach { if (now - it.lastModified() >= ageMs) it.delete() }

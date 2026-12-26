@@ -254,6 +254,18 @@ class Composer extends GetView<DownloadController> {
             const SizedBox(height: 8),
             Text(media == null ? 'Looking up video…' : 'Please wait…'),
           ],
+          if (c.notice.isNotEmpty)
+            Card(
+              child: ListTile(
+                leading: const Icon(Icons.info_outline),
+                title: Text(c.notice.value),
+                trailing: IconButton(
+                  tooltip: 'Dismiss',
+                  icon: const Icon(Icons.close),
+                  onPressed: () => c.notice.value = '',
+                ),
+              ),
+            ),
           if (c.error.isNotEmpty) const ErrorNotice(),
           if (media != null) FormatPicker(media),
         ],

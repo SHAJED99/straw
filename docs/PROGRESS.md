@@ -12,7 +12,8 @@ The work plan for v1.0 is a tree of phases, done top to bottom; each phase depen
 - Use Flutter 3.50.1 and JDK 21. Run `flutter pub get` and `flutter build apk --debug` on a fresh checkout to generate the ignored wrapper. From `android`, run `./gradlew :app:testDebugUnitTest :app:assembleDebug :app:assembleDebugAndroidTest`.
 - Install the debug and test APKs with `adb install -r -t` and run `adb shell am instrument -w -r io.github.shajed99.straw.test/androidx.test.runner.AndroidJUnitRunner`. Check for skipped V8 tests as well as failures.
 - Launch Straw, then use `adb shell am broadcast -n io.github.shajed99.straw/.debug.DebugEnqueueReceiver --ez check true` and repeat with `--ez update true`. Check `adb logcat -s Straw`. Test a permitted sample with `--es info <url>` in foreground and background and `--es url <url> --ei height 720` for download and restart.
-- Engine checks follow the unmetered network setting. Installation requires a tap on Update engine. Automatic first-run installation remains a product decision.
+- Engine checks follow the unmetered network setting. A bundled engine is replaced automatically before the first lookup or download (SRS-ENG-07, decided 2026-12-26); later updates need a tap on Update engine.
+- To test beside an installed release, build debug with `applicationIdSuffix '.dev'` from a Gradle init script (`./gradlew -I <file>`); it leaves the release app and its data alone.
 
 Legend: `[x]` done · `[ ]` outstanding · *(Should)* may slip to v1.1
 
@@ -141,6 +142,8 @@ Legend: `[x]` done · `[ ]` outstanding · *(Should)* may slip to v1.1
 
 | Date | What changed |
 | --- | --- |
+| 2026-12-26 | Prepared v0.1.3. A connection dropped during a transfer is now a network error (E05), so it is retried; it used to fail with E99. The retries also cover the info lookup at the start of a task (`TaskRunner.withRetries`). Checked on the Android 15 emulator with a local server that cut the first 13 responses: both test tasks waited 5 s, resumed the partial file and saved a byte-identical video. The emulator's NAT loses the last byte of some responses, so use `adb reverse` for local servers; its YouTube failures do not show how phones behave. Analysis clean, 52 Flutter and 92 JVM tests passed. |
+| 2026-12-26 | Fixed the HTTP 403 on new installs, reported from an HONOR phone: v0.1.2 still ran the bundled yt-dlp 2025.11.12, which YouTube refuses. The bundled engine is now replaced before first use, a 403 offers Update engine, a failed video can be shared again with a new format, and duplicates show a plain notice. Pixel 8 Pro (Android 17), clean side-by-side debug install: engine updated in 4 s, 360p and 720p YouTube downloads completed. The Update engine button, restart and notice were checked on the Android 15 emulator. 52 Flutter, 92 JVM and 34 Pixel device tests pass. |
 | 2026-12-26 | Prepared v0.1.2 with playlist quality selection and app sharing. Analysis clean, 49 Flutter tests and 88 JVM tests passed. |
 | 2026-12-26 | Added Share Straw to Settings. The Android chooser shares the official latest-release link without report or device data. |
 | 2026-12-26 | Reworked multi-video selection for long playlists. The quality picker and selected count sit above an independently scrolling list. Added a 50-item regression test for quality selection and unavailable items. |

@@ -216,7 +216,8 @@ The full contract (every method, class, field and type) is defined in [SDD.md se
 | SRS-INP-05 | When clipboard detection is on (off by default) and Home comes to the foreground, the system shall read the clipboard once and, if it holds a URL that is not in history and not dismissed, show the "Download copied link?" banner. | Should | T |
 | SRS-INP-06 | URLs shall be compared after normalisation: lower-case scheme and host, fragment removed, and the query parameters `utm_*`, `si` and `feature` removed. | Must | T |
 | SRS-INP-07 | If a normalised URL with the same format already has a Completed task whose file still exists, the system shall offer **Open** and **Download again** instead of queuing. | Must | T |
-| SRS-INP-08 | If a normalised URL is already in a non-terminal task, the system shall not queue it again and shall say so. | Must | T |
+| SRS-INP-08 | If a normalised URL is already in a queued, running, paused or waiting task, the system shall not queue it again and shall say so in a neutral notice, not an error. | Must | T |
+| SRS-INP-09 | If a normalised URL belongs to a Failed task, adding it again shall restart that task with the newly chosen format; parts of another format shall not be reused. | Must | T |
 
 ### 4.3 Video information and multi-video links (FR-01, FR-03, FR-12)
 
@@ -258,7 +259,7 @@ Task states and allowed transitions are those in the PRD state diagram.
 | SRS-DL-04 | The system shall show one summary notification ("Downloading x of y") and one progress notification per active task with percent, speed and time left, updated at most once per second. | Must | D |
 | SRS-DL-05 | Pause shall keep partial files; resume shall continue from the partial file when the server supports range requests and restart the file otherwise. | Must | T |
 | SRS-DL-06 | On network loss the system shall move active tasks to WaitingForNetwork and move them back to Queued when a suitable network returns. | Must | T |
-| SRS-DL-07 | Network errors shall be retried 3 times with waits of 5 s, 30 s and 2 min before the task becomes Failed. | Must | T |
+| SRS-DL-07 | Network errors, including a connection dropped during the transfer, shall be retried 3 times with waits of 5 s, 30 s and 2 min before the task becomes Failed. | Must | T |
 | SRS-DL-08 | With Wi-Fi only on, tasks shall start only on an unmetered network, and active tasks shall move to WaitingForNetwork when the network becomes metered. | Should | T |
 | SRS-DL-09 | Task state shall be persisted on every status change; after process death or reboot, Downloading, Processing and WaitingForNetwork tasks shall be restored to Queued, Queued, Paused and Failed tasks shall keep their state, and the queue shall resume. | Must | T |
 | SRS-DL-10 | Before starting a task the system shall check that free space is at least the estimated size × 2.1 (the parts plus the finished file or its copy), and fail with E06 otherwise, saying how much space to free. | Must | T |
@@ -323,7 +324,8 @@ Task states and allowed transitions are those in the PRD state diagram.
 | SRS-ENG-03 | **Check for updates** in Settings shall check immediately on any network. | Must | T |
 | SRS-ENG-04 | A downloaded engine shall be used only after its SHA-256 matches the release's published checksum; on mismatch or failure the current engine shall stay in use. | Must | T |
 | SRS-ENG-05 | The engine shall not be replaced while a task is Downloading or Processing; the update shall wait until the queue is idle. | Must | T |
-| SRS-ENG-06 | When a task fails with E01, E07 or E99 and a newer engine is known, the error sheet shall offer **Update engine**. | Must | T |
+| SRS-ENG-06 | When a task fails with E01, E07 or E99 and a newer engine is known, the error sheet shall offer **Update engine**. After HTTP 403 it shall offer it whether or not a newer engine is known. If the version changes, the task is retried. | Must | T |
+| SRS-ENG-07 | While the installed engine is the bundled one, the system shall install the latest engine before the first lookup or download (SRS-ENG-04 and 05 apply). It shall do this only with auto-check on and on a network that the Wi-Fi only setting allows. If it fails, the bundled engine is used. | Must | T |
 
 ### 4.11 App update (FR-19)
 
@@ -433,7 +435,7 @@ All data is stored on the device. Nothing is synced. Each kind of data has one o
 | FR-07 Save to storage | SRS-STO-01–06 |
 | FR-08 Library | SRS-LIB-01–06 |
 | FR-09 Error messages | SRS-ERR-01–03, SRS-IF-07 |
-| FR-10 Engine update | SRS-ENG-01–06 |
+| FR-10 Engine update | SRS-ENG-01–07 |
 | FR-11 Player | SRS-PLY-01–04, SRS-UI-06 |
 | FR-12 Multi-video links | SRS-INF-05–09, SRS-PL-01 |
 | FR-13 Subtitles | SRS-SUB-01, 02, SRS-STO-05 |

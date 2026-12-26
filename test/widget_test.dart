@@ -27,17 +27,30 @@ class FakeApi extends StrawHostApi {
     isLowRam: false,
   );
   MediaInfo? playlist;
+  List<TaskSnapshot> shown = [];
+  bool duplicate = false;
+  int? active;
+  String version = '1', newest = '1';
+  final retried = <int>[];
+  @override
+  Future<EngineState> updateEngine() async {
+    version = newest;
+    return engineState();
+  }
+
+  @override
+  Future<void> retry(int taskId) async => retried.add(taskId);
   final queued = <EnqueueRequest>[];
   bool closed = false;
   @override
-  Future<List<TaskSnapshot>> listTasks() async => [];
+  Future<List<TaskSnapshot>> listTasks() async => shown;
   @override
   Future<String?> takeLaunchUri() async => null;
   @override
   Future<String?> takeSharedText() async => 'See https://example.org/movie';
   @override
   Future<EngineState> engineState() async =>
-      EngineState(version: '1', updating: false);
+      EngineState(version: version, updating: false);
   int engineChecks = 0;
   @override
   Future<EngineState> checkEngineUpdate(bool force) {
@@ -46,7 +59,7 @@ class FakeApi extends StrawHostApi {
   }
 
   @override
-  Future<int?> findActiveTask(String normalisedUrl) async => null;
+  Future<int?> findActiveTask(String normalisedUrl) async => active;
   @override
   Future<bool> notificationsAllowed() async => true;
   @override
@@ -60,6 +73,7 @@ class FakeApi extends StrawHostApi {
 
   @override
   Future<List<int>> enqueue(List<EnqueueRequest> requests) async {
+    if (duplicate) throw PlatformException(code: 'ALREADY_QUEUED');
     queued.addAll(requests);
     return [1];
   }
@@ -341,6 +355,83 @@ void main() {
       await tester.pumpAndSettle();
     },
   );
+
+  for (final early in [true, false]) {
+    testWidgets(
+      'an active duplicate is a notice, not an error (early: $early)',
+      (tester) async {
+        final api = FakeApi()
+          ..active = early ? 7 : null
+          ..duplicate = !early;
+        final c = Get.put(
+          DownloadController(
+            api,
+            AppDatabase(NativeDatabase.memory()),
+            const Stream.empty(),
+            sharing: true,
+          ),
+        );
+        await tester.pumpWidget(const StrawApp(share: true));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('I agree'));
+        await tester.pumpAndSettle();
+        if (!early) {
+          await tester.tap(find.textContaining('720p'));
+          await tester.pumpAndSettle();
+        }
+        expect(find.text('Already in downloads'), findsOneWidget);
+        expect(find.byType(ErrorNotice), findsNothing);
+        expect(find.text('Report a problem'), findsNothing);
+        expect(c.lastFailure, isNull);
+        expect(api.closed, isFalse);
+        await tester.pumpWidget(const SizedBox());
+        Get.delete<DownloadController>();
+        await tester.pumpAndSettle();
+      },
+    );
+  }
+
+  testWidgets('a 403 offers Update engine and retries only on a new version', (
+    tester,
+  ) async {
+    final api = FakeApi()
+      ..shown = [
+        TaskSnapshot(
+          id: 5,
+          sourceUrl: 'https://example.org/v',
+          normalisedUrl: 'https://example.org/v',
+          title: 'Refused video',
+          status: TaskStatus.failed,
+          choice: FormatChoice(kind: MediaKind.video),
+          downloadedBytes: 0,
+          errorCode: 'E99',
+          rawError: 'ERROR: HTTP Error 403: Forbidden',
+          createdAtMs: 1,
+        ),
+      ];
+    Get.put(
+      DownloadController(
+        api,
+        AppDatabase(NativeDatabase.memory()),
+        const Stream.empty(),
+      ),
+    );
+    await tester.pumpWidget(const StrawApp());
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('I agree'));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('Update engine'));
+    await tester.tap(find.text('Update engine'));
+    await tester.pumpAndSettle();
+    expect(api.retried, isEmpty);
+    api.newest = '2';
+    await tester.tap(find.text('Update engine'));
+    await tester.pumpAndSettle();
+    expect(api.retried, [5]);
+    await tester.pumpWidget(const SizedBox());
+    Get.delete<DownloadController>();
+    await tester.pumpAndSettle();
+  });
 
   test('repeated completion delivery creates one library record', () async {
     final db = AppDatabase(NativeDatabase.memory());

@@ -32,12 +32,15 @@ import io.github.shajed99.straw.queue.TaskScheduler
 import io.github.shajed99.straw.storage.OutputTargetFactory
 import io.github.shajed99.straw.storage.WorkDirs
 import io.github.shajed99.straw.update.HttpsClient
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
 
 /**
@@ -120,7 +123,8 @@ object ServiceLocator {
         workDirs = WorkDirs(File(app.filesDir, "tasks"))
         thumbsDir = File(app.filesDir, "thumbs")
         targets = OutputTargetFactory(app, config)
-        scheduler = TaskScheduler(tasks, config.changes, network.state, ::runnerFor, notifications, ::cleanUpCancelled)
+        scheduler = TaskScheduler(tasks, config.changes, network.state, ::runnerFor, notifications,
+            ::cleanUpCancelled, ::prepareEngine)
         infoCache = InfoCache(File(app.cacheDir, "info"), clock)
         http = HttpsClient("Straw/${BuildConfig.VERSION_NAME}")
         jsBridge = JsChallengeBridge(app)
@@ -143,6 +147,9 @@ object ServiceLocator {
                 engineFile.delete()
                 YoutubeDL.getInstance().init_ytdlp(app, engineFile.parentFile!!)
             },
+            scope = scope,
+            downloadsAllowed = { network.state.value.allows(config.config.wifiOnly) },
+            onInstalled = infoCache::clear,
         )
         info = InfoFetcher(ytdlp, infoCache)
         downloader = PartDownloader(ytdlp)
@@ -182,6 +189,20 @@ object ServiceLocator {
             recovered.await()
             if (tasks.hasWork()) QueueStarter.ensureRunning(app)
         }
+    }
+
+    /** Before a lookup or a first task: waits for the engine and updates a bundled one (SRS-ENG-07). */
+    suspend fun prepareEngine() {
+        try {
+            engineReady.await()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Throwable) {
+            return // YtDlpRunner reports the cause
+        }
+        // Right after a cold start Android may report no network for a moment.
+        withTimeoutOrNull(3_000) { network.state.first { it.connected } }
+        engine.updateBundled()
     }
 
     private fun runnerFor(task: TaskEntity): TaskRun =

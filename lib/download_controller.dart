@@ -36,6 +36,7 @@ class DownloadController extends GetxController
   final bool sharing;
   final link = TextEditingController();
   final error = ''.obs;
+  final notice = ''.obs;
   final busy = false.obs;
   final engineBusy = false.obs;
   final engine = Rxn<EngineState>();
@@ -263,6 +264,7 @@ class DownloadController extends GetxController
     final request = ++_request;
     final url = UrlExtractor.firstHttpUrl(link.text);
     error.value = '';
+    notice.value = '';
     info.value = null;
     selected.clear();
     subtitles.clear();
@@ -275,7 +277,7 @@ class DownloadController extends GetxController
     try {
       if (await api.findActiveTask(UrlNormaliser.normalise(url)) != null) {
         if (request == _request) {
-          error.value = 'This link is already in the queue.';
+          notice.value = alreadyQueued;
         }
         return;
       }
@@ -342,6 +344,12 @@ class DownloadController extends GetxController
       };
     } finally {
       if (request == _request) busy.value = false;
+      // The lookup may have replaced the bundled engine (SRS-ENG-07).
+      unawaited(
+        api.engineState().then<void>((e) {
+          if (!isClosed) engine.value = e;
+        }, onError: (_) {}),
+      );
     }
   }
 
@@ -368,6 +376,7 @@ class DownloadController extends GetxController
     final media = info.value!;
     busy.value = true;
     error.value = '';
+    notice.value = '';
     await guard(() async {
       final requests = <EnqueueRequest>[];
       void add(String url, String? title, String? image, int? duration) {
@@ -446,7 +455,13 @@ class DownloadController extends GetxController
       if (!await api.notificationsAllowed()) {
         await api.requestNotificationPermission();
       }
-      await api.enqueue(requests);
+      try {
+        await api.enqueue(requests);
+      } on PlatformException catch (e) {
+        if (e.code != 'ALREADY_QUEUED') rethrow;
+        notice.value = alreadyQueued;
+        return;
+      }
       info.value = null;
       link.clear();
       if (sharing) {
@@ -517,7 +532,28 @@ class DownloadController extends GetxController
     });
     engineBusy.value = false;
   }
+
+  /// Installs the latest engine, then retries [task] if that changed the engine.
+  Future<void> updateEngineAndRetry(TaskSnapshot task) async {
+    if (engineBusy.value) return;
+    engineBusy.value = true;
+    error.value = '';
+    await guard(() async {
+      final before = (await api.engineState()).version;
+      final now = await api.updateEngine();
+      engine.value = now;
+      if (now.version == before) {
+        await api.showToast('Engine is up to date');
+        return;
+      }
+      await api.retry(task.id);
+      await refreshTasks();
+    });
+    engineBusy.value = false;
+  }
 }
+
+const alreadyQueued = 'Already in downloads';
 
 Future<void> importFiles(AppDatabase db, List<CompletedTask> done) =>
     db.transaction(() async {

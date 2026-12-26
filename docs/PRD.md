@@ -59,7 +59,7 @@ Rules for this flow:
 - Shared text often contains more than a link ("Watch this! https://…"). Straw uses the **first http/https URL** in the text. No URL found → error E01 at once, without going online. A link where no video can be found also gives E01, after the info fetch.
 - The share sheet is a translucent activity: the user does not leave the app they shared from. After **Download**, the sheet closes.
 - If the same URL with the same format is already downloaded, show "Already downloaded" with **Open** and **Download again**.
-- If the same URL is already in the queue, show "Already in downloads" and do not add it twice.
+- If the same URL is already in the queue, show "Already in downloads" and do not add it twice. This is a plain notice, not an error. If that download failed, start it again with the format picked now.
 
 ### Paste flow
 
@@ -70,7 +70,8 @@ Home screen has a link field with a **Paste** button. Tapping **Get** runs the s
 - The app checks GitHub for a newer yt-dlp once every 7 days, on app open, only on an unmetered network.
 - A newer version shows a banner on Home: "Download engine update available" with **Update**.
 - Settings → Download engine shows the current version and **Check for updates**.
-- When a download fails with E01, E07 or E99, the error sheet suggests **Update engine** if an update is available.
+- When a download fails with E01, E07 or E99, the error sheet suggests **Update engine** if an update is available, and always after HTTP 403. A successful update retries the download.
+- A new install replaces its bundled engine before the first lookup (about 3 MB from GitHub), because sites block old engines. Turning off engine auto-check turns this off; Wi-Fi only is respected.
 - Updates download over HTTPS from GitHub Releases and are checksum-verified before use. A failed or corrupt update keeps the current engine.
 
 ### App update flow (FR-19)

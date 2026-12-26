@@ -94,8 +94,34 @@ class TaskRepository(
 
     suspend fun get(id: Long): TaskEntity? = dao.get(id)
 
-    /** Id of a task with this normalised URL that is not Completed or Cancelled, or null. */
+    /** Id of a queued, running, paused or waiting task with this normalised URL, or null (SRS-INP-08). */
     suspend fun findActive(normalisedUrl: String): Long? = dao.findByUrl(normalisedUrl, ACTIVE)
+
+    /** Id of a Failed task with this normalised URL, or null. */
+    suspend fun findFailed(normalisedUrl: String): Long? =
+        dao.findByUrl(normalisedUrl, listOf(TaskStatus.FAILED))
+
+    /** Queues a Failed task again with the format picked now (SRS-INP-09). False if it is not Failed. */
+    suspend fun requeueFailed(id: Long, r: EnqueueRequest): Boolean {
+        if (dao.get(id)?.status != TaskStatus.FAILED) return false
+        return move(id, TaskStatus.QUEUED, null, null) {
+            it.copy(
+                sourceUrl = r.url,
+                title = r.title ?: it.title,
+                thumbnailUrl = r.thumbnailUrl ?: it.thumbnailUrl,
+                durationSec = r.durationSec ?: it.durationSec,
+                kind = r.choice.kind,
+                maxHeight = r.choice.maxHeight?.toInt(),
+                audioFormat = r.choice.audioFormat,
+                subtitleLangs = r.subtitleLangs.joinToString(","),
+                infoToken = r.infoToken,
+                formatLabel = null,
+                estimatedBytes = null,
+                totalBytes = null,
+                downloadedBytes = 0,
+            )
+        }
+    }
 
     suspend fun byStatus(status: TaskStatus): List<TaskEntity> = dao.byStatus(status)
 
@@ -339,7 +365,7 @@ class TaskRepository(
 
     private companion object {
         const val TAG = "Straw"
-        val ACTIVE = TaskStatus.entries.filterNot { it in TaskStateMachine.terminal }
+        val ACTIVE = TaskStatus.entries.filterNot { it in TaskStateMachine.terminal || it == TaskStatus.FAILED }
         val RECOVER = listOf(TaskStatus.DOWNLOADING, TaskStatus.PROCESSING, TaskStatus.WAITING_FOR_NETWORK)
     }
 }

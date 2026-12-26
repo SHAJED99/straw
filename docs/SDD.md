@@ -410,7 +410,7 @@ abstract class StrawHostApi {
   @async void retry(int taskId);
   @async void remove(int taskId);                             // Failed → Cancelled and delete row
   @async List<TaskSnapshot> listTasks();                      // every task not yet imported or removed
-  @async int? findActiveTask(String normalisedUrl);           // non-terminal task id or null
+  @async int? findActiveTask(String normalisedUrl);           // queued, running, paused or waiting task id, or null
   @async List<CompletedTask> takeCompletedTasks();
   @async void ackImported(List<int> taskIds);
   void configure(DownloadConfig config);
@@ -1262,7 +1262,9 @@ class TaskRepository(private val dao: TaskDao, private val bus: TaskEventBus, pr
                      private val throttle: ProgressThrottle = ProgressThrottle(clock)) {
     suspend fun insert(requests: List<EnqueueRequest>): List<Long>       // status QUEUED
     suspend fun get(id: Long): TaskEntity?
-    suspend fun findActive(normalisedUrl: String): Long?                 // non-terminal statuses
+    suspend fun findActive(normalisedUrl: String): Long?                 // not Completed, Cancelled or Failed
+    suspend fun findFailed(normalisedUrl: String): Long?
+    suspend fun requeueFailed(id: Long, r: EnqueueRequest): Boolean      // Failed → Queued with the new choice (SRS-INP-09)
     suspend fun nextQueued(limit: Int): List<TaskEntity>
     /** Validates with TaskStateMachine, persists, emits a status event. Returns false (and logs) if not
      *  allowed or the task is gone. FAILED stores error.code (E99 if null) and raw cut to 20 KB;
@@ -1310,6 +1312,7 @@ class ConfigStore(prefs: SharedPreferences) {
 class InfoCache(private val dir: File, private val clock: Clock) {   // dir = cacheDir/info
     fun put(json: String): String            // returns token (random UUID); writes <token>.json
     fun get(token: String, maxAgeMs: Long = 30 * 60_000): File?        // null if missing or older
+    fun clear()                              // after an engine install: old links may be refused
     fun deleteOlderThan(ageMs: Long = 24 * 3_600_000)
 }
 
@@ -1401,6 +1404,8 @@ class TaskScheduler(
     private val network: StateFlow<NetworkMonitor.State>,     // NetworkMonitor.state
     private val runnerFactory: (TaskEntity) -> TaskRun,
     private val notifier: TaskNotifier,
+    private val onCancelled: suspend (Long) -> Unit = {},
+    private val beforeStart: suspend () -> Unit = {},         // before a task starts while none runs (SRS-ENG-07)
 ) {
     sealed interface IdleReason {
         data object Empty : IdleReason
@@ -1771,7 +1776,10 @@ class EngineManager(prefs: SharedPreferences, updater: EngineUpdater, gate: Engi
                     unmetered: () -> Boolean, clock: Clock,
                     bundledVersion: String,                 // BuildConfig.BUNDLED_YTDLP
                     libraryVersion: () -> String?,          // YoutubeDL.version(ctx): set only by its own updater
-                    reinstallBundled: () -> Unit) {         // delete the engine file, YoutubeDL.init_ytdlp
+                    reinstallBundled: () -> Unit,           // delete the engine file, YoutubeDL.init_ytdlp
+                    scope: CoroutineScope,                  // outlives callers of updateBundled
+                    downloadsAllowed: () -> Boolean,        // network and the Wi-Fi only setting
+                    onInstalled: () -> Unit = {}) {         // InfoCache.clear
     val states: StateFlow<EngineState>                    // for the Flutter event stream
     fun state(): EngineState
     var autoCheck: Boolean                                // JVM setter is setAutoCheck
@@ -1783,6 +1791,11 @@ class EngineManager(prefs: SharedPreferences, updater: EngineUpdater, gate: Engi
      *  gate.exclusive { updater.install(release) }. Failure → E99, the old engine stays and latestKnown is
      *  kept. The returned state always has updating = false. */
     suspend fun update(): EngineState
+    /** SRS-ENG-07. Replaces the bundled engine before first use; callers share one attempt and wait at most
+     *  waitMs. Skipped with auto-check off, downloads not allowed, a busy queue or a newer engine. Never
+     *  fails; tries again after 1 min. Called through ServiceLocator.prepareEngine() by getInfo and by
+     *  TaskScheduler.beforeStart (not by the worker: the network may still read as down at cold start). */
+    suspend fun updateBundled(waitMs: Long = 60_000)
     /** Start-up, after YoutubeDL.init: youtubedl-android copies its bundled yt-dlp only when no engine file
      *  exists, so a newer bundled engine would never replace an older downloaded one. If bundledVersion is
      *  newer than installedVersion(), calls reinstallBundled(). Also records the version and drops a
@@ -1972,6 +1985,7 @@ flowchart TD
     E -- yes --> G["stage DOWNLOADING<br/>PartDownloader: video and audio in parallel,<br/>4 fragments each; extras (thumb, subs)"]
     G -- network error --> R{"attempt < 3?"}
     R -- yes --> RW["stage WAITING_TO_RETRY<br/>wait 5 s / 30 s / 2 min"] --> G
+    B -- network error --> R
     R -- no --> F3["Failed E05"]
     G -- network lost --> W["WAITING_FOR_NETWORK<br/>(partial files kept)"]
     G --> I{plan.processing}
@@ -1995,7 +2009,7 @@ Rules:
 - Pause: stop processes, keep the work dir. Cancel: stop processes, `target.abort()`, delete the work dir within 5 s (SRS-DL-12).
 - Low-RAM phones (`ActivityManager.isLowRamDevice`): parts run one after the other (SRS-DL-21).
 - A run starts by discarding `task.outputUri` if set: a run that died while saving left a pending item, and its name would push the new file to `(2)`.
-- Retry (`downloadWithRetries`): an E05 from the download waits `RetryPolicy.delayFor(attempt)` with stage WAITING_TO_RETRY, stores the attempt and tries again; other errors, or E05 with no retries left, fail the task.
+- Retry (`withRetries(stage)`, around `InfoFetcher.forTask` and the download, which share the attempts): an E05 waits `RetryPolicy.delayFor(attempt)` with stage WAITING_TO_RETRY, stores the attempt and tries again; other errors, or E05 with no retries left, fail the task.
 - Progress reaches the repository through a conflated flow (yt-dlp reports on its own thread); the last value is written after the download returns, so status changes copy the final bytes into the row.
 - Cancel cleanup runs in `TaskScheduler`'s `onCancelled` hook (`ServiceLocator.cleanUpCancelled`): discard `outputUri`, delete the work dir.
 - Subtitles (SRS-STO-05): VTT files become `sub.<lang>.srt` in the work dir before saving; after the video is committed each goes through `OutputTargetFactory.createSubtitle`. A subtitle that fails is logged and the task still completes (a Should).
@@ -2055,7 +2069,7 @@ Checked top to bottom on the engine's stderr (case-insensitive); the first match
 | 5 | `not available in your country`, `made this video available in your country`, `geo restricted`, `geo-restricted`, `blocked it in your country` | E04 |
 | 6 | `http error 429`, `too many requests`, `confirm you're not a bot` | E09 |
 | 7 | `no space left on device`, `errno 28` | E06 |
-| 8 | `unable to download webpage` with `getaddrinfo` / `name or service not known` / `network is unreachable`, `no address associated with hostname`, `[errno 7]`, `connection reset`, `timed out` | E05 |
+| 8 | `unable to download webpage` with `getaddrinfo` / `name or service not known` / `network is unreachable`, `no address associated with hostname`, `[errno 7]`, `connection reset`, `timed out`; a dropped connection: `<n> bytes read`, `downloaded <n> bytes, expected <m> bytes`, `connection aborted`, `remote end closed connection`, `content too short`, `record layer failure`, `eof occurred in violation of protocol`, `unexpected_eof_while_reading` | E05 |
 | 9 | `video unavailable`, `has been removed`, `does not exist`, `http error 404`, `http error 410` | E07 |
 | 10 | `unsupported url`, `no video formats found`, `no media found` | E01 |
 | 11 | anything else | E99 |
@@ -2291,3 +2305,4 @@ Other findings: the Wi-Fi used had flaky DNS (`[Errno 7] No address associated w
 | 0.10 | 2026-12-25 | Engine update and V8 solver as built: `EngineManager` (prefs keys, `installedVersion`, `states`, `autoCheck` property), `EngineGate` (new), `EngineUpdater` installs a `Release` and gets `runVersion`, `JsChallengeBridge.installPlugin`, `HttpsClient.getText` (was `getJson`) and `allowed`. `YtDlpRunner` takes `gate` and a suspend `prepare` instead of `extraArgs`. `BuildConfig.BUNDLED_YTDLP` = 2025.11.12. Manifest sets `usesCleartextTraffic="false"` (SRS-COM-01). |
 | 0.11 | 2026-12-25 | S-08 on Xiaomi 21121119SG (Android 13), yt-dlp 2026.12.12. YouTube info took 18.607 s foreground and 28.074 s background, of which V8 used 4.046 s and 1.032 s respectively. These are two individual samples with different scripts. The background run is close to the 30 s timeout. Rejected loopback POST requests now half-close the response and drain the incoming body for up to 250 ms to prevent a TCP reset. |
 | 0.12 | 2026-12-25 | Added recovery cleanup, bridge and share engine, task progress notifications and a first Flutter interface. The main engine uses MaterialApp with GetX bindings and a DownloadController. |
+| 0.13 | 2026-12-26 | `EngineManager.updateBundled` with `ServiceLocator.prepareEngine` and `TaskScheduler.beforeStart` (SRS-ENG-07). `enqueue` restarts Failed tasks (`requeueFailed`, SRS-INP-09) and reports duplicates with the code `ALREADY_QUEUED`, shown as a notice. `InfoCache.clear` runs after an engine install. |

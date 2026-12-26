@@ -117,6 +117,26 @@ class TaskRepositoryTest {
         assertNull(repo.findActive("a"))
     }
 
+    @Test fun failedTaskIsNotADuplicateAndRequeuesWithTheNewChoice() = runTest {
+        val id = repo.insert(listOf(req("a").copy(infoToken = "old"))).single()
+        assertFalse(repo.requeueFailed(id, req("a", MediaKind.AUDIO)))   // still queued
+        repo.transition(id, TaskStatus.DOWNLOADING)
+        repo.transition(id, TaskStatus.FAILED, error = StrawError(ErrorCode.E99, "HTTP Error 403: Forbidden"))
+        assertNull(repo.findActive("a"))
+        assertEquals(id, repo.findFailed("a"))
+        assertTrue(repo.requeueFailed(id, req("a", MediaKind.AUDIO).copy(infoToken = "new")))
+        repo.get(id)!!.let {
+            assertEquals(TaskStatus.QUEUED, it.status)
+            assertEquals(MediaKind.AUDIO, it.kind)
+            assertEquals(AudioFormat.MP3, it.audioFormat)
+            assertNull(it.maxHeight)
+            assertEquals("new", it.infoToken)
+            assertNull(it.errorCode)
+        }
+        assertEquals(id, repo.findActive("a"))
+        assertNull(repo.findFailed("a"))
+    }
+
     @Test fun progressIsThrottledAndPersistedOnStatusChange() = runTest {
         val id = repo.insert(listOf(req("a"))).single()
         repo.transition(id, TaskStatus.DOWNLOADING, TaskStage.DOWNLOADING)

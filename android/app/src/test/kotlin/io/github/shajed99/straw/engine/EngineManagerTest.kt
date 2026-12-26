@@ -4,11 +4,16 @@ import android.content.SharedPreferences
 import io.github.shajed99.straw.errors.ErrorCode
 import io.github.shajed99.straw.errors.StrawError
 import io.github.shajed99.straw.update.HttpsClient
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -29,11 +34,17 @@ class EngineManagerTest {
     private val installed = mutableListOf<String>()
     private var installFails = false
     private var reinstalled = 0
+    private var allowed = true
+    private var cleared = 0
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+
+    @After fun stop() = scope.cancel()
 
     private fun manager(libraryVersion: String? = null, bundled: String = "2025.11.12"): EngineManager {
         val fake = FakeUpdater()
         return EngineManager(
             prefs, fake, EngineGate(), busy, { unmetered }, { now }, bundled, { libraryVersion }, { reinstalled++ },
+            scope, { allowed }, { cleared++ },
         )
     }
 
@@ -113,6 +124,60 @@ class EngineManagerTest {
         m.syncBundled()
         m.update()
         assertTrue(installed.isEmpty())
+    }
+
+    @Test fun bundledEngineIsReplacedOnceBeforeFirstUse() = runBlocking {
+        val m = manager()
+        m.syncBundled()
+        listOf(async { m.updateBundled() }, async { m.updateBundled() }).forEach { it.await() }
+        assertEquals(listOf("2026.12.20"), installed)
+        assertEquals("2026.12.20", m.state().version)
+        assertEquals(1, cleared)
+        latest = "2027.01.01"
+        now += 30 * day
+        m.updateBundled()                     // no longer the bundled engine: the user decides
+        assertEquals(1, installed.size)
+    }
+
+    @Test fun bundledUpdateRespectsSettingsNetworkAndQueue() = runBlocking {
+        val m = manager()
+        m.syncBundled()
+        allowed = false
+        m.updateBundled()
+        allowed = true
+        busy.value = true
+        m.updateBundled()
+        busy.value = false
+        m.autoCheck = false
+        m.updateBundled()
+        assertEquals(0, latestCalls)
+        m.autoCheck = true
+        m.updateBundled()
+        assertEquals(1, installed.size)
+    }
+
+    @Test fun failedBundledUpdateDoesNotThrowAndWaitsBeforeRetrying() = runBlocking {
+        val m = manager()
+        m.syncBundled()
+        installFails = true
+        m.updateBundled()
+        assertEquals("2025.11.12", m.state().version)
+        installFails = false
+        m.updateBundled()
+        assertTrue(installed.isEmpty())
+        now += EngineManager.AUTO_RETRY_MS
+        m.updateBundled()
+        assertEquals(1, installed.size)
+    }
+
+    @Test fun bundledUpdateSkipsWhenACheckFoundNothingNewer() = runBlocking {
+        latest = "2025.11.12"
+        val m = manager()
+        m.syncBundled()
+        m.updateBundled()
+        now += day
+        m.updateBundled()
+        assertEquals(1, latestCalls)
     }
 
     @Test fun syncBundledReplacesAnOlderDownloadedEngine() {
