@@ -290,7 +290,7 @@ Stored on the device only. Download tasks are kept by the native layer so downlo
 
 ## Out of scope for v1.0
 
-In-app browser or search, accounts or cookies for login-only videos, live stream recording, picture-in-picture, video editing, iOS/desktop, and any app store (Google Play, F-Droid, IzzyOnDroid). Should items (FR-11 and FR-13 to FR-16) may slip to v1.1; the Could item (FR-17) is planned for v1.1 or later. Straw is English only.
+General-purpose browsing or search, accounts or cookies for login-only videos, live stream recording, picture-in-picture, video editing, iOS/desktop, and any app store (Google Play, F-Droid, IzzyOnDroid). Should items (FR-11 and FR-13 to FR-16) may slip to v1.1; the Could item (FR-17) is planned for v1.1 or later. Straw is English only.
 
 ## Open questions
 

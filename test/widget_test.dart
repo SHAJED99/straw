@@ -107,7 +107,65 @@ class FakeApi extends StrawHostApi {
       );
 }
 
+class _BrowserApi extends FakeApi {
+  @override
+  Future<MediaInfo> getInfo(String url) async {
+    if (url == 'https://example.org/movie') {
+      throw PlatformException(code: 'E01', message: 'Unsupported URL');
+    }
+    return super.getInfo(url);
+  }
+}
+
 void main() {
+  testWidgets(
+    'unsupported share opens browser only on tap and always asks for quality',
+    (tester) async {
+      final api = _BrowserApi();
+      final c = Get.put(
+        DownloadController(
+          api,
+          AppDatabase(NativeDatabase.memory()),
+          const Stream.empty(),
+          sharing: true,
+        ),
+      );
+      final messenger = tester.binding.defaultBinaryMessenger;
+      const channel = DownloadController.browserChannel;
+      var opens = 0;
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        expect(call.method, 'open');
+        expect(call.arguments, 'https://example.org/movie');
+        opens++;
+        return opens == 1 ? null : 'https://cdn.example.org/video.m3u8';
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+      await tester.pumpWidget(const StrawApp(share: true));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('I agree'));
+      await tester.pumpAndSettle();
+      expect(opens, 0);
+      c.settings.value = c.settings.value!.copyWith(quickDownload: true);
+      final open = find.text('Open in Straw Browser');
+      await tester.ensureVisible(open);
+      await tester.pumpAndSettle();
+      await tester.tap(open);
+      await tester.pumpAndSettle();
+      expect(c.link.text, contains('example.org/movie'));
+      expect(api.queued, isEmpty);
+      await tester.tap(open);
+      await tester.pumpAndSettle();
+      expect(opens, 2);
+      expect(api.queued, isEmpty);
+      await tester.tap(find.textContaining('720p'));
+      await tester.pumpAndSettle();
+      expect(api.queued.single.url, 'https://cdn.example.org/video.m3u8');
+      expect(api.queued.single.choice.maxHeight, 720);
+      await tester.pumpWidget(const SizedBox());
+      Get.delete<DownloadController>();
+      await tester.pumpAndSettle();
+    },
+  );
   setUp(() => Get.testMode = true);
   tearDown(Get.reset);
   test('direct files with unknown height keep their original format label', () {

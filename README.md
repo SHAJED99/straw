@@ -4,6 +4,12 @@ A free, open-source Android video downloader. Share a video from any app to Stra
 
 **Early release.** Download signed APKs from [GitHub Releases](https://github.com/SHAJED99/straw/releases/latest), the only official download source. Choose the universal APK if you are unsure which CPU your phone uses. Android 8 or later is required.
 
+## Using Straw Browser
+
+If a public HTTPS page returns **Unsupported link**, tap **Open in Straw Browser**. You can also paste the page and tap the globe beside Paste. Play the video, tap **Sources**, choose a file or stream, then select an available format. Even with Quick download enabled, the browser waits for your choice.
+
+Straw looks for MP4, WebM, HLS and DASH URLs. Some players expose no usable link. The browser does not forward login cookies or authorization headers.
+
 ## Rules
 
 Straw downloads only public videos. It does not bypass DRM, paywalls, logins or region locks. Download only content you own or have permission to save.

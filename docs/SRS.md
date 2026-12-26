@@ -218,6 +218,7 @@ The full contract (every method, class, field and type) is defined in [SDD.md se
 | SRS-INP-07 | If a normalised URL with the same format already has a Completed task whose file still exists, the system shall offer **Open** and **Download again** instead of queuing. | Must | T |
 | SRS-INP-08 | If a normalised URL is already in a queued, running, paused or waiting task, the system shall not queue it again and shall say so in a neutral notice, not an error. | Must | T |
 | SRS-INP-09 | If a normalised URL belongs to a Failed task, adding it again shall restart that task with the newly chosen format; parts of another format shall not be reused. | Must | T |
+| SRS-INP-10 | On user request, Straw Browser shall open an HTTPS page and list detected media sources. Selecting a source shall show available formats before queuing, even with Quick download enabled. | Should | D |
 
 ### 4.3 Video information and multi-video links (FR-01, FR-03, FR-12)
 

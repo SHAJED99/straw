@@ -231,13 +231,27 @@ class Composer extends GetView<DownloadController> {
                 hintText: 'https://…',
                 prefixIcon: const Icon(Icons.link),
                 border: const OutlineInputBorder(),
-                suffixIcon: IconButton(
-                  tooltip: 'Paste',
-                  icon: const Icon(Icons.content_paste_rounded),
-                  onPressed: () async {
-                    final data = await Clipboard.getData(Clipboard.kTextPlain);
-                    if (data?.text != null) c.link.text = data!.text!;
-                  },
+                suffixIcon: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    IconButton(
+                      tooltip: 'Open in Straw Browser',
+                      onPressed: loading || c.browsing.value
+                          ? null
+                          : c.openBrowser,
+                      icon: const Icon(Icons.language_rounded),
+                    ),
+                    IconButton(
+                      tooltip: 'Paste',
+                      icon: const Icon(Icons.content_paste_rounded),
+                      onPressed: () async {
+                        final data = await Clipboard.getData(
+                          Clipboard.kTextPlain,
+                        );
+                        if (data?.text != null) c.link.text = data!.text!;
+                      },
+                    ),
+                  ],
                 ),
               ),
             ),
@@ -267,6 +281,12 @@ class Composer extends GetView<DownloadController> {
               ),
             ),
           if (c.error.isNotEmpty) const ErrorNotice(),
+          if (c.error.isNotEmpty && c.browserFallback.value)
+            OutlinedButton.icon(
+              onPressed: loading || c.browsing.value ? null : c.openBrowser,
+              icon: const Icon(Icons.language_rounded),
+              label: const Text('Open in Straw Browser'),
+            ),
           if (media != null) FormatPicker(media),
         ],
       );

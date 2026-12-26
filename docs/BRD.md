@@ -6,7 +6,7 @@ Dec 24, 2026 · Version 0.4 (draft)
 
 Straw is a free, open-source Android app (APK, built with Flutter) that saves videos for offline viewing. The user taps **Share** on a video in another app (YouTube, Facebook, Instagram, Chrome…), picks Straw, chooses a quality, and the file is saved to the phone.
 
-Straw is a downloader only, not a browser. It has no ads, no accounts, no tracking and no paid features. It never breaks DRM, logins it does not own, or paywalls. It ships only as an APK on GitHub Releases, and the app tells users when a new version is out.
+Straw is a downloader with a limited browser for finding public video sources. It has no ads, no accounts, no tracking and no paid features. It never breaks DRM, logins it does not own, or paywalls. It ships only as an APK on GitHub Releases, and the app tells users when a new version is out.
 
 | Item | Value |
 | --- | --- |
@@ -24,7 +24,7 @@ Straw is a downloader only, not a browser. It has no ads, no accounts, no tracki
 | --- | --- | --- |
 | 1 | App name and logo | **Straw**, with a bendy-straw logo (see Branding below). |
 | 2 | Business model | Fully free and open source. No ads, no Pro version, no donations required. |
-| 3 | How users add videos | Share from another app is the main way in. Paste link is a fallback. No in-app browser. |
+| 3 | How users add videos | Share from another app is the main way in. Paste link is a fallback. Straw Browser can inspect a supplied page on request. |
 | 4 | Minimum Android version | Android 8.0 (API 26). Covers almost all phones in use, including older budget phones, while keeping background downloads and notifications simple to build. |
 | 5 | Distribution | GitHub Releases only. Not on Google Play. F-Droid and IzzyOnDroid are not planned for v1.0; they can be reconsidered after launch if users ask. The app checks GitHub for new versions itself (FR-19). |
 | 6 | Crash reporting and analytics | None. Users report problems through GitHub Issues. |
@@ -83,7 +83,7 @@ Success means a user goes from tapping Share to a saved, playable file in under 
 
 **Out of scope**
 
-- In-app web browser or searching for videos inside the app
+- General web browsing or video search
 - DRM-protected services (Netflix, Prime Video, Disney+, Spotify and similar) — never supported
 - Bypassing paywalls, private videos, or other users' logins
 - Google Play, F-Droid and other app stores (v1.0 ships on GitHub only)

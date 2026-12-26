@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:drift/drift.dart'
     show Value, InsertMode, OrderingTerm, BooleanExpressionOperators;
 import 'package:flutter/services.dart';
+import 'package:http/http.dart' as http;
 import 'package:get/get.dart' hide Value;
 import 'package:material_ui/material_ui.dart';
 import 'core/choice_key.dart';
@@ -35,6 +36,9 @@ class DownloadController extends GetxController
   final Stream<TaskEvent> events;
   final bool sharing;
   final link = TextEditingController();
+  static const browserChannel = MethodChannel('straw/browser');
+  final browserFallback = false.obs;
+  final browsing = false.obs;
   final error = ''.obs;
   final notice = ''.obs;
   final busy = false.obs;
@@ -257,12 +261,64 @@ class DownloadController extends GetxController
     }
   }
 
-  Future<void> inspect() async {
+  Future<void> openBrowser() async {
+    if (!accepted.value || busy.value || browsing.value) return;
+    final page = UrlExtractor.firstHttpUrl(link.text);
+    if (page == null || page.scheme != 'https' || page.userInfo.isNotEmpty) {
+      error.value = 'Paste a public HTTPS page to open in Straw Browser.';
+      return;
+    }
+    final request = _request;
+    browsing.value = true;
+    try {
+      final raw = await browserChannel.invokeMethod<String>(
+        'open',
+        page.toString(),
+      );
+      if (raw == null || isClosed || request != _request) return;
+      final source = Uri.tryParse(raw);
+      if (source == null ||
+          source.scheme != 'https' ||
+          source.host.isEmpty ||
+          source.userInfo.isNotEmpty) {
+        error.value = 'Unsupported media link.';
+        return;
+      }
+      await inspect(browserSource: source);
+    } catch (e, stack) {
+      if (!isClosed && request == _request) report(e, stack);
+    } finally {
+      if (!isClosed) browsing.value = false;
+    }
+  }
+
+  // Direct files sometimes have no size in extractor metadata.
+  Future<int?> _directSize(Uri url) async {
+    final client = http.Client();
+    try {
+      final request = http.Request('HEAD', url)..followRedirects = false;
+      final response = await client
+          .send(request)
+          .timeout(const Duration(seconds: 3));
+      final bytes = response.contentLength;
+      if (response.statusCode == 200 && bytes != null && bytes > 0) {
+        return bytes;
+      }
+    } on Exception {
+      // A blocked HEAD request should never prevent format selection.
+    } finally {
+      client.close();
+    }
+    return null;
+  }
+
+  Future<void> inspect({Uri? browserSource}) async {
     if (!accepted.value) return;
     lastFailure = null;
     clipboard.value = null;
     final request = ++_request;
-    final url = UrlExtractor.firstHttpUrl(link.text);
+    final url = browserSource ?? UrlExtractor.firstHttpUrl(link.text);
+    browserFallback.value = false;
     error.value = '';
     notice.value = '';
     info.value = null;
@@ -281,6 +337,7 @@ class DownloadController extends GetxController
         }
         return;
       }
+      if (request != _request) return;
       final media = await api.getInfo(url.toString());
       if (request != _request) return;
       if (media.hasDrm) {
@@ -294,9 +351,17 @@ class DownloadController extends GetxController
       if (media.kind == InfoKind.single &&
           media.videoOptions.isEmpty &&
           media.audioOptions.isEmpty) {
+        browserFallback.value = url.scheme == 'https';
         error.value = 'No downloadable formats found.';
         Diagnostics.record('Lookup', error.value);
         return;
+      }
+      if (browserSource != null &&
+          RegExp(r'\.(mp4|webm)$', caseSensitive: false).hasMatch(url.path) &&
+          media.videoOptions.length == 1 &&
+          !media.videoOptions.single.needsProcessing) {
+        media.videoOptions.single.estimatedBytes ??= await _directSize(url);
+        if (request != _request) return;
       }
       playlistChoice.value = settings.value!.defaultChoice;
       entries.assignAll(media.entries);
@@ -318,7 +383,9 @@ class DownloadController extends GetxController
           break;
         }
       }
-      if (prefs.quickDownload && media.kind == InfoKind.single) {
+      if (browserSource == null &&
+          prefs.quickDownload &&
+          media.kind == InfoKind.single) {
         final choice = prefs.defaultChoice;
         if (choice.kind == MediaKind.video && media.videoOptions.isNotEmpty ||
             choice.kind == MediaKind.audio &&
@@ -330,6 +397,9 @@ class DownloadController extends GetxController
       if (request != _request) return;
       lastFailure = e is PlatformException ? e : null;
       final category = Diagnostics.classify(e.toString());
+      browserFallback.value =
+          url.scheme == 'https' &&
+          (lastFailure?.code == 'E01' || category == 'Unsupported link');
       Diagnostics.record('Lookup', e, stack);
       error.value = switch (category) {
         'TLS rejected' || 'IP blocked' || 'HTTP 403' =>

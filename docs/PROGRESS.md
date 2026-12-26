@@ -1,8 +1,10 @@
 # Straw progress
 
-Last updated: 2026-12-26
+Last updated: 2026-12-27
 
 The work plan for v1.0 is a tree of phases, done top to bottom; each phase depends on the ones above it. Section numbers (§) point to [SDD.md](SDD.md); FR numbers point to [BRD.md](BRD.md).
+
+**0.2.0** Added an optional Android WebView for public HTTPS pages. Open it from the globe beside Paste or after an unsupported lookup. The source picker sends a selected link to the usual format picker and requires confirmation even with Quick download on. On a Xiaomi running Android 13, the MDN video demo reproduced E01. The browser detected WebM and MP4. Both downloads matched their original SHA-256 hashes. The WebM played from Library. HLS and DASH still need device verification.
 
 **Next** Verify a restart during a partial transfer, repeat YouTube tests on Android 15 and measure background lookup times. A single successful Pixel download does not establish site-wide reliability.
 

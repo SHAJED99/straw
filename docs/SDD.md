@@ -199,6 +199,8 @@ No other networking, analytics or Google Play libraries (C-03, C-04).
 
 ## 5. Flutter–native contract (Pigeon)
 
+**Browser fallback (SRS-INP-10).** DownloadController.openBrowser uses the separate `straw/browser` method channel. BridgeActivity validates the HTTPS page and launches the non-exported StrawBrowserActivity. The WebView observes media requests and reads video elements from the page and accessible frames. Each navigation clears the source list. The activity returns a selected URL or null. The bridge validates the URL again before inspect(browserSource: ...) requests formats. Cookies and request headers stay out of the download queue.
+
 `pigeons/straw_api.dart` is the source of truth. Run `dart run pigeon --input pigeons/straw_api.dart` after any change. It implements SRS-IF-01 to IF-09.
 
 ```dart
