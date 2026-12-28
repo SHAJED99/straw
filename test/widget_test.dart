@@ -221,7 +221,8 @@ void main() {
     expect(calls.single.method, 'shareApp');
     expect(
       calls.single.arguments,
-      'Get Straw for Android\nhttps://github.com/SHAJED99/straw/releases/latest',
+      'Save videos to your gallery with Straw for Android. No ads.\n'
+      'https://shajed99.github.io/straw/',
     );
     await tester.pumpWidget(const SizedBox());
     Get.delete<DownloadController>();
