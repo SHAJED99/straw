@@ -163,6 +163,114 @@ String videoLabel(VideoOption v) => [
   '${v.container}${size(v.estimatedBytes)}',
 ].join(' · ');
 
+class _SaveDialog extends StatefulWidget {
+  const _SaveDialog(this.controller, this.media, this.choice, this.label);
+  final DownloadController controller;
+  final MediaInfo media;
+  final FormatChoice choice;
+  final String label;
+  @override
+  State<_SaveDialog> createState() => _SaveDialogState();
+}
+
+class _SaveDialogState extends State<_SaveDialog> {
+  late final name = TextEditingController(
+    text: widget.media.title
+        .replaceAll(RegExp(r'[\x00-\x1f\\/:*?"<>|]'), '')
+        .trim(),
+  );
+  FolderPick? folder;
+  String? problem;
+  bool picking = false;
+  @override
+  void dispose() {
+    name.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final video = widget.choice.kind == MediaKind.video;
+    final settings = widget.controller.settings.value!;
+    final destination =
+        folder?.displayName ??
+        (video
+            ? settings.videoFolder?.displayName ?? 'Movies/Straw'
+            : settings.audioFolder?.displayName ?? 'Music/Straw');
+    return AlertDialog(
+      title: Text(video ? 'Download video' : 'Download audio'),
+      scrollable: true,
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(widget.label),
+          const SizedBox(height: 18),
+          TextField(
+            controller: name,
+            decoration: InputDecoration(
+              labelText: 'File name',
+              errorText: problem,
+              border: const OutlineInputBorder(),
+            ),
+          ),
+          ListTile(
+            contentPadding: EdgeInsets.zero,
+            leading: const Icon(Icons.folder_outlined),
+            title: const Text('Save to'),
+            subtitle: Text(destination),
+            trailing: const Icon(Icons.edit_outlined),
+            onTap: picking
+                ? null
+                : () async {
+                    setState(() => picking = true);
+                    try {
+                      final result = await widget.controller.api.pickFolder();
+                      if (mounted && result != null) {
+                        setState(() => folder = result);
+                      }
+                    } catch (_) {
+                      if (mounted) {
+                        setState(
+                          () => problem = 'Could not open the folder picker.',
+                        );
+                      }
+                    } finally {
+                      if (mounted) setState(() => picking = false);
+                    }
+                  },
+          ),
+          if (folder != null)
+            TextButton(
+              onPressed: () => setState(() => folder = null),
+              child: const Text('Use default folder'),
+            ),
+        ],
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(
+          onPressed: picking
+              ? null
+              : () {
+                  final text = name.text.trim();
+                  if (text.isEmpty ||
+                      RegExp(r'^\.+$|[\x00-\x1f\\/:*?"<>|]').hasMatch(text)) {
+                    setState(() => problem = 'Enter a valid file name.');
+                    return;
+                  }
+                  Navigator.pop(context, (text, folder?.treeUri));
+                },
+          child: const Text('Download'),
+        ),
+      ],
+    );
+  }
+}
+
 class FormatPicker extends GetView<DownloadController> {
   const FormatPicker(this.media, {super.key});
   final MediaInfo media;
@@ -180,7 +288,20 @@ class FormatPicker extends GetView<DownloadController> {
         title: Text(label),
         trailing: const Icon(Icons.file_download_outlined),
         enabled: !busy,
-        onTap: () => c.enqueue(choice),
+        onTap: () async {
+          if (!c.fromBrowser) return c.enqueue(choice);
+          final save = await showDialog<(String, String?)>(
+            context: context,
+            builder: (_) => _SaveDialog(c, media, choice, label),
+          );
+          if (save != null && c.info.value == media && !c.busy.value) {
+            await c.enqueue(
+              choice,
+              outputName: save.$1,
+              outputTreeUri: save.$2,
+            );
+          }
+        },
       );
       return Card(
         child: Column(

@@ -11,7 +11,7 @@ The user taps **Share → Straw** on a video in any app, picks a quality, and th
 **Product principles**
 
 1. **Share first.** The share flow must work in 3 taps or fewer: Share → Straw → Download.
-2. **Nothing leaves the phone.** No accounts, analytics or crash reporting; the only network calls go to the video site and GitHub.
+2. **Privacy.** Straw has no analytics or automatic crash reporting. Browser mode contacts sites and their resources. Submitting a search sends the query to the search provider.
 3. **Fail clearly.** Every failure shows a plain-language reason and a next step, never a raw stack trace.
 4. **Respect the line.** DRM, private, paywalled and login-only videos are refused, not worked around.
 
@@ -30,6 +30,28 @@ The user taps **Share → Straw** on a video in any app, picks a quality, and th
 | US-09 | Viewer in another language | download subtitles with the video | I can follow along | FR-13 |
 | US-10 | User whose download failed | understand why and report it easily | I know whether to retry or update | FR-09, FR-10, FR-16 |
 | US-11 | User who installed the APK from GitHub | be told when a new Straw version is out and install it from the app | I get fixes without checking GitHub myself | FR-19 |
+
+## Two modes (FR-20, prerelease only)
+
+**Settings > App mode** switches the home screen immediately and remembers the choice. The proposed default is **Video Download** to preserve the current experience. Neither mode owns the queue or Library. Changing modes keeps downloads running. Android Share opens the usual download sheet and leaves the mode unchanged.
+
+| Mode | Home and controls |
+| --- | --- |
+| Video Download | Keep the v0.1.4 link field, Paste, format picker and queue. Show Downloads, Library and Settings. |
+| Browser | Start with search or address entry and favorite sites. On a page, show the host, site security and reload. Keep Back, Home, Menu, Downloads and Tabs within thumb reach. Make Forward available when applicable. |
+
+**Browser navigation.** Show tab previews with new and close actions. Separate normal and private tabs. The menu gives access to bookmarks, history, find on page, desktop view, sharing, Library and Settings. Back exits full screen or a sheet before navigating away. A user can check a transfer and return to the same tab.
+
+**Save a video**
+
+1. Play a video and long-press it. Choose **Download video**. The full-screen download icon and media toolbar open the same save flow. The toolbar remains useful when a site covers its video with custom controls.
+2. Prefer the pressed video. When the match is uncertain, list detected sources by host, type and name. Let the user decide. If nothing is available, suggest starting playback or explain the restriction.
+3. Show title, thumbnail, duration and file size when available. Offer only supported video qualities and audio formats. A single direct file can show **Original**. Unknown sizes stay unspecified.
+4. Let the user edit the filename and choose a permitted folder. **Download** adds one task, even if tapped twice. Quick download never skips this review. Cancel returns to the page without a task.
+
+**Private tabs.** Explain that downloads remain in the shared queue, Library and chosen folder. Closing the last private tab clears private browsing data. A locked file vault (FR-17) is separate. Proposed scope for this prerelease leaves VPN, remote tab sync and locked file storage for separate decisions.
+
+**Reference check.** On Aloha 5.8.1 the sample opened a filename and folder form from both long press and full screen. The media toolbar is also described in [Aloha's Android guide](https://community.alohabrowser.com/knowledge-base/article/how-to-download-videos-5). Quality selection uses Straw's existing picker. See [browser checks](BROWSER-QA.md) for test status.
 
 ## User flows
 
@@ -89,7 +111,7 @@ Straw is only distributed on GitHub Releases, so the app tells users about new v
 
 ## Screens
 
-Navigation: bottom bar with **Home**, **Library**, **Settings**. The share sheet and player open on top.
+Video Download navigation uses **Downloads** (Home), **Library** and **Settings**. The share sheet and player open on top.
 
 | Screen | Purpose | Main elements | Empty / special states |
 | --- | --- | --- | --- |
@@ -290,7 +312,7 @@ Stored on the device only. Download tasks are kept by the native layer so downlo
 
 ## Out of scope for v1.0
 
-General-purpose browsing or search, accounts or cookies for login-only videos, live stream recording, picture-in-picture, video editing, iOS/desktop, and any app store (Google Play, F-Droid, IzzyOnDroid). Should items (FR-11 and FR-13 to FR-16) may slip to v1.1; the Could item (FR-17) is planned for v1.1 or later. Straw is English only.
+Browser mode remains a separate prerelease experiment. The stable scope excludes general browsing, search, accounts or cookies for login-only videos, live stream recording, picture-in-picture, video editing, iOS/desktop, and any app store (Google Play, F-Droid, IzzyOnDroid). Should items (FR-11 and FR-13 to FR-16) may slip to v1.1; the Could item (FR-17) is planned for v1.1 or later. Straw is English only.
 
 ## Open questions
 

@@ -14,6 +14,7 @@ import io.github.shajed99.straw.pipeline.DownloadPlan
 import io.github.shajed99.straw.queue.ProgressThrottle
 import io.github.shajed99.straw.queue.TaskEventBus
 import io.github.shajed99.straw.queue.TaskStateMachine
+import io.github.shajed99.straw.storage.FileNamer
 import io.github.shajed99.straw.storage.FinalFile
 import io.github.shajed99.straw.storage.OutputTarget
 import kotlinx.coroutines.channels.BufferOverflow
@@ -84,6 +85,8 @@ class TaskRepository(
                 infoToken = r.infoToken,
                 createdAtMs = now,
                 updatedAtMs = now,
+                customName = FileNamer.cleanCustomName(r.outputName),
+                customTreeUri = FileNamer.cleanTreeUri(r.outputTreeUri),
             )
         }
         val ids = mutex.withLock { dao.insertAll(rows) }
@@ -115,6 +118,8 @@ class TaskRepository(
                 audioFormat = r.choice.audioFormat,
                 subtitleLangs = r.subtitleLangs.joinToString(","),
                 infoToken = r.infoToken,
+                customName = FileNamer.cleanCustomName(r.outputName),
+                customTreeUri = FileNamer.cleanTreeUri(r.outputTreeUri),
                 formatLabel = null,
                 estimatedBytes = null,
                 totalBytes = null,

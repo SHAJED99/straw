@@ -124,6 +124,16 @@ class Home extends GetView<DownloadController> {
     return Obx(
       () => Scaffold(
         appBar: AppBar(
+          actions: [
+            if (c.browserMode.value)
+              TextButton.icon(
+                onPressed: c.busy.value || c.browsing.value
+                    ? null
+                    : () => c.openBrowser(home: true),
+                icon: const Icon(Icons.language),
+                label: const Text('Browser'),
+              ),
+          ],
           title: Row(
             children: [
               Image.asset(
@@ -170,6 +180,57 @@ class Home extends GetView<DownloadController> {
                 ] else if (c.tab.value == 1)
                   const LibraryView()
                 else ...[
+                  ListTile(
+                    leading: const Icon(Icons.swap_horiz_rounded),
+                    title: const Text('App mode'),
+                    subtitle: Text(
+                      c.browserMode.value ? 'Browser' : 'Video Download',
+                    ),
+                    trailing: const Icon(Icons.chevron_right),
+                    onTap: c.busy.value
+                        ? null
+                        : () async {
+                            final mode = await showModalBottomSheet<bool>(
+                              context: context,
+                              showDragHandle: true,
+                              builder: (ctx) => SafeArea(
+                                child: Column(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Text(
+                                      'App mode',
+                                      style: Theme.of(ctx).textTheme.titleLarge,
+                                    ),
+                                    for (final browser in [false, true])
+                                      ListTile(
+                                        leading: Icon(
+                                          browser
+                                              ? Icons.language
+                                              : Icons.download_outlined,
+                                        ),
+                                        title: Text(
+                                          browser
+                                              ? 'Browser'
+                                              : 'Video Download',
+                                        ),
+                                        subtitle: Text(
+                                          browser
+                                              ? 'Search, browse and hold a video to save it'
+                                              : 'Paste links or share from other apps',
+                                        ),
+                                        trailing: c.browserMode.value == browser
+                                            ? const Icon(Icons.check)
+                                            : null,
+                                        onTap: () =>
+                                            Navigator.pop(ctx, browser),
+                                      ),
+                                  ],
+                                ),
+                              ),
+                            );
+                            if (mode != null) await c.changeMode(mode);
+                          },
+                  ),
                   const Preferences(),
                   const QueueSettings(),
                   const EnginePanel(),
@@ -234,13 +295,14 @@ class Composer extends GetView<DownloadController> {
                 suffixIcon: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    IconButton(
-                      tooltip: 'Open in Straw Browser',
-                      onPressed: loading || c.browsing.value
-                          ? null
-                          : c.openBrowser,
-                      icon: const Icon(Icons.language_rounded),
-                    ),
+                    if (c.browserMode.value)
+                      IconButton(
+                        tooltip: 'Open in Straw Browser',
+                        onPressed: loading || c.browsing.value
+                            ? null
+                            : c.openBrowser,
+                        icon: const Icon(Icons.language_rounded),
+                      ),
                     IconButton(
                       tooltip: 'Paste',
                       icon: const Icon(Icons.content_paste_rounded),
@@ -281,7 +343,9 @@ class Composer extends GetView<DownloadController> {
               ),
             ),
           if (c.error.isNotEmpty) const ErrorNotice(),
-          if (c.error.isNotEmpty && c.browserFallback.value)
+          if (c.error.isNotEmpty &&
+              c.browserFallback.value &&
+              (c.sharing || c.browserMode.value))
             OutlinedButton.icon(
               onPressed: loading || c.browsing.value ? null : c.openBrowser,
               icon: const Icon(Icons.language_rounded),

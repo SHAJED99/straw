@@ -1,12 +1,40 @@
 # Straw progress
 
-Last updated: 2026-12-27
+Last updated: 2026-12-28
+
+## Current work: v0.3.0 prerelease only
+
+**Stable** [v0.1.4](https://github.com/SHAJED99/straw/releases/tag/v0.1.4) on `stable/0.1` remains the default Android download. **Experimental** [v0.2.0](https://github.com/SHAJED99/straw/releases/tag/v0.2.0) has the page viewer. The two-mode browser is built on `main` for prerelease testing only.
+
+### Decisions and evidence
+
+- [x] Agree on two remembered modes, **Video Download** and **Browser**, sharing a queue and Library. See [product flow](PRD.md#two-modes-fr-20-prerelease-only), [requirements](SRS.md#416-browser-prerelease-fr-20) and [design](SDD.md#browser-mode-design-fr-20).
+- [x] Inspect Aloha 5.8.1 on Redmi 10 2022 (Android 13). After playback started, a long press on the MDN flower video offered **Download video**. The player download icon opened the same name and location form. Cancelled before saving. This verifies the reference interaction only.
+- [x] Reproduce the web storage error in Straw Preview and confirm the page loads after enabling DOM storage locally. A detected source does not prove a successful transfer.
+
+### Implementation and verification
+
+- [x] **1. Modes** Add Settings > App mode. Default to Video Download on clean install and upgrade. Restore the selected home after restart. Preserve active transfers and the shared Library. Keep Android Share working in both modes.
+- [x] **2. Browsing** Build the start page, search/address field, favorites, back/forward, home, reload, downloads, menu and tab switcher. Keep pages open while reviewing download options.
+- [x] **3. Media** Review the local web storage fix. Track video sources per tab and page. Connect long press, full-screen download and the media toolbar to one picker.
+- [x] **4. Save** Show available formats, quality and size when known. Support rename and destination selection.
+- [x] **5. Privacy and tools** Add isolated private tabs, clearable history, bookmarks, desktop view, find on page and popup controls. Test storage separation before labelling a tab private.
+- [x] **6. Test suites** Analysis clean. 54 Flutter, 103 JVM and 37 Redmi device tests passed, including queue migration and private WebView storage.
+- [ ] Finish the remaining [device checks](BROWSER-QA.md), including multiple videos, overlays, alternate storage providers and adaptive streams.
+- [ ] **7. Prerelease** The browser workflow now requires manual dispatch on a tag and uses explicit prerelease flags. Publish v0.3.0 as a GitHub prerelease only. Verify signatures, checksums, stable update checks and the public download link.
+
+### Follow-up browser candidates
+
+- [ ] Evaluate swipe-to-switch tabs, per-site ad and tracker controls, QR input, translation and reader mode.
+- [ ] Evaluate picture-in-picture, playback speed, subtitle selection and volume/brightness gestures in the web player. Track locked files separately under FR-17.
+
+### Existing downloader work
 
 The work plan for v1.0 is a tree of phases, done top to bottom; each phase depends on the ones above it. Section numbers (§) point to [SDD.md](SDD.md); FR numbers point to [BRD.md](BRD.md).
 
 **0.2.0** Added an optional Android WebView for public HTTPS pages. Open it from the globe beside Paste or after an unsupported lookup. The source picker sends a selected link to the usual format picker and requires confirmation even with Quick download on. On a Xiaomi running Android 13, the MDN video demo reproduced E01. The browser detected WebM and MP4. Both downloads matched their original SHA-256 hashes. The WebM played from Library. HLS and DASH still need device verification.
 
-**Next** Verify a restart during a partial transfer, repeat YouTube tests on Android 15 and measure background lookup times. A single successful Pixel download does not establish site-wide reliability.
+**Downloader follow-up** Repeat the partial-transfer restart test on a physical phone, repeat YouTube tests on Android 15 and measure background lookup times. A single successful Pixel download does not establish site-wide reliability.
 
 ### Handoff (2026-12-25)
 
@@ -144,6 +172,8 @@ Legend: `[x]` done · `[ ]` outstanding · *(Should)* may slip to v1.1
 
 | Date | What changed |
 | --- | --- |
+| 2026-12-28 | Published v0.1.4 from v0.1.3 with the branded Share Straw link and no browser. 52 Flutter and 92 JVM tests passed. Agreed on v0.3.0 as a two-mode prerelease. |
+| 2026-12-27 | Kept v0.2.0 as a prerelease. Tested DOM storage in a local preview on Redmi. |
 | 2026-12-26 | Prepared v0.1.3. A connection dropped during a transfer is now a network error (E05), so it is retried; it used to fail with E99. The retries also cover the info lookup at the start of a task (`TaskRunner.withRetries`). Checked on the Android 15 emulator with a local server that cut the first 13 responses: both test tasks waited 5 s, resumed the partial file and saved a byte-identical video. The emulator's NAT loses the last byte of some responses, so use `adb reverse` for local servers; its YouTube failures do not show how phones behave. Analysis clean, 52 Flutter and 92 JVM tests passed. |
 | 2026-12-26 | Fixed the HTTP 403 on new installs, reported from an HONOR phone: v0.1.2 still ran the bundled yt-dlp 2025.11.12, which YouTube refuses. The bundled engine is now replaced before first use, a 403 offers Update engine, a failed video can be shared again with a new format, and duplicates show a plain notice. Pixel 8 Pro (Android 17), clean side-by-side debug install: engine updated in 4 s, 360p and 720p YouTube downloads completed. The Update engine button, restart and notice were checked on the Android 15 emulator. 52 Flutter, 92 JVM and 34 Pixel device tests pass. |
 | 2026-12-26 | Prepared v0.1.2 with playlist quality selection and app sharing. Analysis clean, 49 Flutter tests and 88 JVM tests passed. |

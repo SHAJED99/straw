@@ -70,6 +70,18 @@ class TaskRepositoryTest {
         job.cancel()
     }
 
+    @Test fun keepsDestinationOnRetry() = runTest {
+        val folder = "content://example.org/tree/samples"
+        val id = repo.insert(listOf(req("a").copy(outputName = "Garden", outputTreeUri = folder))).single()
+        repo.transition(id, TaskStatus.DOWNLOADING)
+        repo.transition(id, TaskStatus.FAILED)
+        repo.transition(id, TaskStatus.QUEUED)
+        val task = repo.get(id)!!
+        assertEquals("Garden", task.customName)
+        assertEquals(folder, task.customTreeUri)
+        assertEquals(TaskStatus.QUEUED, task.status)
+    }
+
     @Test fun retryRefreshesRejectedLinksButResumeKeepsMetadata() = runTest {
         val id = repo.insert(listOf(req("a").copy(infoToken = "cached"))).single()
         repo.transition(id, TaskStatus.DOWNLOADING)

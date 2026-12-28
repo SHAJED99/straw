@@ -4,6 +4,13 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class BrowserSourceTest {
+    @Test fun addressOrSearch() {
+        assertEquals("https://example.org/a", BrowserSource.address(" example.org/a "))
+        assertEquals("https://www.google.com/search?q=video+sample", BrowserSource.address("video sample"))
+        for (value in listOf("", "http://site.org", "file:///a", "javascript:alert(1)", "localhost",
+            "192.168.0.1", "https://u:p@example.org")) assertNull(BrowserSource.address(value))
+    }
+
     @Test fun acceptsOnlyPublicWebPages() {
         assertNotNull(BrowserSource.page("https://example.org/watch/1"))
         for (unsafe in listOf("file:///a", "http://example.org", "https://127.0.0.1/a", "https://[::1]/",

@@ -69,7 +69,7 @@ flowchart LR
     FL --> OS
 ```
 
-Straw has no server of its own. It talks only to the video site a user asks for and to GitHub.
+Straw has no server of its own. Downloader traffic goes to the requested media site and GitHub. Browser traffic is defined in SRS-COM-03.
 
 ### 2.2 Product functions
 
@@ -127,7 +127,7 @@ Straw has no server of its own. It talks only to the video site a user asks for 
 | ID | Requirement | Verification | Trace |
 | --- | --- | --- | --- |
 | SRS-UI-01 | The system shall follow Material 3 and support light, dark and system themes. | D | FR-14 |
-| SRS-UI-02 | The system shall provide bottom navigation with Home, Library and Settings; the share sheet and player shall open above it. | D | PRD Screens |
+| SRS-UI-02 | Video Download mode shall provide Downloads (Home), Library and Settings. The share sheet and player open above it. Browser navigation follows SRS-BRW-02. | D | PRD Screens |
 | SRS-UI-03 | All interactive elements shall have a touch target of at least 48 × 48 dp and a TalkBack label. | I, T | BRD NFR Accessibility |
 | SRS-UI-04 | All screens shall stay usable, with no clipped or overlapping text, at system font scale 200%. | D | BRD NFR Accessibility |
 | SRS-UI-05 | All user-visible strings shall come from one English localisation file (ARB), not be written in code, so wording is kept in one place. | I | — |
@@ -176,7 +176,7 @@ The full contract (every method, class, field and type) is defined in [SDD.md se
 | --- | --- | --- |
 | SRS-COM-01 | All network requests made by Straw's own code (GitHub API, app and engine updates) shall use HTTPS; cleartext shall be disabled in the network security config. | I |
 | SRS-COM-02 | Media downloads shall use whatever protocol the video site serves, through the engine. | I |
-| SRS-COM-03 | The system shall make no network requests other than to the video site the user chose and to `github.com`, `api.github.com` and GitHub's download hosts under `githubusercontent.com`. | A (traffic capture) |
+| SRS-COM-03 | The downloader shall contact only the requested media service and GitHub update hosts. In the prerelease, user-directed browsing also permits HTTPS page resources and submitted search queries. Opening the downloader shall not preload browser pages. | A (traffic capture) |
 | SRS-COM-04 | Requests to GitHub shall send a generic `User-Agent` (`Straw/<version>`) and no device or user identifiers. | I |
 
 ### 3.5 Android permissions
@@ -372,6 +372,22 @@ Task states and allowed transitions are those in the PRD state diagram.
 
 Private folder with PIN (FR-17) is a Could item; its requirements will be added in a later SRS version. FR-18 (more languages) was removed: Straw is English only.
 
+### 4.16 Browser prerelease (FR-20)
+
+These requirements apply to v0.3.0 prerelease builds. The earlier SRS-INP-10 describes the v0.2.0 viewer. The two-mode design keeps the stable downloader home intact.
+
+| ID | Observable requirement | Check |
+| --- | --- | --- |
+| SRS-BRW-01 | Settings shall persist the selected mode across restarts. Switching shall preserve tasks, files and preferences. External shares shall preserve the mode. | B01 |
+| SRS-BRW-02 | Browser shall support search, HTTPS addresses, favorites, navigation, tab previews, bookmarks, history controls, desktop view and find on page. | B02 |
+| SRS-BRW-03 | Long press, the player download control and the media toolbar shall open a common save flow. Detection shall be scoped to the active tab and document. | B03, B04 |
+| SRS-BRW-04 | The user shall confirm a format, valid filename and destination before enqueue. Cancellation creates no task. Repeated confirmation creates at most one. | B05 |
+| SRS-BRW-05 | Private browsing shall isolate storage and history from normal tabs, avoid persisted previews and clear session data on exit. Disclose persistent downloads before confirmation. | B06 |
+| SRS-BRW-06 | Browser downloads shall use the shared queue, retry and Library. Do not forward site credentials, bypass restrictions or log private browsing data. | B07, B08 |
+| SRS-BRW-07 | GitHub shall identify the release as a prerelease. Stable discovery shall continue to point to v0.1.4 while it remains latest stable. | B09 |
+
+Check identifiers refer to [Browser QA](BROWSER-QA.md).
+
 ## 5. Non-functional requirements
 
 | ID | Area | Requirement | Ver. | Trace |
@@ -399,7 +415,7 @@ All data is stored on the device. Nothing is synced. Each kind of data has one o
 
 | Entity | Store | Fields | Retention |
 | --- | --- | --- | --- |
-| Task | Native Room database | id, sourceUrl, normalisedUrl, title, thumbnailUrl, durationSec, kind, maxHeight, audioFormat, subtitleLangs, status, stage, downloadedBytes, totalBytes, estimatedBytes, errorCode, rawError, attempt, output details, importedToLibrary, createdAt, updatedAt | Until Completed and handed to the library, cancelled, or removed |
+| Task | Native Room database | id, sourceUrl, normalisedUrl, title, thumbnailUrl, durationSec, kind, maxHeight, audioFormat, subtitleLangs, status, stage, downloadedBytes, totalBytes, estimatedBytes, errorCode, rawError, attempt, customName, customTreeUri, output details, importedToLibrary, createdAt, updatedAt | Until Completed and handed to the library, cancelled, or removed |
 | Download settings copy | Native SharedPreferences | parallel downloads, Wi-Fi only, custom folders | Updated whenever settings change |
 | Engine state | Native SharedPreferences | version, latest known, last checked, auto-check | Overwritten on each check |
 | SavedFile | Flutter Drift database | id, nativeTaskId, contentUri, displayName, title, mimeType, kind, sizeBytes, durationSec, sourceUrl, normalisedUrl, choiceKey, formatLabel, thumbnailPath, createdAt, lastPlayPositionMs | Until the user deletes the file or it is found missing |
@@ -417,7 +433,7 @@ All data is stored on the device. Nothing is synced. Each kind of data has one o
 
 | ID | Requirement | Ver. | Trace |
 | --- | --- | --- | --- |
-| SRS-REL-01 | Releases shall be created by pushing a tag `vMAJOR.MINOR.PATCH`; GitHub Actions shall build, sign and publish them. | I | BRD technical approach |
+| SRS-REL-01 | Each release shall reference a version tag `vMAJOR.MINOR.PATCH`. Browser builds use manual signed publishing or the prerelease-only workflow on a version tag. | I | BRD technical approach |
 | SRS-REL-02 | Each release shall contain `straw-<version>-arm64-v8a.apk`, `straw-<version>-armeabi-v7a.apk`, `straw-<version>-x86_64.apk` and `SHA256SUMS.txt` (one `<sha256>  <file name>` line per APK). | I | FR-19 |
 | SRS-REL-03 | Release notes shall be written in the GitHub Release body; the app shows them under **What's new**. | I | FR-19 |
 | SRS-REL-04 | Each ABI APK shall have a distinct, increasing `versionCode` so Android accepts updates from any earlier release. | T | FR-19 |
@@ -446,6 +462,7 @@ All data is stored on the device. Nothing is synced. Each kind of data has one o
 | FR-17 Private folder | Deferred (4.15) |
 | FR-18 Languages | Removed; Straw is English only |
 | FR-19 App update | SRS-UPD-01–12, SRS-REL-01–05 |
+| FR-20 Two app modes | SRS-BRW-01 through SRS-BRW-07, SRS-REL-05 |
 | BRD legal and compliance | SRS-ONB-01, 02, C-03–C-06, SRS-NFR-16 |
 | BRD privacy and security | SRS-COM-01–04, SRS-PERM-01, SRS-NFR-08–10 |
 

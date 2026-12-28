@@ -1,7 +1,7 @@
 package io.github.shajed99.straw.bridge
 
 import io.github.shajed99.straw.browser.BrowserSource
-import io.github.shajed99.straw.browser.StrawBrowserActivity
+import io.github.shajed99.straw.browser.StrawBrowser
 import io.flutter.plugin.common.MethodChannel
 import android.content.Context
 import android.content.Intent
@@ -14,7 +14,7 @@ import io.flutter.embedding.engine.dart.DartExecutor
 
 abstract class BridgeActivity : FlutterActivity() {
     private var browser: MethodChannel? = null
-    private var pendingBrowser: MethodChannel.Result? = null
+    private var viewer: StrawBrowser? = null
     private var diagnostics: io.flutter.plugin.common.MethodChannel? = null
     private var api: StrawApiImpl? = null
     open val share = false
@@ -53,18 +53,22 @@ abstract class BridgeActivity : FlutterActivity() {
             setMethodCallHandler { call, result ->
                 val page = call.arguments as? String
                 when {
-                    call.method != "open" -> result.notImplemented()
-                    pendingBrowser != null -> result.error("busy", "Browser already open.", null)
-                    BrowserSource.page(page) == null -> result.error("invalid", "Use a public HTTPS page.", null)
-                    else -> {
-                        pendingBrowser = result
-                        try {
-                            startActivityForResult(Intent(this@BridgeActivity, StrawBrowserActivity::class.java)
-                                .putExtra("page", page), BROWSER)
-                        } catch (_: Exception) {
-                            pendingBrowser = null
-                            result.error("browser", "Could not open the browser.", null)
-                        }
+                    call.method == "dispose" -> {
+                        viewer?.dispose()
+                        viewer = null
+                        result.success(null)
+                    }
+                    call.method !in listOf("open", "home") -> result.notImplemented()
+                    call.method == "open" && BrowserSource.page(page) == null ->
+                        result.error("invalid", "Use a public HTTPS page.", null)
+                    viewer?.isShowing == true -> result.error("busy", "Browser already open.", null)
+                    else -> try {
+                        val dialog = viewer ?: StrawBrowser(this@BridgeActivity).also { viewer = it }
+                        dialog.open(if (call.method == "open") page else null) { result.success(it) }
+                    } catch (_: Exception) {
+                        viewer?.dispose()
+                        viewer = null
+                        result.error("browser", "Could not open Android System WebView.", null)
                     }
                 }
             }
@@ -76,13 +80,23 @@ abstract class BridgeActivity : FlutterActivity() {
     override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
         browser?.setMethodCallHandler(null)
         browser = null
-        pendingBrowser?.success(null)
-        pendingBrowser = null
+        viewer?.dispose()
+        viewer = null
         diagnostics?.setMethodCallHandler(null)
         diagnostics = null
         api?.dispose()
         api = null
         super.cleanUpFlutterEngine(flutterEngine)
+    }
+
+    override fun onPause() {
+        viewer?.pausePage()
+        super.onPause()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        viewer?.resumePage()
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -100,12 +114,7 @@ abstract class BridgeActivity : FlutterActivity() {
 
     @Deprecated("Used by FlutterActivity")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
-        if (requestCode == BROWSER) {
-            val result = pendingBrowser
-            pendingBrowser = null
-            val source = data?.getStringExtra("media")?.let { BrowserSource.detect(it) }
-            result?.success(if (resultCode == RESULT_OK) source?.url else null)
-        } else if (requestCode == FOLDER) api?.folderResult(if (resultCode == RESULT_OK) data?.data else null)
+        if (requestCode == FOLDER) api?.folderResult(if (resultCode == RESULT_OK) data?.data else null)
         else super.onActivityResult(requestCode, resultCode, data)
     }
 
@@ -113,7 +122,6 @@ abstract class BridgeActivity : FlutterActivity() {
         private var engines: FlutterEngineGroup? = null
         const val PERMISSION = 5401
         const val FOLDER = 5402
-        const val BROWSER = 5403
     }
 }
 

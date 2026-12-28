@@ -18,6 +18,29 @@ object FileNamer {
         return s.ifEmpty { fallbackId }
     }
 
+    /**
+     * Base name for a saved file: the per-task [customName] when it has something usable
+     * left after sanitising (a trailing '.<ext>' matching the output type is dropped, since
+     * the extension always comes from the format), else the sanitised [title], else [fallbackId].
+     */
+    fun baseName(customName: String?, title: String?, fallbackId: String, ext: String): String {
+        val fromTitle = sanitize(title, fallbackId)
+        val custom = customName?.trim()?.let {
+            if (ext.isNotEmpty() && it.endsWith(".$ext", ignoreCase = true)) it.dropLast(ext.length + 1) else it
+        }
+        return sanitize(custom, fromTitle)
+    }
+
+    /** A per-task name from EnqueueRequest: trimmed, null when blank. */
+    fun cleanCustomName(value: String?): String? = value?.trim()?.takeIf { it.isNotEmpty() }
+
+    /** A per-task SAF tree URI from EnqueueRequest: null when blank; anything but a content:// URI is refused. */
+    fun cleanTreeUri(value: String?): String? {
+        val v = value?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+        require(v.startsWith("content://")) { "outputTreeUri must be a content:// tree URI" }
+        return v
+    }
+
     /** 'name.ext', or 'name (2).ext', 'name (3).ext', … while [exists] says the name is taken. */
     fun unique(base: String, ext: String, exists: (String) -> Boolean): String {
         var candidate = "$base.$ext"

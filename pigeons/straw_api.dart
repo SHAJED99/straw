@@ -111,6 +111,8 @@ class EnqueueRequest {
   late FormatChoice choice;
   late List<String> subtitleLangs;  // empty = none
   String? infoToken;             // from MediaInfo, single videos only
+  String? outputName;            // per-task file base name (no folder); null = from title
+  String? outputTreeUri;         // per-task SAF tree (content://…); null = folder from settings
 }
 
 class TaskSnapshot {

@@ -119,6 +119,49 @@ class _BrowserApi extends FakeApi {
 
 void main() {
   testWidgets(
+    'Video Download is the default and Browser persists independently of the queue',
+    (tester) async {
+      final db = AppDatabase(NativeDatabase.memory());
+      final api = FakeApi();
+      final c = Get.put(DownloadController(api, db, const Stream.empty()));
+      final methods = <String>[];
+      final messenger = tester.binding.defaultBinaryMessenger;
+      const channel = DownloadController.browserChannel;
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        methods.add(call.method);
+        return call.method == 'home' ? 'downloads' : null;
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+      await tester.pumpWidget(const StrawApp());
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('I agree'));
+      await tester.pumpAndSettle();
+      expect(c.browserMode.value, isFalse);
+      expect(methods, isEmpty);
+      await tester.tap(find.text('Settings'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('App mode'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Browser'));
+      await tester.pumpAndSettle();
+      expect(c.browserMode.value, isTrue);
+      expect(methods, ['home']);
+      expect(
+        (await db.select(db.settingsEntries).get()).any(
+          (r) => r.key == 'appMode' && r.value == 'browser',
+        ),
+        isTrue,
+      );
+      await c.changeMode(false);
+      await tester.pumpAndSettle();
+      expect(methods, ['home', 'dispose']);
+      expect(api.queued, isEmpty);
+      await tester.pumpWidget(const SizedBox());
+      Get.delete<DownloadController>();
+      await tester.pumpAndSettle();
+    },
+  );
+  testWidgets(
     'unsupported share opens browser only on tap and always asks for quality',
     (tester) async {
       final api = _BrowserApi();
@@ -159,6 +202,11 @@ void main() {
       expect(api.queued, isEmpty);
       await tester.tap(find.textContaining('720p'));
       await tester.pumpAndSettle();
+      expect(api.queued, isEmpty);
+      await tester.enterText(find.byType(TextField).last, 'Test flower');
+      await tester.tap(find.text('Download').last);
+      await tester.pumpAndSettle();
+      expect(api.queued.single.outputName, 'Test flower');
       expect(api.queued.single.url, 'https://cdn.example.org/video.m3u8');
       expect(api.queued.single.choice.maxHeight, 720);
       await tester.pumpWidget(const SizedBox());

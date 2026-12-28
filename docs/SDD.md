@@ -99,6 +99,17 @@ Each piece of data has exactly one owner. Others read it only through the owner'
 | D-11 | **No FFmpeg.** Merging uses Android's MediaExtractor and MediaMuxer (stream copy). MP3 is encoded by LAME 3.100 and Opus is decoded by libopus 1.4, both built from source into `libstrawmedia.so`; Opus WebM parts are read by Straw's own `WebmAudioReader`. AAC is encoded (and decoded, when the source is AAC) by MediaCodec. Every output is built in the work dir and then copied into its final place. Thumbnails become JPEG with `Bitmap`; subtitles become SRT with `SubtitleConverter`. | S-07: FFmpeg was 33.8 MB of a 66.6 MB APK. Without it the APK is 32.8 MB (arm64) and processing is as fast as FFmpeg (S-09). Lost: subtitles and cover art inside files (subtitles are saved beside the video instead) and live recording, which v1.0 does not offer. Android's own decoders run in another process (about 1 ms per packet) and its WebM reader is slow (0.33 ms per packet), hence libopus and the own reader. MediaMuxer writes many small blocks, which is ten times slower through MediaProvider than to a private file, hence build-then-copy. |
 | D-10 | YouTube's JavaScript challenges are solved in **V8 through `androidx.javascriptengine`** (WebView's sandboxed JS engine) by a yt-dlp plugin (`strawv8`) that sends the solver script to `JsChallengeBridge` on 127.0.0.1. The parsed player is cached (`--cache-dir`). QuickJS stays as yt-dlp's fallback. | S-08: QuickJS takes ~34 s per info call on a budget phone, which breaks SRS-IF-09 (30 s timeout). V8 takes 3 s, 0.4 s with the cache; the whole info call drops from 45 s to 11–13 s. |
 
+### Browser mode design (FR-20)
+
+In v0.3.0 an activity-owned Android dialog keeps up to twelve tabs in memory. Leaving for Downloads dismisses the window and pauses playback. The browser button reopens it. Tabs do not survive process death.
+
+- **Flutter** stores an app-mode preference with a backward-compatible Video Download default. Store appMode in settingsEntries and launch the selected home after onboarding. Keep a single DownloadController, queue and Library. Incoming Android shares use the existing sheet regardless of mode.
+- **Android** owns WebView navigation and full-screen lifecycle. Track a tab ID and document generation with each candidate. Invalidate candidates on navigation and ignore callbacks from stale pages. Pause inactive players and release closed views.
+- **Selection** maps a long press to a media element where accessible. Otherwise offer the current page's candidates. Use the same picker for toolbar and player requests. Validate HTTPS sources again at the bridge. Never expose a general JavaScript interface, export cookies or pass authorization headers.
+- **Save** use the existing bridge to support review and return to the originating tab. Route the selected source through format lookup. Carry the edited filename and chosen destination as per-task values through retries, without changing global defaults. Validate names and storage access before enqueue.
+- **Isolation** enable DOM storage for compatible sites. Separate normal and private WebView storage and prevent private tab previews or URLs entering durable browser history and diagnostics. Check isolation on supported Android versions before enabling private tabs. A saved download retains the task data required for retry and normal Library records.
+- **Release** the development workflow runs manually on a version tag with prerelease enabled and latest disabled. Verify both stable discovery paths in [B09](BROWSER-QA.md).
+
 ## 3. Repository layout
 
 ```
@@ -199,7 +210,7 @@ No other networking, analytics or Google Play libraries (C-03, C-04).
 
 ## 5. Flutter–native contract (Pigeon)
 
-**Browser fallback (SRS-INP-10).** DownloadController.openBrowser uses the separate `straw/browser` method channel. BridgeActivity validates the HTTPS page and launches the non-exported StrawBrowserActivity. The WebView observes media requests and reads video elements from the page and accessible frames. Each navigation clears the source list. The activity returns a selected URL or null. The bridge validates the URL again before inspect(browserSource: ...) requests formats. Cookies and request headers stay out of the download queue.
+**Browser fallback (SRS-INP-10).** DownloadController.openBrowser uses the separate `straw/browser` method channel. BridgeActivity owns StrawBrowser. The home call opens the selected tab, open validates and opens a supplied HTTPS page, and dispose tears down all tabs. The WebView observes media requests and reads video elements from the page and accessible frames. Each navigation clears the source list. The dialog returns a navigation action, a validated source URL or null. Flutter checks the URL before inspect(browserSource: ...) requests formats. Cookies and request headers stay out of the download queue.
 
 `pigeons/straw_api.dart` is the source of truth. Run `dart run pigeon --input pigeons/straw_api.dart` after any change. It implements SRS-IF-01 to IF-09.
 
@@ -315,6 +326,8 @@ class EnqueueRequest {
   late FormatChoice choice;
   late List<String> subtitleLangs;  // empty = none
   String? infoToken;             // from MediaInfo, single videos only
+  String? outputName;            // per-task base name, sanitized by FileNamer
+  String? outputTreeUri;         // persisted writable SAF tree or default when null
 }
 
 class TaskSnapshot {
@@ -1197,7 +1210,7 @@ Every pipeline call awaits `engineReady` first. A failed initialisation fails ta
 
 ### 7.3 Room database
 
-`NativeDb : RoomDatabase`, file `straw_native.db`, version 1, migrations required (SRS-DATA-01): Room exports each schema version to `android/app/schemas/` (KSP argument `room.schemaLocation`), and migration tests use those files. Excluded from backup (SRS-DATA-02). Enum columns use the Pigeon-generated Kotlin enums, stored by name through Room's built-in enum support, so no type converters are needed.
+`NativeDb : RoomDatabase`, file `straw_native.db`, version 2, migrations required (SRS-DATA-01): Room exports each schema version to `android/app/schemas/` (KSP argument `room.schemaLocation`), and migration tests use those files. Excluded from backup (SRS-DATA-02). Enum columns use the Pigeon-generated Kotlin enums, stored by name through Room's built-in enum support, so no type converters are needed.
 
 **Entity `tasks`**
 
@@ -1224,7 +1237,9 @@ Every pipeline call awaits `engineReady` first. A failed initialisation fails ta
 | attempt | Int | no | Network retries used, 0–3 |
 | formatLabel | String? | yes | Set when the plan is made |
 | outputUri | String? | yes | Set when the target is created (for cleanup and completion) |
-| outputName | String? | yes | |
+| customName | String? | yes | Requested base name, retained on retry. The output format determines the extension. |
+| customTreeUri | String? | yes | Per-task SAF destination. Fail if access is lost. Version 1 rows migrate with both overrides null. |
+| outputName | String? | yes | Actual saved name |
 | outputMime | String? | yes | |
 | outputBytes | Long? | yes | |
 | thumbnailPath | String? | yes | `files/thumbs/<id>.jpg` |
@@ -2226,7 +2241,7 @@ sequenceDiagram
 
 - Version name from `pubspec.yaml` (`1.2.3`). Base code `MAJOR×10000 + MINOR×100 + PATCH`. Per-ABI `versionCode = base × 10 + abiDigit` with armeabi-v7a = 1, arm64-v8a = 2, x86_64 = 3 (SRS-REL-04). Flutter's own split numbering is overridden in `build.gradle.kts`.
 - `ci.yml`: `flutter pub get`, `dart run build_runner build`, `flutter analyze`, `flutter test`, `./gradlew testDebugUnitTest`.
-- `release.yml` on tag `v*.*.*`: check the tag equals the pubspec version, run CI steps, `flutter build apk --release --split-per-abi --dart-define=STRAW_REPO=SHAJED99/straw`, rename to `straw-<version>-<abi>.apk`, write `SHA256SUMS.txt`, create the GitHub Release with the notes (SRS-REL-01…05). The keystore comes from GitHub Actions secrets (SRS-NFR-09).
+- `release.yml` on the browser branch runs by manual dispatch against a version tag: check the tag equals the pubspec version, run CI steps, `flutter build apk --release --split-per-abi --dart-define=STRAW_REPO=SHAJED99/straw`, rename to `straw-<version>-<abi>.apk`, write `SHA256SUMS.txt`, create a GitHub prerelease with latest disabled (SRS-REL-01…05). The keystore comes from GitHub Actions secrets (SRS-NFR-09).
 
 ## 12. Security notes
 

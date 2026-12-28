@@ -51,4 +51,8 @@ data class TaskEntity(
     /** FIFO order. */
     val createdAtMs: Long,
     val updatedAtMs: Long,
+    /** Per-task file base name from EnqueueRequest.outputName; null = from the title (DB v2). */
+    val customName: String? = null,
+    /** Per-task SAF tree from EnqueueRequest.outputTreeUri; null = folder from settings (DB v2). */
+    val customTreeUri: String? = null,
 )

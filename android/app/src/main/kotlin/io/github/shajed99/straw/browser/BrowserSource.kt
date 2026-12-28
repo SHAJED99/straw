@@ -20,6 +20,16 @@ internal data class BrowserSource(val url: String, val format: String, val label
             return uri
         }
 
+        fun address(value: String): String? {
+            val text = value.trim()
+            if (text.isBlank() || text.length > 2048) return null
+            if (Regex("^[a-zA-Z][a-zA-Z0-9+.-]*:").containsMatchIn(text)) return page(text)?.toString()
+            if (text.none { it.isWhitespace() } && ('.' in text || text == "localhost")) {
+                return page("https://$text")?.toString()
+            }
+            return "https://www.google.com/search?q=" + java.net.URLEncoder.encode(text, "UTF-8")
+        }
+
         fun detect(raw: String): BrowserSource? {
             val url = raw.substringBefore('#')
             val uri = page(url) ?: return null

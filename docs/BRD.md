@@ -6,7 +6,7 @@ Dec 24, 2026 · Version 0.4 (draft)
 
 Straw is a free, open-source Android app (APK, built with Flutter) that saves videos for offline viewing. The user taps **Share** on a video in another app (YouTube, Facebook, Instagram, Chrome…), picks Straw, chooses a quality, and the file is saved to the phone.
 
-Straw is a downloader with a limited browser for finding public video sources. It has no ads, no accounts, no tracking and no paid features. It never breaks DRM, logins it does not own, or paywalls. It ships only as an APK on GitHub Releases, and the app tells users when a new version is out.
+The stable app focuses on video downloads. The v0.3.0 prerelease will offer a separate Browser mode for finding and saving public videos. It has no ads, no accounts, no tracking and no paid features. It never breaks DRM, logins it does not own, or paywalls. It ships only as an APK on GitHub Releases, and the app tells users when a new version is out.
 
 | Item | Value |
 | --- | --- |
@@ -24,7 +24,7 @@ Straw is a downloader with a limited browser for finding public video sources. I
 | --- | --- | --- |
 | 1 | App name and logo | **Straw**, with a bendy-straw logo (see Branding below). |
 | 2 | Business model | Fully free and open source. No ads, no Pro version, no donations required. |
-| 3 | How users add videos | Share from another app is the main way in. Paste link is a fallback. Straw Browser can inspect a supplied page on request. |
+| 3 | How users add videos | Share from another app is the main way in. Paste link is a fallback. Browser mode adds search, tabs and video selection on the page in the prerelease. |
 | 4 | Minimum Android version | Android 8.0 (API 26). Covers almost all phones in use, including older budget phones, while keeping background downloads and notifications simple to build. |
 | 5 | Distribution | GitHub Releases only. Not on Google Play. F-Droid and IzzyOnDroid are not planned for v1.0; they can be reconsidered after launch if users ask. The app checks GitHub for new versions itself (FR-19). |
 | 6 | Crash reporting and analytics | None. Users report problems through GitHub Issues. |
@@ -83,7 +83,7 @@ Success means a user goes from tapping Share to a saved, playable file in under 
 
 **Out of scope**
 
-- General web browsing or video search
+- General web browsing in the stable downloader. The separate Browser mode is experimental (FR-20).
 - DRM-protected services (Netflix, Prime Video, Disney+, Spotify and similar) — never supported
 - Bypassing paywalls, private videos, or other users' logins
 - Google Play, F-Droid and other app stores (v1.0 ships on GitHub only)
@@ -135,6 +135,7 @@ Twelve Must-have requirements (FR-01 to FR-10, FR-12 and FR-19) make up v1.0; Sh
 | FR-16 | Open-source info screen | About screen shows version, engine version, licences, GitHub link and "Report a problem" (opens GitHub Issues) | Should |
 | FR-17 | Private folder with PIN lock | Chosen files hidden from the gallery and opened only with a PIN | Could |
 | FR-18 | *Removed (2026-12-24).* Straw is English only. | — | — |
+| FR-20 | Two app modes | Remember Video Download or Browser, keep one queue and Library, and let users select a video on a web page or in full screen | Prerelease only |
 
 ## Non-functional requirements
 
@@ -240,6 +241,8 @@ The biggest risk is sites changing their pages and breaking downloads; in-app en
 | No crash reporting hides bugs | Medium | Medium | Wide beta on many devices; "Copy error log" button; clear issue template |
 
 ## Release plan
+
+**Decision of 2026-12-28.** Keep v0.1.4 stable. v0.2.0 is the browser experiment. v0.3.0 will be a prerelease with two modes. Use Aloha Android as an interaction reference and keep Straw branding. Stable promotion is a separate decision. Browser features do not change the stable launch criteria.
 
 With one developer, v1.0 takes about 10 weeks from BRD sign-off; dates are set once the BRD is approved.
 

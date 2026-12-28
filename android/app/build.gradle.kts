@@ -10,6 +10,7 @@ plugins {
 val releaseStore = providers.environmentVariable("STRAW_KEYSTORE").orNull
 
 android {
+    sourceSets.getByName("androidTest").assets.srcDir("schemas")
     namespace = "io.github.shajed99.straw"
     compileSdk = flutter.compileSdkVersion
     ndkVersion = flutter.ndkVersion
@@ -110,6 +111,7 @@ ksp {
 }
 
 dependencies {
+    implementation("androidx.webkit:webkit:1.14.0")
     val ytdl = "0.18.1"
     val room = "2.8.4"
     implementation("io.github.junkfood02.youtubedl-android:library:$ytdl")

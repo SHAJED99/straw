@@ -26,4 +26,43 @@ class FileNamerTest {
         assertEquals("Song (3).mp3", FileNamer.unique("Song", "mp3") { it in taken })
         assertEquals("Other.mp3", FileNamer.unique("Other", "mp3") { it in taken })
     }
+
+    @Test fun baseNamePrefersTheCustomName() {
+        assertEquals("My clip", FileNamer.baseName("My clip", "Video title", "id", "mp4"))
+        assertEquals("Video title", FileNamer.baseName(null, "Video title", "id", "mp4"))
+        assertEquals("id", FileNamer.baseName(null, null, "id", "mp4"))
+    }
+
+    @Test fun baseNameSanitizesTheCustomName() {
+        assertEquals("ab cd", FileNamer.baseName(" a/b:  c*d ", "t", "id", "mp4"))
+        assertEquals(120, FileNamer.baseName("x".repeat(300), "t", "id", "mp4").length)
+    }
+
+    @Test fun baseNameDropsAMatchingExtensionOnly() {
+        assertEquals("song", FileNamer.baseName("song.MP3", "t", "id", "mp3"))
+        assertEquals("song.v2", FileNamer.baseName("song.v2", "t", "id", "mp3"))
+        assertEquals("clip.mkv", FileNamer.baseName("clip.mkv", "t", "id", "mp4"))
+    }
+
+    @Test fun unusableCustomNameFallsBackToTheTitle() {
+        assertEquals("Video title", FileNamer.baseName("   ", "Video title", "id", "mp4"))
+        assertEquals("Video title", FileNamer.baseName("??/..", "Video title", "id", "mp4"))
+        assertEquals("Video title", FileNamer.baseName(".mp4", "Video title", "id", "mp4"))
+        assertEquals("id", FileNamer.baseName("***", null, "id", "mp4"))
+    }
+
+    @Test fun cleansRequestValues() {
+        assertEquals(null, FileNamer.cleanCustomName(null))
+        assertEquals(null, FileNamer.cleanCustomName("  "))
+        assertEquals("a b", FileNamer.cleanCustomName(" a b "))
+        assertEquals(null, FileNamer.cleanTreeUri(null))
+        assertEquals(null, FileNamer.cleanTreeUri(" "))
+        val tree = "content://com.android.externalstorage.documents/tree/primary%3AMovies"
+        assertEquals(tree, FileNamer.cleanTreeUri(" $tree "))
+    }
+
+    @Test(expected = IllegalArgumentException::class)
+    fun refusesATreeThatIsNotContent() {
+        FileNamer.cleanTreeUri("file:///sdcard/Movies")
+    }
 }

@@ -21,11 +21,17 @@ class OutputTargetFactory(private val ctx: Context, private val config: ConfigSt
      * Custom folder with a valid SAF permission → SafDocument; otherwise the default folder:
      * MediaStoreItem on API 29+, LegacyFile on 26–28. A lost SAF permission falls back to the
      * default folder (SRS-STO-03; telling the user comes with the bridge).
+     *
+     * [customName] and [customTreeUri] are the task's own name and folder (TaskEntity.customName,
+     * .customTreeUri). Losing an explicitly chosen folder must never silently redirect a file.
      */
-    suspend fun create(kind: MediaKind, title: String?, id: String, ext: String, mime: String): OutputTarget =
+    suspend fun create(
+        kind: MediaKind, title: String?, id: String, ext: String, mime: String,
+        customName: String? = null, customTreeUri: String? = null,
+    ): OutputTarget =
         withContext(Dispatchers.IO) {
-            val base = FileNamer.sanitize(title, id)
-            val tree = config.config.let { if (kind == MediaKind.VIDEO) it.videoTreeUri else it.audioTreeUri }
+            val base = FileNamer.baseName(customName, title, id, ext)
+            val tree = treeFor(kind, customTreeUri)
             if (tree != null) {
                 if (hasPermission(tree)) return@withContext saf(Uri.parse(tree), "$base.$ext", mime)
                 Log.w(TAG, "custom folder permission lost; saving to the default folder")
@@ -50,10 +56,12 @@ class OutputTargetFactory(private val ctx: Context, private val config: ConfigSt
      * Target for a subtitle saved beside the video (SRS-STO-05): `<video base name>.<lang>.srt` in
      * the same folder. MediaStore may not take an .srt in Movies/Straw; then Download/Straw.
      */
-    suspend fun createSubtitle(kind: MediaKind, videoDisplayName: String, lang: String): OutputTarget =
+    suspend fun createSubtitle(
+        kind: MediaKind, videoDisplayName: String, lang: String, customTreeUri: String? = null,
+    ): OutputTarget =
         withContext(Dispatchers.IO) {
             val name = "${videoDisplayName.substringBeforeLast('.')}.${FileNamer.sanitize(lang, "sub")}.srt"
-            val tree = config.config.let { if (kind == MediaKind.VIDEO) it.videoTreeUri else it.audioTreeUri }
+            val tree = treeFor(kind, customTreeUri)
             if (tree != null && hasPermission(tree)) return@withContext saf(Uri.parse(tree), name, SRT_MIME)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 val gateway = MediaStoreGateway(resolver)
@@ -124,6 +132,15 @@ class OutputTargetFactory(private val ctx: Context, private val config: ConfigSt
     }
 
     fun forgetSubtitles(video: String) { captions.edit().remove(video).apply() }
+
+    /** The task's own folder while its permission holds, else the folder from settings for [kind]. */
+    private fun treeFor(kind: MediaKind, customTreeUri: String?): String? {
+        if (customTreeUri != null) {
+            if (hasPermission(customTreeUri)) return customTreeUri
+            throw SecurityException("Access to the selected download folder was lost")
+        }
+        return config.config.let { if (kind == MediaKind.VIDEO) it.videoTreeUri else it.audioTreeUri }
+    }
 
     private fun hasPermission(tree: String): Boolean =
         resolver.persistedUriPermissions.any { it.uri.toString() == tree && it.isWritePermission }

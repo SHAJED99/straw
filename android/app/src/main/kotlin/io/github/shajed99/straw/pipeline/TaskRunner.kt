@@ -104,7 +104,10 @@ class TaskRunner(
         val subtitles = toSrt(parts.subtitles, workDir)
 
         val title = repo.get(id)?.title ?: ytInfo.title
-        val target = targets.create(task.kind, title, ytInfo.id.ifEmpty { "video-$id" }, plan.outputExt, plan.outputMime)
+        val target = targets.create(
+            task.kind, title, ytInfo.id.ifEmpty { "video-$id" }, plan.outputExt, plan.outputMime,
+            customName = task.customName, customTreeUri = task.customTreeUri,
+        )
         repo.setOutput(id, target)
         repo.setStage(id, TaskStage.SAVING)
         val saved = commitOrAbort(target, file)
@@ -177,7 +180,7 @@ class TaskRunner(
         for ((lang, file) in subs) {
             var target: OutputTarget? = null
             try {
-                target = targets.createSubtitle(task.kind, video.displayName, lang)
+                target = targets.createSubtitle(task.kind, video.displayName, lang, task.customTreeUri)
                 val result = target.commit(file) { }
                 targets.rememberSubtitle(video.uri, lang, result.uri)
                 Log.i(TAG, "task ${task.id}: subtitle saved as ${target.displayName}")

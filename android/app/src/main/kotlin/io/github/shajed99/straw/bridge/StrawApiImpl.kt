@@ -10,6 +10,7 @@ import kotlinx.coroutines.launch
 
 class StrawApiImpl(activity: BridgeActivity, messenger: BinaryMessenger) : AndroidApi(activity) {
     private val tasks = sl.tasks
+    private val folders = activity.contentResolver
     private companion object { val enqueueLock = Mutex() }
     val flutter = StrawFlutterApi(messenger)
     init {
@@ -39,6 +40,11 @@ class StrawApiImpl(activity: BridgeActivity, messenger: BinaryMessenger) : Andro
 
     override fun enqueue(requests: List<EnqueueRequest>, callback: (Result<List<Long>>) -> Unit) = io(callback) {
         require(requests.isNotEmpty() && requests.all { isWebUrl(it.url) })
+        for (request in requests) {
+            val tree = io.github.shajed99.straw.storage.FileNamer.cleanTreeUri(request.outputTreeUri) ?: continue
+            require(android.provider.DocumentsContract.isTreeUri(android.net.Uri.parse(tree)) &&
+                folders.persistedUriPermissions.any { it.uri.toString() == tree && it.isWritePermission })
+        }
         enqueueLock.withLock {
             val unique = requests.distinctBy { it.normalisedUrl }
             val ids = mutableListOf<Long>()

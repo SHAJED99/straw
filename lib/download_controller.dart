@@ -37,6 +37,9 @@ class DownloadController extends GetxController
   final bool sharing;
   final link = TextEditingController();
   static const browserChannel = MethodChannel('straw/browser');
+  static const _modeKey = 'appMode';
+  final browserMode = false.obs;
+  bool fromBrowser = false;
   final browserFallback = false.obs;
   final browsing = false.obs;
   final error = ''.obs;
@@ -71,6 +74,9 @@ class DownloadController extends GetxController
       settings.value = SettingsCodec.decode({
         for (final r in rows) r.key: r.value,
       });
+      browserMode.value = rows.any(
+        (r) => r.key == _modeKey && r.value == 'browser',
+      );
       loaded.value = true;
       if (settings.value!.acceptedNoticeVersion >= 1) await start();
     });
@@ -100,7 +106,11 @@ class DownloadController extends GetxController
       refreshTasks();
       guard(() async {
         final uri = await api.takeLaunchUri();
-        if (uri != null) onLaunchUri(uri);
+        if (uri != null) {
+          onLaunchUri(uri);
+        } else if (browserMode.value && !isClosed) {
+          await openBrowser(home: true);
+        }
       });
       updates.check(auto: current.appUpdateAutoCheck);
       guard(checkClipboard);
@@ -261,10 +271,27 @@ class DownloadController extends GetxController
     }
   }
 
-  Future<void> openBrowser() async {
+  Future<void> changeMode(bool browser) => guard(() async {
+    if (sharing || busy.value) return;
+    await db
+        .into(db.settingsEntries)
+        .insertOnConflictUpdate(
+          SettingsEntry(key: _modeKey, value: browser ? 'browser' : 'video'),
+        );
+    browserMode.value = browser;
+    tab.value = 0;
+    if (browser) {
+      await openBrowser(home: true);
+    } else {
+      await browserChannel.invokeMethod<void>('dispose');
+    }
+  });
+
+  Future<void> openBrowser({bool home = false}) async {
     if (!accepted.value || busy.value || browsing.value) return;
     final page = UrlExtractor.firstHttpUrl(link.text);
-    if (page == null || page.scheme != 'https' || page.userInfo.isNotEmpty) {
+    if (!home &&
+        (page == null || page.scheme != 'https' || page.userInfo.isNotEmpty)) {
       error.value = 'Paste a public HTTPS page to open in Straw Browser.';
       return;
     }
@@ -272,10 +299,21 @@ class DownloadController extends GetxController
     browsing.value = true;
     try {
       final raw = await browserChannel.invokeMethod<String>(
-        'open',
-        page.toString(),
+        home ? 'home' : 'open',
+        home ? null : page.toString(),
       );
       if (raw == null || isClosed || request != _request) return;
+      if (raw == 'video') {
+        if (!sharing) await changeMode(false);
+        return;
+      }
+      if (const ['downloads', 'library', 'settings'].contains(raw)) {
+        if (!sharing) {
+          tab.value = const ['downloads', 'library', 'settings'].indexOf(raw);
+          if (tab.value == 1) await refreshLibrary();
+        }
+        return;
+      }
       final source = Uri.tryParse(raw);
       if (source == null ||
           source.scheme != 'https' ||
@@ -284,6 +322,7 @@ class DownloadController extends GetxController
         error.value = 'Unsupported media link.';
         return;
       }
+      tab.value = 0;
       await inspect(browserSource: source);
     } catch (e, stack) {
       if (!isClosed && request == _request) report(e, stack);
@@ -318,6 +357,7 @@ class DownloadController extends GetxController
     clipboard.value = null;
     final request = ++_request;
     final url = browserSource ?? UrlExtractor.firstHttpUrl(link.text);
+    fromBrowser = browserSource != null;
     browserFallback.value = false;
     error.value = '';
     notice.value = '';
@@ -442,7 +482,12 @@ class DownloadController extends GetxController
     busy.value = false;
   }
 
-  Future<void> enqueue(FormatChoice choice) async {
+  Future<void> enqueue(
+    FormatChoice choice, {
+    String? outputName,
+    String? outputTreeUri,
+  }) async {
+    if (busy.value && fromBrowser) return;
     final media = info.value!;
     busy.value = true;
     error.value = '';
@@ -459,6 +504,8 @@ class DownloadController extends GetxController
             thumbnailUrl: image,
             durationSec: duration,
             infoToken: media.infoToken,
+            outputName: outputName,
+            outputTreeUri: outputTreeUri,
             subtitleLangs: subtitles.toList(),
           ),
         );
@@ -533,6 +580,7 @@ class DownloadController extends GetxController
         return;
       }
       info.value = null;
+      fromBrowser = false;
       link.clear();
       if (sharing) {
         await api.showToast('Added to Straw');
