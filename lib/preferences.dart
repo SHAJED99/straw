@@ -327,12 +327,13 @@ class AboutSection extends GetView<DownloadController> {
     children: [
       ListTile(
         title: const Text('Share Straw'),
-        subtitle: const Text('Send the official Android download link'),
+        subtitle: const Text('Share the Android download page'),
         leading: const Icon(Icons.share_outlined),
         onTap: () => controller.guard(
           () => Diagnostics.channel.invokeMethod<void>(
             'shareApp',
-            'Get Straw for Android\n$website/releases/latest',
+            'Save videos to your gallery with Straw for Android. No ads.\n'
+            'https://shajed99.github.io/straw/',
           ),
         ),
       ),
