@@ -1,0 +1,17 @@
+# Privacy in Straw
+
+Straw keeps the download queue, settings, Library index and recent diagnostic events on your device. A task can include a source address, title, selected format, destination and cached media metadata. Saved files and subtitles can be visible to other apps with access to their destination. Clearing browser history does not remove them.
+
+## Network connections
+
+Browsing loads the sites you choose and their resources in Android System WebView. Searches go to Google. Media lookups and transfers contact the source and its media providers. For public HLS playlists the engine may reuse the observed browser user agent and the referring site's origin. Straw does not send browser login cookies or authorization headers to its download engine. Update checks and installation downloads contact GitHub. Automatic update preferences are in Settings.
+
+## Browser preview
+
+Normal tabs use first-party cookies, browser cache and local site storage. The browser remembers shortcuts, bookmarks, and up to 100 recent addresses with page titles. The browser-first preview also saves the addresses of open normal pages, including query parameters, to restore them on demand. Clearing history clears the saved session. Use the browser menu to clear history or site data separately. Clearing site data can sign you out.
+
+Private tabs use an isolated WebView profile on supported devices. They do not save history or page previews. Private tabs share a session until you close the last private tab. Private mode does not hide your network activity from sites or your network provider. Downloads remain in the queue, Library and destination folder.
+
+## Clipboard and diagnostics
+
+Clipboard detection is optional and runs when Straw opens or resumes. Recent error reports are stored locally. Review any report before sharing it. Avoid posting private links, account details or screenshots that contain personal information. You can clear reports under **Settings → Report a problem**.

@@ -1,6 +1,7 @@
 package io.github.shajed99.straw.pipeline
 
 import io.github.shajed99.straw.data.InfoCache
+import io.github.shajed99.straw.browser.PlaylistRequest
 import io.github.shajed99.straw.data.TaskEntity
 import io.github.shajed99.straw.errors.ErrorCode
 import io.github.shajed99.straw.errors.StrawError
@@ -11,9 +12,15 @@ import java.io.File
 class InfoFetcher(private val ytdlp: YtDlpRunner, private val cache: InfoCache) {
 
     /** Info for the format sheet, and the cache token of its raw JSON. Times out after 30 s (E99). */
-    suspend fun fetch(url: String, timeoutMs: Long = INFO_TIMEOUT_MS): Pair<YtInfo, String> {
-        val json = ytdlp.run(YtDlpArgs.info(url), timeoutMs)
+    internal suspend fun fetch(
+        url: String, timeoutMs: Long = INFO_TIMEOUT_MS,
+        browser: Boolean = false, durationSec: Long? = null,
+        playlist: PlaylistRequest? = null,
+    ): Pair<YtInfo, String> {
+        val options = if (browser) playlist?.optionsFor(url).orEmpty() else emptyList()
+        val json = ytdlp.run(options + YtDlpArgs.info(url), timeoutMs)
         val info = parse(json)
+        if (browser) BrowserIdentity.verify(url, durationSec, info)
         return info to cache.put(json)
     }
 
@@ -27,10 +34,16 @@ class InfoFetcher(private val ytdlp: YtDlpRunner, private val cache: InfoCache) 
 
     /** The task's info: the cached JSON if under 30 minutes old (D-07), else a fresh fetch. */
     suspend fun forTask(task: TaskEntity): Pair<YtInfo, File> {
+        // Browser saves always include the confirmed output name. Revalidate the
+        // selected media on cache hits and after a refresh (e.g. a delayed retry).
+        val browser = task.customName != null
         task.infoToken?.let { cache.get(it) }?.let { file ->
-            runCatching { parse(file.readText()) }.getOrNull()?.let { return it to file }
+            runCatching { parse(file.readText()) }.getOrNull()?.let {
+                if (browser) BrowserIdentity.verify(task.sourceUrl, task.durationSec, it)
+                return it to file
+            }
         }
-        val (info, token) = fetch(task.sourceUrl, TASK_INFO_TIMEOUT_MS)
+        val (info, token) = fetch(task.sourceUrl, TASK_INFO_TIMEOUT_MS, browser, task.durationSec)
         val file = cache.get(token) ?: throw StrawError(ErrorCode.E99, "info cache lost $token")
         return info to file
     }

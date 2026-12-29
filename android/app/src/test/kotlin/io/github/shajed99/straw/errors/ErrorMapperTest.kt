@@ -16,6 +16,8 @@ class ErrorMapperTest {
         mapOf(
             "ERROR: [youtube] BaW_jenozKc: This video is unavailable" to ErrorCode.E07,
             "ERROR: [generic] This video is DRM protected" to ErrorCode.E03,
+            "ERROR: [vimeo] 76979871: The web client only works when logged-in." to ErrorCode.E02,
+            "ERROR: [generic] Unable to download https://example.org/drm/test.mpd: HTTP Error 401: Unauthorized" to ErrorCode.E02,
             "ERROR: [youtube] x: This live event will begin in 3 hours." to ErrorCode.E11,
             "ERROR: [youtube] x: Sign in to confirm your age. This video may be inappropriate for some users." to ErrorCode.E08,
             "ERROR: [youtube] x: Private video. Sign in if you've been granted access to this video" to ErrorCode.E02,

@@ -230,6 +230,35 @@ object FormatResolver {
                 )
             }
 
+            // HLS masters may declare RESOLUTION and an external audio group
+            // without CODECS. Avoid treating the video rendition as muxed.
+            if (info.extractorKey == "Generic") {
+                for (v in atH.sortedByDescending { it.tbr ?: 0.0 }) {
+                    if (!isHls(v) || v.ext != "mp4" || v.manifestUrl.isNullOrBlank() ||
+                        v.vcodec != null || (v.acodec != null && v.acodec != "none")) continue
+                    val a = best(audio) {
+                        isHls(it) && it.manifestUrl == v.manifestUrl && it.url != v.url &&
+                            it.ext in setOf("mp4", "m4a") && (it.acodec == null || isAac(it.acodec))
+                    } ?: continue
+                    val videoSize = sizeOf(v, duration)
+                    val audioSize = sizeOf(a, duration)
+                    val total = sumOrNull(videoSize, audioSize)
+                    return@mapNotNull VideoCandidate(
+                        VideoOption(h.toLong(), total, "HLS", "MP4", true, false),
+                        DownloadPlan(
+                            parts = listOf(
+                                PartSpec(PartRole.VIDEO, v.formatId, v.ext, videoSize),
+                                PartSpec(PartRole.AUDIO, a.formatId, a.ext, audioSize),
+                            ),
+                            processing = Processing.Merge(Container.MP4, convertAudioToAac = false),
+                            outputExt = "mp4", outputMime = "video/mp4", kind = MediaKind.VIDEO,
+                            subtitleLangs = emptyList(), estimatedBytes = total, useAria2c = false,
+                            label = "${h}p · HLS · MP4",
+                        ),
+                    )
+                }
+            }
+
             // Fallback: any other progressive file at this height, saved as it is (D-05).
             atH.filter { isProgressive(it) && (!isHls(it) || (codecRank(it.vcodec) ?: 9) <= 1) }
                 .maxByOrNull { it.tbr ?: 0.0 }

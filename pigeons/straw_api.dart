@@ -199,6 +199,7 @@ class FolderPick {
 @HostApi()
 abstract class StrawHostApi {
   // Info (SRS-INF)
+  @async MediaInfo getBrowserInfo(String url, int? durationSec);
   @async MediaInfo getInfo(String url);                       // 30 s timeout → E99 'timeout'
   @async EntryPage getEntries(String url, int offset, int limit);
 

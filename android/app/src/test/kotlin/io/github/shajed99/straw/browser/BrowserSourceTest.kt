@@ -4,6 +4,40 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class BrowserSourceTest {
+    @Test fun publicPagesKeepOnlyTheVideoId() {
+        val expected = "https://www.youtube.com/watch?v=jNQXAC9IVRw"
+        for (url in listOf("https://m.youtube.com/watch?list=foo&v=jNQXAC9IVRw",
+            "https://youtu.be/jNQXAC9IVRw?t=3", "https://www.youtube.com/shorts/jNQXAC9IVRw")) {
+            assertEquals(expected, BrowserSource.videoPage(url)?.url)
+        }
+        assertEquals("https://vimeo.com/1234", BrowserSource.videoPage("https://player.vimeo.com/video/1234")?.url)
+        for (url in listOf("https://example.org/watch?v=jNQXAC9IVRw", "https://youtube.com/feed",
+            "https://vimeo.com/1234/private", "https://www.youtube.com/watch?v=bad", "$expected&v=jNQXAC9IVRw")) {
+            assertNull(BrowserSource.videoPage(url))
+        }
+    }
+
+    @Test fun numberedHlsVariantsStayWithTheirRoot() {
+        fun link(path: String) = BrowserSource.detect("https://cdn.example.org/$path")!!
+        val root = link("movie/main.m3u8")
+        val other = link("other/url_1/variant.m3u8")
+        val variants = listOf(link("movie/url_0/a.m3u8"), link("movie/url_8/b.m3u8"))
+        assertEquals(listOf(root, other), BrowserSource.choices(listOf(root, other) + variants))
+        assertEquals(4, BrowserSource.choices(listOf(root, link("movie/second.m3u8")) + variants).size)
+    }
+    @Test fun groupsOnlyClearHlsSiblings() {
+        fun source(path: String) = BrowserSource.detect("https://cdn.example.org/$path")!!
+        val main = source("one/210896.m3u8")
+        val tracks = listOf(source("one/audio_1.m3u8"), source("one/video_1080p.m3u8"))
+        val other = source("two/video_1080p.m3u8")
+        assertEquals(listOf(main, other), BrowserSource.choices(listOf(main, other) + tracks))
+        val nested = listOf(source("two/audio_1.m3u8"), other)
+        assertEquals(listOf(main), BrowserSource.choices(listOf(main) + nested))
+        assertEquals(3, BrowserSource.choices(nested + main).size)
+        assertEquals(tracks, BrowserSource.choices(tracks))
+        assertEquals(4, BrowserSource.choices(listOf(main, source("one/other.m3u8")) + tracks).size)
+    }
+
     @Test fun addressOrSearch() {
         assertEquals("https://example.org/a", BrowserSource.address(" example.org/a "))
         assertEquals("https://www.google.com/search?q=video+sample", BrowserSource.address("video sample"))

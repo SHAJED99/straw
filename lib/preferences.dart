@@ -168,7 +168,7 @@ class Preferences extends GetView<DownloadController> {
         SwitchListTile(
           title: const Text('Quick download'),
           subtitle: const Text(
-            'Skip the picker for single links when possible',
+            'Skip the picker for pasted single links when possible',
           ),
           value: s.quickDownload,
           onChanged: (v) => c.saveSettings(s.copyWith(quickDownload: v)),

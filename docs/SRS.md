@@ -127,7 +127,7 @@ Straw has no server of its own. Downloader traffic goes to the requested media s
 | ID | Requirement | Verification | Trace |
 | --- | --- | --- | --- |
 | SRS-UI-01 | The system shall follow Material 3 and support light, dark and system themes. | D | FR-14 |
-| SRS-UI-02 | Video Download mode shall provide Downloads (Home), Library and Settings. The share sheet and player open above it. Browser navigation follows SRS-BRW-02. | D | PRD Screens |
+| SRS-UI-02 | Downloads shall provide Active, Completed and Add link. The browser menu shall provide Settings. The share sheet and player open above it. Browser navigation follows SRS-BRW-02. | D | PRD Screens |
 | SRS-UI-03 | All interactive elements shall have a touch target of at least 48 × 48 dp and a TalkBack label. | I, T | BRD NFR Accessibility |
 | SRS-UI-04 | All screens shall stay usable, with no clipped or overlapping text, at system font scale 200%. | D | BRD NFR Accessibility |
 | SRS-UI-05 | All user-visible strings shall come from one English localisation file (ARB), not be written in code, so wording is kept in one place. | I | — |
@@ -356,7 +356,7 @@ Task states and allowed transitions are those in the PRD state diagram.
 
 | ID | Requirement | Pri. | Ver. |
 | --- | --- | --- | --- |
-| SRS-ERR-01 | The native layer shall map every engine and system failure to exactly one code: E01–E11 as defined in the PRD, or E99. | Must | T |
+| SRS-ERR-01 | The native layer shall map every engine and system failure to exactly one code: E01–E12 as defined in the PRD, or E99. | Must | T |
 | SRS-ERR-02 | Each error shall show the PRD message and actions for its code, and **Copy error log**. | Must | D |
 | SRS-ERR-03 | The error log shall contain app version, engine version, Android version, device model, ABI, error code, the failing URL's domain and the raw error text, cut to 20 KB. It shall not contain full URLs of other tasks. | Must | T |
 | SRS-ERR-04 | **Report a problem** shall open the GitHub new-issue URL with the title and body pre-filled with the error log fields except the domain; nothing shall be sent without the user submitting the issue in the browser. | Should | D |
@@ -374,11 +374,11 @@ Private folder with PIN (FR-17) is a Could item; its requirements will be added 
 
 ### 4.16 Browser prerelease (FR-20)
 
-These requirements apply to v0.3.0 prerelease builds. The earlier SRS-INP-10 describes the v0.2.0 viewer. The two-mode design keeps the stable downloader home intact.
+These requirements apply to the browser-first development preview. Stable distribution is unchanged.
 
 | ID | Observable requirement | Check |
 | --- | --- | --- |
-| SRS-BRW-01 | Settings shall persist the selected mode across restarts. Switching shall preserve tasks, files and preferences. External shares shall preserve the mode. | B01 |
+| SRS-BRW-01 | The launcher shall open browser home. Download notifications shall open the queue or the completed file. Share shall open the picker. Back from Downloads shall restore the browser. Only normal tab addresses may persist. | B01 |
 | SRS-BRW-02 | Browser shall support search, HTTPS addresses, favorites, navigation, tab previews, bookmarks, history controls, desktop view and find on page. | B02 |
 | SRS-BRW-03 | Long press, the player download control and the media toolbar shall open a common save flow. Detection shall be scoped to the active tab and document. | B03, B04 |
 | SRS-BRW-04 | The user shall confirm a format, valid filename and destination before enqueue. Cancellation creates no task. Repeated confirmation creates at most one. | B05 |
@@ -462,7 +462,7 @@ All data is stored on the device. Nothing is synced. Each kind of data has one o
 | FR-17 Private folder | Deferred (4.15) |
 | FR-18 Languages | Removed; Straw is English only |
 | FR-19 App update | SRS-UPD-01–12, SRS-REL-01–05 |
-| FR-20 Two app modes | SRS-BRW-01 through SRS-BRW-07, SRS-REL-05 |
+| FR-20 Browser and Downloads | SRS-BRW-01 through SRS-BRW-07, SRS-REL-05 |
 | BRD legal and compliance | SRS-ONB-01, 02, C-03–C-06, SRS-NFR-16 |
 | BRD privacy and security | SRS-COM-01–04, SRS-PERM-01, SRS-NFR-08–10 |
 

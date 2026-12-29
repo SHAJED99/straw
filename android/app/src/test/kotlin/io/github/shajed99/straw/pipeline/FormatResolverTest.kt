@@ -27,6 +27,22 @@ class FormatResolverTest {
         YtInfo(id = "x", title = "T", duration = duration, extractorKey = extractor, formats = f.toList())
 
     private val video = FormatChoice(MediaKind.VIDEO)
+
+    @Test fun hlsWithoutCodecNamesPairsOnlySiblingAudio() {
+        val master = "https://example.org/master.m3u8"
+        val v = YtFormat("3139", "mp4", height = 1080, protocol = "m3u8_native",
+            manifestUrl = master, url = "https://example.org/video.m3u8", tbr = 3139.174)
+        val a = YtFormat("audio0-Audio_1", "mp4", vcodec = "none", protocol = "m3u8_native",
+            manifestUrl = master, url = "https://example.org/audio.m3u8")
+        val stream = info(a, v, duration = 3577.0, extractor = "Generic")
+        assertEquals(1080L, FormatResolver.videoOptions(stream, false).single().height)
+        val plan = FormatResolver.plan(stream, video, emptyList(), false)
+        assertEquals(listOf("3139", "audio0-Audio_1"), plan.parts.map { it.formatId })
+        assertEquals(Processing.Merge(Container.MP4, false), plan.processing)
+        for (wrong in listOf(a.copy(manifestUrl = "https://other.org/other.m3u8"), a.copy(hasDrm = true))) {
+            assertTrue(FormatResolver.videoOptions(stream.copy(formats = listOf(v, wrong)), false).isEmpty())
+        }
+    }
     private fun video(max: Int) = FormatChoice(MediaKind.VIDEO, maxHeight = max.toLong())
     private val m4a = FormatChoice(MediaKind.AUDIO, audioFormat = AudioFormat.M4A)
     private val mp3 = FormatChoice(MediaKind.AUDIO, audioFormat = AudioFormat.MP3)

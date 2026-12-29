@@ -1,32 +1,37 @@
 # Straw progress
 
-Last updated: 2026-12-28
+Last updated: 2026-12-29
 
 ## Current work: v0.3.0 prerelease only
 
-**Stable** [v0.1.4](https://github.com/SHAJED99/straw/releases/tag/v0.1.4) on `stable/0.1` remains the default Android download. **Experimental** [v0.2.0](https://github.com/SHAJED99/straw/releases/tag/v0.2.0) has the page viewer. The two-mode browser is built on `main` for prerelease testing only.
+**Stable** [v0.1.4](https://github.com/SHAJED99/straw/releases/tag/v0.1.4) on `stable/0.1` remains the default Android download. **Experimental** [v0.2.0](https://github.com/SHAJED99/straw/releases/tag/v0.2.0) has the page viewer. The browser-first preview is built on `main` for prerelease testing only.
 
 ### Decisions and evidence
 
-- [x] Agree on two remembered modes, **Video Download** and **Browser**, sharing a queue and Library. See [product flow](PRD.md#two-modes-fr-20-prerelease-only), [requirements](SRS.md#416-browser-prerelease-fr-20) and [design](SDD.md#browser-mode-design-fr-20).
+- Local Straw Preview on the Redmi now keeps the quality and save sheet over the current page. The MDN MP4 returned to its tab after duplicate confirmation and matched the reference SHA-256. YouTube returned two video qualities and the HLS.js demo returned five. These were metadata checks only. The installed Vimeo extractor required login.
+- On the previous local preview, Android indexed the Atlantic.bz file at 1920×1080, 3,577,699 ms and 1,306,109,854 bytes. The earlier E12 mismatch was resolved using public WebView request details. Full playback and delayed retries remain unverified.
+
+- [x] Replace the original two-mode plan with [browser-first navigation](PRD.md#browser-and-downloads-fr-20-prerelease-only). The published v0.3.0 retains its original switch.
 - [x] Inspect Aloha 5.8.1 on Redmi 10 2022 (Android 13). After playback started, a long press on the MDN flower video offered **Download video**. The player download icon opened the same name and location form. Cancelled before saving. This verifies the reference interaction only.
 - [x] Reproduce the web storage error in Straw Preview and confirm the page loads after enabling DOM storage locally. A detected source does not prove a successful transfer.
 
 ### Implementation and verification
 
-- [x] **1. Modes** Add Settings > App mode. Default to Video Download on clean install and upgrade. Restore the selected home after restart. Preserve active transfers and the shared Library. Keep Android Share working in both modes.
+- [x] **1. Navigation** Open browser home from the launcher and the queue from download notifications. Keep the share sheet and completed-file actions separate.
 - [x] **2. Browsing** Build the start page, search/address field, favorites, back/forward, home, reload, downloads, menu and tab switcher. Keep pages open while reviewing download options.
 - [x] **3. Media** Review the local web storage fix. Track video sources per tab and page. Connect long press, full-screen download and the media toolbar to one picker.
 - [x] **4. Save** Show available formats, quality and size when known. Support rename and destination selection.
 - [x] **5. Privacy and tools** Add isolated private tabs, clearable history, bookmarks, desktop view, find on page and popup controls. Test storage separation before labelling a tab private.
-- [x] **6. Test suites** Analysis clean. 54 Flutter, 103 JVM and 37 Redmi device tests passed, including queue migration and private WebView storage.
-- [ ] Finish the remaining [device checks](BROWSER-QA.md), including multiple videos, overlays, alternate storage providers and adaptive streams.
-- [ ] **7. Prerelease** The browser workflow now requires manual dispatch on a tag and uses explicit prerelease flags. Publish v0.3.0 as a GitHub prerelease only. Verify signatures, checksums, stable update checks and the public download link.
+- [x] **6. Test suites** Analysis clean. 57 Flutter, 113 JVM and 39 Redmi device tests passed, including selection through an overlay on a two-video page.
+- [ ] Finish the remaining [device checks](BROWSER-QA.md), including alternate storage writes, interrupted adaptive transfers and a full DASH save.
+- [x] **7. Prerelease** Verified the published v0.3.0 prerelease, all four APK checksums and signatures, and stable API, redirect and website links to v0.1.4. The stable in-app check remains a separate device test.
+- [x] **Local browser preview, December 29** Installed editable shortcuts, inline search, tab previews, swipe navigation, bottom tools and a unified save sheet on the Redmi. This redesign is unpublished.
 
 ### Follow-up browser candidates
 
-- [ ] Evaluate swipe-to-switch tabs, per-site ad and tracker controls, QR input, translation and reader mode.
-- [ ] Evaluate picture-in-picture, playback speed, subtitle selection and volume/brightness gestures in the web player. Track locked files separately under FR-17.
+- [x] Implement swipe-to-switch tabs and playback speed for accessible web players.
+- [ ] Evaluate per-site ad and tracker controls, QR input, translation and reader mode.
+- [ ] Evaluate picture-in-picture, subtitle selection and volume/brightness gestures in the web player. Track locked files separately under FR-17.
 
 ### Existing downloader work
 

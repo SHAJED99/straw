@@ -55,6 +55,8 @@ data class YtFormat(
     val tbr: Double? = null,
     val abr: Double? = null,
     val protocol: String? = null,
+    @SerialName("manifest_url") val manifestUrl: String? = null,
+    val url: String? = null,
     @SerialName("has_drm") val hasDrm: Boolean? = null,
     @SerialName("audio_channels") val audioChannels: Int? = null,
     /** yt-dlp gives the original audio track a higher value (YouTube: 10 for original, -1 for dubs). */

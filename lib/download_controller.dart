@@ -8,6 +8,7 @@ import 'package:get/get.dart' hide Value;
 import 'package:material_ui/material_ui.dart';
 import 'core/choice_key.dart';
 import 'core/error_code.dart';
+import 'core/format_labels.dart';
 import 'core/error_log.dart';
 import 'app_updates.dart';
 import 'data/models/library_models.dart';
@@ -37,8 +38,10 @@ class DownloadController extends GetxController
   final bool sharing;
   final link = TextEditingController();
   static const browserChannel = MethodChannel('straw/browser');
-  static const _modeKey = 'appMode';
-  final browserMode = false.obs;
+  final adding = false.obs;
+  final linkFocus = FocusNode();
+  int _activeCount = 0;
+  String? _pendingLaunch;
   bool fromBrowser = false;
   final browserFallback = false.obs;
   final browsing = false.obs;
@@ -74,9 +77,6 @@ class DownloadController extends GetxController
       settings.value = SettingsCodec.decode({
         for (final r in rows) r.key: r.value,
       });
-      browserMode.value = rows.any(
-        (r) => r.key == _modeKey && r.value == 'browser',
-      );
       loaded.value = true;
       if (settings.value!.acceptedNoticeVersion >= 1) await start();
     });
@@ -106,11 +106,8 @@ class DownloadController extends GetxController
       refreshTasks();
       guard(() async {
         final uri = await api.takeLaunchUri();
-        if (uri != null) {
-          onLaunchUri(uri);
-        } else if (browserMode.value && !isClosed) {
-          await openBrowser(home: true);
-        }
+        if (!isClosed) onLaunchUri(_pendingLaunch ?? uri ?? 'browser');
+        _pendingLaunch = null;
       });
       updates.check(auto: current.appUpdateAutoCheck);
       guard(checkClipboard);
@@ -185,6 +182,7 @@ class DownloadController extends GetxController
     _library?.cancel();
     updates.client.close();
     db.close();
+    linkFocus.dispose();
     link.dispose();
     super.onClose();
   }
@@ -199,10 +197,44 @@ class DownloadController extends GetxController
     inspect();
   }
 
+  void addLink() {
+    tab.value = 0;
+    if (busy.value) return;
+    info.value = null;
+    error.value = '';
+    notice.value = '';
+    adding.value = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!isClosed && adding.value) linkFocus.requestFocus();
+    });
+  }
+
   @override
   void onLaunchUri(String contentUri) {
-    if (!accepted.value || sharing) return;
+    if (sharing || isClosed) return;
+    if (!accepted.value) {
+      _pendingLaunch = contentUri;
+      return;
+    }
+    if (contentUri == 'browser' || contentUri.startsWith('https://')) {
+      unawaited(
+        openBrowser(
+          home: contentUri == 'browser',
+          launcher: contentUri == 'browser',
+          externalPage: Uri.tryParse(contentUri),
+        ),
+      );
+      return;
+    }
+    if (contentUri == 'add') return addLink();
+    if (contentUri == 'downloads' || contentUri == 'invalid') {
+      tab.value = 0;
+      adding.value = false;
+      if (contentUri == 'invalid') error.value = 'Use a public HTTPS address.';
+      return;
+    }
     tab.value = 1;
+    if (contentUri == 'completed') return;
     guard(() async {
       await refreshTasks();
       final store = db;
@@ -262,6 +294,20 @@ class DownloadController extends GetxController
           await api.ackImported(done.map((t) => t.taskId).toList());
         }
         tasks.assignAll(rows.where((t) => t.status != TaskStatus.completed));
+        final count = tasks
+            .where(
+              (t) => const {
+                TaskStatus.queued,
+                TaskStatus.downloading,
+                TaskStatus.processing,
+                TaskStatus.waitingForNetwork,
+              }.contains(t.status),
+            )
+            .length;
+        if (count != _activeCount) {
+          _activeCount = count;
+          await browserChannel.invokeMethod<void>('count', count);
+        }
       } while (_again && !isClosed);
     } catch (e, stack) {
       report(e, stack);
@@ -271,50 +317,128 @@ class DownloadController extends GetxController
     }
   }
 
-  Future<void> changeMode(bool browser) => guard(() async {
-    if (sharing || busy.value) return;
-    await db
-        .into(db.settingsEntries)
-        .insertOnConflictUpdate(
-          SettingsEntry(key: _modeKey, value: browser ? 'browser' : 'video'),
-        );
-    browserMode.value = browser;
-    tab.value = 0;
-    if (browser) {
-      await openBrowser(home: true);
-    } else {
-      await browserChannel.invokeMethod<void>('dispose');
-    }
-  });
-
-  Future<void> openBrowser({bool home = false}) async {
+  Future<void> openBrowser({
+    bool home = false,
+    bool launcher = false,
+    Uri? externalPage,
+  }) async {
     if (!accepted.value || busy.value || browsing.value) return;
-    final page = UrlExtractor.firstHttpUrl(link.text);
+    linkFocus.unfocus();
+    final page = externalPage ?? UrlExtractor.firstHttpUrl(link.text);
     if (!home &&
         (page == null || page.scheme != 'https' || page.userInfo.isNotEmpty)) {
       error.value = 'Paste a public HTTPS page to open in Straw Browser.';
       return;
     }
-    final request = _request;
+    var request = _request;
     browsing.value = true;
+    bool pending = false;
+    void clearLookup() {
+      if (!pending || isClosed || request != _request) return;
+      pending = false;
+      request = ++_request;
+      info.value = null;
+      busy.value = false;
+      fromBrowser = false;
+      error.value = '';
+      notice.value = '';
+      browserFallback.value = false;
+    }
+
+    if (!sharing) {
+      browserChannel.setMethodCallHandler((call) async {
+        if (isClosed || request != _request) return null;
+        if (call.method == 'cancelLookup') {
+          clearLookup();
+          return null;
+        }
+        if (call.method != 'lookup') throw MissingPluginException();
+        final args = call.arguments as Map;
+        final uri = Uri.tryParse(args['url'] as String);
+        if (uri == null ||
+            uri.scheme != 'https' ||
+            uri.userInfo.isNotEmpty ||
+            uri.host.isEmpty) {
+          return null;
+        }
+        pending = true;
+        final future = inspect(
+          browserSource: uri,
+          playerSeconds: args['duration'] as int?,
+        );
+        final lookup = request = _request;
+        await future;
+        if (isClosed || lookup != _request || !pending) return null;
+        final media = info.value;
+        if (media == null) {
+          return {'error': error.isNotEmpty ? error.value : notice.value};
+        }
+        return {
+          'title': media.title,
+          'duration': media.durationSec,
+          'videoCount': media.videoOptions.length,
+          'labels': browserFormats(media).map((e) => e.$1).toList(),
+          'videoFolder':
+              settings.value?.videoFolder?.displayName ?? 'Movies/Straw',
+          'audioFolder':
+              settings.value?.audioFolder?.displayName ?? 'Music/Straw',
+          'subtitles': [
+            for (final s in media.subtitles) [s.lang, s.name],
+          ],
+          'selected': subtitles.toList(),
+        };
+      });
+    }
+    var resume = false;
     try {
-      final raw = await browserChannel.invokeMethod<String>(
+      final raw = await browserChannel.invokeMethod<Object>(
         home ? 'home' : 'open',
-        home ? null : page.toString(),
+        home ? launcher : page.toString(),
       );
       if (raw == null || isClosed || request != _request) return;
-      if (raw == 'video') {
-        if (!sharing) await changeMode(false);
+      if (pending && raw is Map && raw['choice'] is int) {
+        final media = info.value;
+        if (media == null || raw['url'] != media.sourceUrl) return;
+        final options = browserFormats(media);
+        final index = raw['choice'] as int;
+        if (index < 0 || index >= options.length || busy.value) return;
+        pending = false;
+        tab.value = 0;
+        subtitles.assignAll((raw['selected'] as List).cast<String>());
+        await enqueue(
+          options[index].$2,
+          outputName: raw['name'] as String,
+          outputTreeUri: raw['folder'] as String?,
+        );
+        if (!isClosed && error.isEmpty && request == _request) {
+          if (info.value == null) await api.showToast('Added to downloads');
+          info.value = null;
+          fromBrowser = false;
+          resume = true;
+        }
         return;
       }
-      if (const ['downloads', 'library', 'settings'].contains(raw)) {
+      clearLookup();
+      if (raw is Map && raw['route'] is String) {
+        onLaunchUri(raw['route'] as String);
+        return;
+      }
+      if (raw == 'add') {
+        addLink();
+        return;
+      }
+      if (raw is String &&
+          const ['downloads', 'library', 'settings'].contains(raw)) {
         if (!sharing) {
           tab.value = const ['downloads', 'library', 'settings'].indexOf(raw);
+          adding.value = false;
           if (tab.value == 1) await refreshLibrary();
         }
         return;
       }
-      final source = Uri.tryParse(raw);
+      final selectedUrl = raw is Map ? raw['url'] : null;
+      final duration = raw is Map ? raw['duration'] : null;
+      final source = selectedUrl is String ? Uri.tryParse(selectedUrl) : null;
       if (source == null ||
           source.scheme != 'https' ||
           source.host.isEmpty ||
@@ -323,11 +447,17 @@ class DownloadController extends GetxController
         return;
       }
       tab.value = 0;
-      await inspect(browserSource: source);
+      await inspect(
+        browserSource: source,
+        playerSeconds: duration is int ? duration : null,
+      );
     } catch (e, stack) {
       if (!isClosed && request == _request) report(e, stack);
     } finally {
+      if (!sharing) browserChannel.setMethodCallHandler(null);
+      clearLookup();
       if (!isClosed) browsing.value = false;
+      if (resume && !isClosed) unawaited(openBrowser(home: true));
     }
   }
 
@@ -351,7 +481,7 @@ class DownloadController extends GetxController
     return null;
   }
 
-  Future<void> inspect({Uri? browserSource}) async {
+  Future<void> inspect({Uri? browserSource, int? playerSeconds}) async {
     if (!accepted.value) return;
     lastFailure = null;
     clipboard.value = null;
@@ -378,7 +508,9 @@ class DownloadController extends GetxController
         return;
       }
       if (request != _request) return;
-      final media = await api.getInfo(url.toString());
+      final media = browserSource == null
+          ? await api.getInfo(url.toString())
+          : await api.getBrowserInfo(url.toString(), playerSeconds);
       if (request != _request) return;
       if (media.hasDrm) {
         error.value = 'This video is copy-protected.';
@@ -403,6 +535,8 @@ class DownloadController extends GetxController
         media.videoOptions.single.estimatedBytes ??= await _directSize(url);
         if (request != _request) return;
       }
+      // A verified direct file may omit duration. Keep the player's value for retries.
+      if (browserSource != null) media.durationSec ??= playerSeconds;
       playlistChoice.value = settings.value!.defaultChoice;
       entries.assignAll(media.entries);
       if (!media.isChannel) {
@@ -423,7 +557,8 @@ class DownloadController extends GetxController
           break;
         }
       }
-      if (browserSource == null &&
+      if (!sharing &&
+          browserSource == null &&
           prefs.quickDownload &&
           media.kind == InfoKind.single) {
         final choice = prefs.defaultChoice;
@@ -436,6 +571,11 @@ class DownloadController extends GetxController
     } catch (e, stack) {
       if (request != _request) return;
       lastFailure = e is PlatformException ? e : null;
+      if (lastFailure?.code == 'E12') {
+        error.value = failureReason('E12');
+        Diagnostics.record('Lookup', 'E12: browser source mismatch');
+        return;
+      }
       final category = Diagnostics.classify(e.toString());
       browserFallback.value =
           url.scheme == 'https' &&
@@ -580,6 +720,7 @@ class DownloadController extends GetxController
         return;
       }
       info.value = null;
+      adding.value = false;
       fromBrowser = false;
       link.clear();
       if (sharing) {

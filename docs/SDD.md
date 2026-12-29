@@ -25,7 +25,7 @@ This SDD describes **how** Straw is built: the modules, classes, functions, thei
 | Sizes | Bytes, named `…Bytes`. |
 | Speeds | Bytes per second, `speedBps`. |
 | Percent | `double` 0.0–100.0. |
-| Errors | One of the codes E01–E11, E99 (PRD Error messages). |
+| Errors | One of the codes E01–E12, E99 (PRD Error messages). |
 | Package | Kotlin package `<pkg>` = `io.github.shajed99.straw`. The application id is the same and can never change after the first release. `<pkg path>` = `io/github/shajed99/straw`. |
 | Repo constant | `STRAW_REPO` = `SHAJED99/straw`, passed at build time with `--dart-define` and as a Gradle property. |
 
@@ -101,12 +101,21 @@ Each piece of data has exactly one owner. Others read it only through the owner'
 
 ### Browser mode design (FR-20)
 
-In v0.3.0 an activity-owned Android dialog keeps up to twelve tabs in memory. Leaving for Downloads dismisses the window and pauses playback. The browser button reopens it. Tabs do not survive process death.
+In the local preview, the four-action toolbar supports swiping between tabs in the same group. The home screen uses local shortcuts and a bounded page-title index cleared with history. Normal tab previews stay in memory. Private tabs show a shield. Fullscreen tools time out unless touch exploration is active.
 
-- **Flutter** stores an app-mode preference with a backward-compatible Video Download default. Store appMode in settingsEntries and launch the selected home after onboarding. Keep a single DownloadController, queue and Library. Incoming Android shares use the existing sheet regardless of mode.
+Touch-down and long press use the same media probe. It converts the press to the owning frame's coordinates before checking video rectangles. Presses outside video targets retain the normal web interaction.
+
+An activity-owned Android dialog keeps up to twelve tabs. Downloads hides the window and pauses playback. Back reopens it. Normal page addresses are stored locally for lazy restoration after process death. Private tabs and page snapshots remain in memory only.
+
+- **Routing** uses MainActivity launch actions for browser home, public HTTPS navigation, Downloads, Add link and completed files. BridgeActivity routes warm intents through the visible dialog or the existing Flutter callback. Cold launches consume the pending route after onboarding. Android shares use a separate sheet. The previous appMode preference is ignored.
 - **Android** owns WebView navigation and full-screen lifecycle. Track a tab ID and document generation with each candidate. Invalidate candidates on navigation and ignore callbacks from stale pages. Pause inactive players and release closed views.
-- **Selection** maps a long press to a media element where accessible. Otherwise offer the current page's candidates. Use the same picker for toolbar and player requests. Validate HTTPS sources again at the bridge. Never expose a general JavaScript interface, export cookies or pass authorization headers.
+- **Selection** maps a long press to the player and captures its duration when available. Group likely HLS renditions under their master playlist. If a press cannot identify a single stream from network requests, show a warning. Never expose a general JavaScript interface, export cookies or pass authorization headers.
+- **Verification** uses `getBrowserInfo(url, durationSec)` to compare the source, extractor, manifest or file URL and available duration before caching or displaying formats. Reject mismatches with E12. Repeat verification on cached and refreshed metadata for browser saves.
+- **Public HLS** can use the observed browser user agent and the page origin from Origin and Referer on the selected playlist request. Discard paths, query strings and unrelated headers. Skip this handoff in private tabs and on requests carrying cookies or authorization. The engine includes these public headers in its normal format cache. An expired lookup may require reopening the page. For generic MP4 variants without codec names, pair a height-bearing video with a separate audio rendition from the same manifest. Android reads the actual track formats during the merge.
 - **Save** use the existing bridge to support review and return to the originating tab. Route the selected source through format lookup. Carry the edited filename and chosen destination as per-task values through retries, without changing global defaults. Validate names and storage access before enqueue.
+- **In-tab review** uses a native bottom sheet over the paused page. The browser requests labels from Flutter over the browser channel. A cancelled lookup invalidates its request number. Confirmation returns the selected index and source for validation against the retained metadata. Duplicate and permission prompts use the shared queue flow before reopening the same tab. Share-sheet launches retain the Flutter picker.
+- **Page extractors** accept canonical YouTube and Vimeo video IDs only. Compare the extractor, ID, available URL and duration. Keep DRM and live checks. The download engine never receives login cookies.
+- **Browsing data** enables first-party cookies and default caching in normal tabs. The menu can clear site data separately from history. Private tabs use an isolated profile with cookies disabled and no cache. Block automatic popups. A user-requested new window opens a tab in the same browsing mode.
 - **Isolation** enable DOM storage for compatible sites. Separate normal and private WebView storage and prevent private tab previews or URLs entering durable browser history and diagnostics. Check isolation on supported Android versions before enabling private tabs. A saved download retains the task data required for retry and normal Library records.
 - **Release** the development workflow runs manually on a version tag with prerelease enabled and latest disabled. Verify both stable discovery paths in [B09](BROWSER-QA.md).
 
@@ -478,7 +487,7 @@ abstract class StrawEventApi {
 }
 ```
 
-**Errors.** Every host method either returns or throws `FlutterError(code, message, details)` where `code` is `'E01'`–`'E11'` or `'E99'`, `message` is a short English reason for logs and `details` is the raw engine text (max 20 KB). Dart's `StrawNative` turns it into `StrawException` (6.2). No other exception reaches Dart (SRS-IF-07).
+**Errors.** Every host method either returns or throws `FlutterError(code, message, details)` where `code` is `'E01'`–`'E12'` or `'E99'`, `message` is a short English reason for logs and `details` is the raw engine text (max 20 KB). Dart's `StrawNative` turns it into `StrawException` (6.2). No other exception reaches Dart (SRS-IF-07).
 
 **Event rules.** At most one progress event per task every 500 ms; every status change is sent at once (SRS-IF-08). Each engine that listens gets every event.
 
@@ -1771,7 +1780,7 @@ object PendingCleanup {
 ### 7.7 Errors
 
 ```kotlin
-enum class ErrorCode { E01, E02, E03, E04, E05, E06, E07, E08, E09, E10, E11, E99 }
+enum class ErrorCode { E01, E02, E03, E04, E05, E06, E07, E08, E09, E10, E11, E12, E99 }
 data class StrawError(val code: ErrorCode, val message: String, val raw: String? = null,
                       val requiredBytes: Long? = null) : Exception(message)
 

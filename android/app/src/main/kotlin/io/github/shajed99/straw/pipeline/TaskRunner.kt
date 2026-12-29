@@ -74,7 +74,8 @@ class TaskRunner(
         val choice = FormatChoice(task.kind, task.maxHeight?.toLong(), task.audioFormat)
         val langs = task.subtitleLangs.split(',').filter { it.isNotBlank() }
         val plan = FormatResolver.plan(ytInfo, choice, langs, av1InMp4())
-        repo.setPlan(id, plan, ytInfo.title, ytInfo.thumbnail, ytInfo.duration?.toLong(), infoJson.nameWithoutExtension)
+        val resolvedTitle = if (task.customName != null) task.title ?: ytInfo.title else ytInfo.title
+        repo.setPlan(id, plan, resolvedTitle, ytInfo.thumbnail, ytInfo.duration?.toLong(), infoJson.nameWithoutExtension)
         Log.i(TAG, "task $id: ${plan.label}, parts ${plan.parts.joinToString { "${it.role.stem}=${it.formatId}" }}")
 
         SpaceChecker.check(plan, workDir, null)

@@ -19,11 +19,12 @@ object ErrorMapper {
 
     /** First matching rule wins. Input is lower-cased stderr without WARNING lines. */
     private val rules = listOf(
-        Rule(ErrorCode.E03, any("drm")),
+        Rule(ErrorCode.E03, any("drm protected", "drm-protected", "protected by drm", "has drm", "with drm", "is drm", "requires drm")),
         Rule(ErrorCode.E11, any("this live event will begin", "is live", "premieres in")),
         Rule(ErrorCode.E08, any("sign in to confirm your age", "age-restricted", "inappropriate for some users")),
         Rule(ErrorCode.E02) { s ->
-            any("private video", "login required", "sign in to view", "members-only", "requires authentication")(s) ||
+            any("private video", "login required", "sign in to view", "members-only", "requires authentication",
+                "only works when logged-in", "only works when logged in", "http error 401: unauthorized")(s) ||
                 ("this content isn't available" in s && "login" in s)
         },
         Rule(ErrorCode.E04, any("not available in your country", "made this video available in your country", "geo restricted", "geo-restricted", "blocked it in your country")),

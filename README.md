@@ -10,7 +10,13 @@ Share [Straw for Android](https://shajed99.github.io/straw/) for a preview with 
 
 [v0.1.4](https://github.com/SHAJED99/straw/releases/tag/v0.1.4) is the stable downloader. [v0.3.0](https://github.com/SHAJED99/straw/releases/tag/v0.3.0) is an optional prerelease. Stable update checks skip prereleases. The signed prerelease upgrades an existing stable installation. Android normally blocks installing older versions over it.
 
-## Using the v0.3.0 prerelease
+## Browser-first development preview
+
+The current source opens the browser after onboarding. The toolbar offers Back, Forward, Menu and Tabs. Use **Menu > Downloads > Active** for the queue, **Completed** for saved media and **Add link** to paste a URL. Back returns to the page. Normal page addresses are restored locally and load on selection. Private tabs are excluded.
+
+Progress, failure and pause notifications open Downloads. A completed notification opens the saved file. Long-press the launcher icon for **Quick download** on supported launchers. Sharing a link opens the quality picker. Public HTTPS links opened with Straw go to the browser.
+
+## Using the published v0.3.0 prerelease
 
 1. Open **Settings > App mode > Browser**. The default is **Video Download**. Straw remembers your choice.
 2. Enter a public HTTPS address or search with Google. Start a video and hold it, tap **Sources**, or use **Download** in full screen.
@@ -35,6 +41,8 @@ flutter run
 ```
 
 ## Documents
+
+See the [privacy policy](docs/PRIVACY.md), [contribution guide](docs/CONTRIBUTING.md) and [browser test results](docs/BROWSER-QA.md).
 
 Requirements and design are in [docs/](docs/): [BRD](docs/BRD.md), [PRD](docs/PRD.md), [SRS](docs/SRS.md), [SDD](docs/SDD.md).
 

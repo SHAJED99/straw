@@ -1402,6 +1402,7 @@ val StrawApiPigeonMethodCodec = StandardMethodCodec(StrawApiPigeonCodec())
 
 /** Generated interface from Pigeon that represents a handler of messages from Flutter. */
 interface StrawHostApi {
+  fun getBrowserInfo(url: String, durationSec: Long?, callback: (Result<MediaInfo>) -> Unit)
   fun getInfo(url: String, callback: (Result<MediaInfo>) -> Unit)
   fun getEntries(url: String, offset: Long, limit: Long, callback: (Result<EntryPage>) -> Unit)
   fun enqueue(requests: List<EnqueueRequest>, callback: (Result<List<Long>>) -> Unit)
@@ -1447,6 +1448,27 @@ interface StrawHostApi {
     @JvmOverloads
     fun setUp(binaryMessenger: BinaryMessenger, api: StrawHostApi?, messageChannelSuffix: String = "") {
       val separatedMessageChannelSuffix = if (messageChannelSuffix.isNotEmpty()) ".$messageChannelSuffix" else ""
+      run {
+        val channel = BasicMessageChannel<Any?>(binaryMessenger, "dev.flutter.pigeon.straw.StrawHostApi.getBrowserInfo$separatedMessageChannelSuffix", codec)
+        if (api != null) {
+          channel.setMessageHandler { message, reply ->
+            val args = message as List<Any?>
+            val urlArg = args[0] as String
+            val durationSecArg = args[1] as Long?
+            api.getBrowserInfo(urlArg, durationSecArg) { result: Result<MediaInfo> ->
+              val error = result.exceptionOrNull()
+              if (error != null) {
+                reply.reply(StrawApiPigeonUtils.wrapError(error))
+              } else {
+                val data = result.getOrNull()
+                reply.reply(StrawApiPigeonUtils.wrapResult(data))
+              }
+            }
+          }
+        } else {
+          channel.setMessageHandler(null)
+        }
+      }
       run {
         val channel = BasicMessageChannel<Any?>(binaryMessenger, "dev.flutter.pigeon.straw.StrawHostApi.getInfo$separatedMessageChannelSuffix", codec)
         if (api != null) {

@@ -122,145 +122,97 @@ class Home extends GetView<DownloadController> {
       );
     }
     return Obx(
-      () => Scaffold(
-        appBar: AppBar(
-          actions: [
-            if (c.browserMode.value)
-              TextButton.icon(
-                onPressed: c.busy.value || c.browsing.value
-                    ? null
-                    : () => c.openBrowser(home: true),
-                icon: const Icon(Icons.language),
-                label: const Text('Browser'),
-              ),
-          ],
-          title: Row(
-            children: [
-              Image.asset(
-                'assets/branding/straw.png',
-                width: 32,
-                height: 32,
-                excludeFromSemantics: true,
-              ),
-              const SizedBox(width: 10),
-              const Text(
-                'Straw',
-                style: TextStyle(fontWeight: FontWeight.w800),
-              ),
+      () => PopScope(
+        canPop: c.browsing.value,
+        onPopInvokedWithResult: (popped, _) {
+          if (popped) return;
+          if (c.adding.value && !c.busy.value) {
+            c.linkFocus.unfocus();
+            c.adding.value = false;
+            c.info.value = null;
+          } else {
+            c.openBrowser(home: true);
+          }
+        },
+        child: Scaffold(
+          appBar: AppBar(
+            leading: IconButton(
+              tooltip: 'Back to browser',
+              onPressed: c.busy.value || c.browsing.value
+                  ? null
+                  : () => c.openBrowser(home: true),
+              icon: const Icon(Icons.arrow_back),
+            ),
+            title: Text(c.tab.value == 2 ? 'Settings' : 'Downloads'),
+            actions: [
+              if (c.tab.value != 2)
+                TextButton.icon(
+                  onPressed: c.busy.value ? null : c.addLink,
+                  icon: const Icon(Icons.add),
+                  label: const Text('Add link'),
+                ),
             ],
           ),
-        ),
-        body: SafeArea(
-          child: RefreshIndicator(
-            onRefresh: c.tab.value == 1
-                ? () => c.guard(c.refreshLibrary)
-                : c.refreshTasks,
-            child: ListView(
-              physics: const AlwaysScrollableScrollPhysics(),
-              padding: const EdgeInsets.fromLTRB(18, 8, 18, 30),
-              children: [
-                if (c.error.isNotEmpty && c.tab.value != 0) const ErrorNotice(),
-                if (c.tab.value == 0) ...[
-                  if (c.clipboard.value != null) const ClipboardPrompt(),
-                  UpdatePanel(c.updates),
-                  const Composer(),
-                  const SizedBox(height: 24),
-                  Text(
-                    'Download queue',
-                    style: Theme.of(context).textTheme.titleLarge,
-                  ),
-                  const SizedBox(height: 10),
-                  if (c.tasks.isEmpty)
-                    const EmptyState(
-                      Icons.download_outlined,
-                      'No downloads yet',
-                      'Paste a link above or share one from another app.',
-                    ),
-                  for (final task in c.tasks) TaskCard(task),
-                ] else if (c.tab.value == 1)
-                  const LibraryView()
-                else ...[
-                  ListTile(
-                    leading: const Icon(Icons.swap_horiz_rounded),
-                    title: const Text('App mode'),
-                    subtitle: Text(
-                      c.browserMode.value ? 'Browser' : 'Video Download',
-                    ),
-                    trailing: const Icon(Icons.chevron_right),
-                    onTap: c.busy.value
-                        ? null
-                        : () async {
-                            final mode = await showModalBottomSheet<bool>(
-                              context: context,
-                              showDragHandle: true,
-                              builder: (ctx) => SafeArea(
-                                child: Column(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    Text(
-                                      'App mode',
-                                      style: Theme.of(ctx).textTheme.titleLarge,
-                                    ),
-                                    for (final browser in [false, true])
-                                      ListTile(
-                                        leading: Icon(
-                                          browser
-                                              ? Icons.language
-                                              : Icons.download_outlined,
-                                        ),
-                                        title: Text(
-                                          browser
-                                              ? 'Browser'
-                                              : 'Video Download',
-                                        ),
-                                        subtitle: Text(
-                                          browser
-                                              ? 'Search, browse and hold a video to save it'
-                                              : 'Paste links or share from other apps',
-                                        ),
-                                        trailing: c.browserMode.value == browser
-                                            ? const Icon(Icons.check)
-                                            : null,
-                                        onTap: () =>
-                                            Navigator.pop(ctx, browser),
-                                      ),
-                                  ],
-                                ),
-                              ),
-                            );
-                            if (mode != null) await c.changeMode(mode);
-                          },
-                  ),
-                  const Preferences(),
-                  const QueueSettings(),
-                  const EnginePanel(),
-                  UpdatePanel(c.updates, settings: true),
-                  const AboutSection(),
+          body: SafeArea(
+            child: RefreshIndicator(
+              onRefresh: c.tab.value == 1
+                  ? () => c.guard(c.refreshLibrary)
+                  : c.refreshTasks,
+              child: ListView(
+                physics: const AlwaysScrollableScrollPhysics(),
+                padding: const EdgeInsets.fromLTRB(18, 8, 18, 30),
+                children: [
+                  if (c.error.isNotEmpty && c.tab.value != 0)
+                    const ErrorNotice(),
+                  if (c.tab.value == 0) ...[
+                    if (c.clipboard.value != null) const ClipboardPrompt(),
+                    UpdatePanel(c.updates),
+                    if (c.adding.value ||
+                        c.busy.value ||
+                        c.info.value != null ||
+                        c.error.isNotEmpty ||
+                        c.notice.isNotEmpty)
+                      const Composer(),
+                    const SizedBox(height: 12),
+                    if (c.tasks.isEmpty)
+                      const EmptyState(
+                        Icons.download_outlined,
+                        'No downloads yet',
+                        'Tap Add link or hold a video in the browser.',
+                      ),
+                    for (final task in c.tasks) TaskCard(task),
+                  ] else if (c.tab.value == 1)
+                    const LibraryView()
+                  else ...[
+                    const Preferences(),
+                    const QueueSettings(),
+                    const EnginePanel(),
+                    UpdatePanel(c.updates, settings: true),
+                    const AboutSection(),
+                  ],
                 ],
-              ],
+              ),
             ),
           ),
-        ),
-        bottomNavigationBar: NavigationBar(
-          selectedIndex: c.tab.value,
-          onDestinationSelected: (i) {
-            c.tab.value = i;
-            if (i == 1) c.guard(c.refreshLibrary);
-          },
-          destinations: const [
-            NavigationDestination(
-              icon: Icon(Icons.downloading_rounded),
-              label: 'Downloads',
-            ),
-            NavigationDestination(
-              icon: Icon(Icons.video_library_outlined),
-              label: 'Library',
-            ),
-            NavigationDestination(
-              icon: Icon(Icons.settings_outlined),
-              label: 'Settings',
-            ),
-          ],
+          bottomNavigationBar: c.tab.value == 2
+              ? null
+              : NavigationBar(
+                  selectedIndex: c.tab.value,
+                  onDestinationSelected: (i) {
+                    c.tab.value = i;
+                    if (i == 1) c.guard(c.refreshLibrary);
+                  },
+                  destinations: const [
+                    NavigationDestination(
+                      icon: Icon(Icons.downloading_rounded),
+                      label: 'Active',
+                    ),
+                    NavigationDestination(
+                      icon: Icon(Icons.video_library_outlined),
+                      label: 'Completed',
+                    ),
+                  ],
+                ),
         ),
       ),
     );
@@ -281,6 +233,7 @@ class Composer extends GetView<DownloadController> {
           if (media == null && (!c.sharing || !loading)) ...[
             TextField(
               controller: c.link,
+              focusNode: c.linkFocus,
               enabled: !loading,
               keyboardType: TextInputType.url,
               autocorrect: false,
@@ -295,7 +248,7 @@ class Composer extends GetView<DownloadController> {
                 suffixIcon: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    if (c.browserMode.value)
+                    if (!c.sharing)
                       IconButton(
                         tooltip: 'Open in Straw Browser',
                         onPressed: loading || c.browsing.value
@@ -344,8 +297,16 @@ class Composer extends GetView<DownloadController> {
             ),
           if (c.error.isNotEmpty) const ErrorNotice(),
           if (c.error.isNotEmpty &&
-              c.browserFallback.value &&
-              (c.sharing || c.browserMode.value))
+              c.fromBrowser &&
+              c.lastFailure?.code == 'E12')
+            OutlinedButton.icon(
+              onPressed: loading || c.browsing.value
+                  ? null
+                  : () => c.openBrowser(home: true),
+              icon: const Icon(Icons.arrow_back),
+              label: const Text('Back to video'),
+            ),
+          if (c.error.isNotEmpty && c.browserFallback.value)
             OutlinedButton.icon(
               onPressed: loading || c.browsing.value ? null : c.openBrowser,
               icon: const Icon(Icons.language_rounded),

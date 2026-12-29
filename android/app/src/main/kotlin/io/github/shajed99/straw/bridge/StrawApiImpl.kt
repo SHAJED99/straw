@@ -25,6 +25,19 @@ class StrawApiImpl(activity: BridgeActivity, messenger: BinaryMessenger) : Andro
         })
     }
 
+    private val selectedPlaylist = activity::selectedPlaylist
+
+    override fun getBrowserInfo(url: String, durationSec: Long?, callback: (Result<MediaInfo>) -> Unit) {
+        val playlist = selectedPlaylist()
+        io(callback) {
+            require(io.github.shajed99.straw.browser.BrowserSource.selected(url) != null)
+            sl.prepareEngine()
+            val (info, token) = sl.info.fetch(url, browser = true, durationSec = durationSec, playlist = playlist)
+            val title = playlist?.displayTitle(url, info.title) ?: info.title
+            info.copy(title = title).media(url, token, sl.muxerSupport.mp4Accepts("av01"))
+        }
+    }
+
     override fun getInfo(url: String, callback: (Result<MediaInfo>) -> Unit) = io(callback) {
         require(isWebUrl(url))
         sl.prepareEngine()

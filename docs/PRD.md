@@ -31,16 +31,13 @@ The user taps **Share → Straw** on a video in any app, picks a quality, and th
 | US-10 | User whose download failed | understand why and report it easily | I know whether to retry or update | FR-09, FR-10, FR-16 |
 | US-11 | User who installed the APK from GitHub | be told when a new Straw version is out and install it from the app | I get fixes without checking GitHub myself | FR-19 |
 
-## Two modes (FR-20, prerelease only)
+## Browser and Downloads (FR-20, prerelease only)
 
-**Settings > App mode** switches the home screen immediately and remembers the choice. The proposed default is **Video Download** to preserve the current experience. Neither mode owns the queue or Library. Changing modes keeps downloads running. Android Share opens the usual download sheet and leaves the mode unchanged.
+The launcher opens browser home after onboarding. Back, Forward, Menu and Tabs form the bottom toolbar. Open Downloads from Menu or the home shortcut. Downloads shows the active queue, completed files and an Add link action. Back restores the current page. A floating action offers media detected on that page.
 
-| Mode | Home and controls |
-| --- | --- |
-| Video Download | Keep the v0.1.4 link field, Paste, format picker and queue. Show Downloads, Library and Settings. |
-| Browser | Start with search or address entry and favorite sites. On a page, show the host, site security and reload. Keep Back, Home, Menu, Downloads and Tabs within thumb reach. Make Forward available when applicable. |
+Progress and failure notifications open the queue. A completion opens the saved file. The download summary and launcher shortcut offer Add link. Android Share opens the format picker. Opening a supported public HTTPS link with Straw creates a normal tab.
 
-**Browser navigation.** Show tab previews with new and close actions. Separate normal and private tabs. The menu gives access to bookmarks, history, find on page, desktop view, sharing, Library and Settings. Back exits full screen or a sheet before navigating away. A user can check a transfer and return to the same tab.
+**Browser navigation.** Show tab previews with new and close actions. Separate normal and private tabs. The menu gives access to bookmarks, history, find on page, desktop view, sharing, Downloads and Settings. Back exits full screen or a sheet before navigating away. A user can check a transfer and return to the same tab.
 
 **Save a video**
 
@@ -111,7 +108,7 @@ Straw is only distributed on GitHub Releases, so the app tells users about new v
 
 ## Screens
 
-Video Download navigation uses **Downloads** (Home), **Library** and **Settings**. The share sheet and player open on top.
+Downloads navigation uses **Active** and **Completed**. Open **Settings** from the browser menu. The share sheet and player open on top.
 
 | Screen | Purpose | Main elements | Empty / special states |
 | --- | --- | --- | --- |
@@ -291,6 +288,7 @@ Every error shows the message below, the action buttons, and **Copy error log** 
 | E09 | Rate-limited by the site (HTTP 429) | "The site is limiting downloads. Try again in a few minutes." | Retry |
 | E10 | Merge or conversion failed | "The download finished but the file couldn't be processed." | Retry, Copy log |
 | E11 | Live stream in progress | "Live streams can't be downloaded until they end." | — |
+| E12 | Browser source mismatch | "The site returned a different video or an unverified source. Nothing was downloaded." | Back to video |
 | E99 | Anything else | "Something went wrong." | Retry, Update engine (if available), Copy log, Report a problem |
 
 ## Data model and Flutter–native interface

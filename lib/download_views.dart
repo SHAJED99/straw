@@ -6,9 +6,9 @@ import 'preferences.dart';
 import 'package:material_ui/material_ui.dart';
 import 'data/native/straw_api.g.dart';
 import 'download_controller.dart';
+import 'core/format_labels.dart';
 
-String size(int? bytes) =>
-    bytes == null ? '' : ' · ${(bytes / 1048576).toStringAsFixed(1)} MB';
+export 'core/format_labels.dart';
 
 class EmptyState extends StatelessWidget {
   const EmptyState(this.icon, this.title, this.detail, {super.key});
@@ -156,12 +156,6 @@ class EnginePanel extends GetView<DownloadController> {
     });
   }
 }
-
-String videoLabel(VideoOption v) => [
-  if (v.height > 0) '${v.height}p',
-  v.codecLabel,
-  '${v.container}${size(v.estimatedBytes)}',
-].join(' · ');
 
 class _SaveDialog extends StatefulWidget {
   const _SaveDialog(this.controller, this.media, this.choice, this.label);

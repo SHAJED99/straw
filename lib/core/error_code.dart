@@ -11,9 +11,10 @@ enum ErrorCode {
   e09,
   e10,
   e11,
+  e12,
   e99;
 
-  /// 'E01' … 'E11', 'E99'.
+  /// 'E01' … 'E12', 'E99'.
   String get code => name.toUpperCase();
 
   /// Parses 'E01' (any case); unknown or null → [e99].
@@ -43,5 +44,7 @@ String failureReason(String? code) => switch (ErrorCode.fromCode(code)) {
   ErrorCode.e09 => 'The site is limiting downloads. Try again later.',
   ErrorCode.e10 => 'Could not process the downloaded file.',
   ErrorCode.e11 => 'Wait until the live stream ends.',
+  ErrorCode.e12 =>
+    "The site returned a different video or an unverified source. Nothing was downloaded.",
   ErrorCode.e99 => 'Download failed. Try again or check for engine updates.',
 };

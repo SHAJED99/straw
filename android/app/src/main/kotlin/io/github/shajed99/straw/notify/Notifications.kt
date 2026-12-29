@@ -147,12 +147,15 @@ class Notifications(private val ctx: Context) : TaskNotifier {
         .setSmallIcon(R.drawable.ic_stat_straw)
         .setContentTitle(if (active > 0) "Downloading $active of $total" else "Preparing downloads")
         .setContentIntent(activity(appIntent(), ID_SUMMARY))
+        .addAction(R.drawable.ic_stat_straw, "Add link",
+            activity(appIntent().setAction(ACTION_ADD), ID_SUMMARY))
         .setOngoing(true)
         .setOnlyAlertOnce(true)
         .setSilent(true)
         .build()
 
     private fun appIntent() = Intent(ctx, MainActivity::class.java)
+        .setAction(ACTION_DOWNLOADS)
         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
 
     private fun activity(intent: Intent, requestCode: Int): PendingIntent = PendingIntent.getActivity(
@@ -179,6 +182,8 @@ class Notifications(private val ctx: Context) : TaskNotifier {
         const val ID_UPDATE_PROGRESS = 2
         const val ID_UPDATE_READY = 3
         const val ID_TIME_LIMIT = 4
+        const val ACTION_DOWNLOADS = "io.github.shajed99.straw.DOWNLOADS"
+        const val ACTION_ADD = "io.github.shajed99.straw.ADD_LINK"
         const val ACTION_OPEN_FILE = "io.github.shajed99.straw.OPEN_FILE"
 
         fun progressId(taskId: Long) = (1_000 + taskId).toInt()

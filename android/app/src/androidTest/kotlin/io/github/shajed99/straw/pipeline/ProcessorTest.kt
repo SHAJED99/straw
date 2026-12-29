@@ -137,6 +137,20 @@ class ProcessorTest {
             parts(PartRole.SINGLE to src), dir))
     }
 
+    @Test fun mergesSeparateHlsInputsWithoutCodecHints() = runBlocking {
+        val manifest = "https://example.org/master.m3u8"
+        val video = YtFormat("video", "mp4", height = 1080, protocol = "m3u8_native",
+            manifestUrl = manifest, url = "https://example.org/video.m3u8")
+        val audio = YtFormat("audio", "mp4", vcodec = "none", protocol = "m3u8_native",
+            manifestUrl = manifest, url = "https://example.org/audio.m3u8")
+        val info = YtInfo(extractorKey = "Generic", formats = listOf(video, audio))
+        val resolved = FormatResolver.plan(info, io.github.shajed99.straw.bridge.FormatChoice(MediaKind.VIDEO),
+            emptyList(), false)
+        val v = fixture("test-avc.mp4", "v.mp4")
+        val a = fixture("test-hls.ts", "a.mp4")
+        assertVideoAndAudio(processor.process(resolved, parts(PartRole.VIDEO to v, PartRole.AUDIO to a), dir))
+    }
+
     @Test fun mergesAvcWithConvertedOpus() = runBlocking {
         val video = fixture("test-avc.mp4", "v.mp4")
         val audio = fixture("test-opus.webm", "a.webm")

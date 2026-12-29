@@ -27,6 +27,17 @@ class FakeApi extends StrawHostApi {
     isLowRam: false,
   );
   MediaInfo? playlist;
+  int? expectedDuration;
+  bool wrongVideo = false;
+  @override
+  Future<MediaInfo> getBrowserInfo(String url, int? durationSec) async {
+    expectedDuration = durationSec;
+    if (wrongVideo) {
+      throw PlatformException(code: 'E12', message: 'Video duration changed');
+    }
+    return getInfo(url);
+  }
+
   List<TaskSnapshot> shown = [];
   bool duplicate = false;
   int? active;
@@ -44,8 +55,9 @@ class FakeApi extends StrawHostApi {
   bool closed = false;
   @override
   Future<List<TaskSnapshot>> listTasks() async => shown;
+  String? launch;
   @override
-  Future<String?> takeLaunchUri() async => null;
+  Future<String?> takeLaunchUri() async => launch;
   @override
   Future<String?> takeSharedText() async => 'See https://example.org/movie';
   @override
@@ -119,7 +131,134 @@ class _BrowserApi extends FakeApi {
 
 void main() {
   testWidgets(
-    'Video Download is the default and Browser persists independently of the queue',
+    'browser sheet can cancel and recheck before saving one selection',
+    (tester) async {
+      const channel = DownloadController.browserChannel;
+      final messenger = tester.binding.defaultBinaryMessenger;
+      final api = FakeApi();
+      final c = Get.put(
+        DownloadController(
+          api,
+          AppDatabase(NativeDatabase.memory()),
+          const Stream.empty(),
+        ),
+      );
+      const url = 'https://example.org/master.m3u8';
+      Future<Object?> incoming(String method) async {
+        Object? reply;
+        await messenger.handlePlatformMessage(
+          channel.name,
+          channel.codec.encodeMethodCall(
+            MethodCall(method, {'url': url, 'duration': 43}),
+          ),
+          (data) {
+            reply = channel.codec.decodeEnvelope(data!);
+          },
+        );
+        return reply;
+      }
+
+      var opens = 0;
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        if (call.method != 'home') return null;
+        if (++opens > 1) return 'downloads';
+        c.settings.value = c.settings.value!.copyWith(quickDownload: true);
+        final response = await incoming('lookup') as Map;
+        expect((response['labels'] as List).first, contains('720p'));
+        await incoming('cancelLookup');
+        expect(c.info.value, isNull);
+        expect(api.queued, isEmpty);
+        await incoming('lookup');
+        return {
+          'choice': 0,
+          'url': url,
+          'name': 'Browser sample',
+          'selected': <String>[],
+        };
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+      await tester.pumpWidget(const StrawApp());
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('I agree'));
+      await tester.pumpAndSettle();
+
+      expect(opens, 2);
+      expect(api.queued.single.outputName, 'Browser sample');
+      expect(api.queued.single.choice.maxHeight, 720);
+      expect(api.queued.single.durationSec, 43);
+      await tester.pumpWidget(const SizedBox());
+      Get.delete<DownloadController>();
+      await tester.pumpAndSettle();
+    },
+  );
+  testWidgets(
+    'browser rejects mismatched video without a thumbnail, formats or queue entry',
+    (tester) async {
+      final api = FakeApi()..wrongVideo = true;
+      final c = Get.put(
+        DownloadController(
+          api,
+          AppDatabase(NativeDatabase.memory()),
+          const Stream.empty(),
+        ),
+      );
+      await tester.pumpWidget(const StrawApp());
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('I agree'));
+      await tester.pumpAndSettle();
+      c.settings.value = c.settings.value!.copyWith(quickDownload: true);
+      c.link.text = 'https://example.org/player';
+      await c.inspect(
+        browserSource: Uri.parse('https://example.org/master.m3u8'),
+        playerSeconds: 3577,
+      );
+      await tester.pumpAndSettle();
+      expect(c.info.value, isNull);
+      expect(api.queued, isEmpty);
+      expect(find.textContaining('different video'), findsOneWidget);
+      expect(find.text('Back to video'), findsOneWidget);
+      expect(find.byType(FormatPicker), findsNothing);
+      await tester.pumpWidget(const SizedBox());
+      Get.delete<DownloadController>();
+      await tester.pumpAndSettle();
+    },
+  );
+  testWidgets(
+    'Cold notification opens downloads even with a saved browser preference',
+    (tester) async {
+      final db = AppDatabase(NativeDatabase.memory());
+      await db
+          .into(db.settingsEntries)
+          .insert(const SettingsEntry(key: 'appMode', value: 'browser'));
+      final api = FakeApi()..launch = 'downloads';
+      final c = Get.put(DownloadController(api, db, const Stream.empty()));
+      final messenger = tester.binding.defaultBinaryMessenger;
+      const channel = DownloadController.browserChannel;
+      final calls = <MethodCall>[];
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        calls.add(call);
+        return 'downloads';
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+      await tester.pumpWidget(const StrawApp());
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('I agree'));
+      await tester.pumpAndSettle();
+      expect(calls, isEmpty);
+      expect(find.text('Active'), findsOneWidget);
+      c.onLaunchUri('browser');
+      await tester.pumpAndSettle();
+      expect(calls.single.arguments, true);
+      await tester.tap(find.byTooltip('Back to browser'));
+      await tester.pumpAndSettle();
+      expect(calls.last.arguments, false);
+      await tester.pumpWidget(const SizedBox());
+      Get.delete<DownloadController>();
+      await tester.pumpAndSettle();
+    },
+  );
+  testWidgets(
+    'Launcher opens browser, Downloads returns to browser and Quick download focuses link',
     (tester) async {
       final db = AppDatabase(NativeDatabase.memory());
       final api = FakeApi();
@@ -129,32 +268,35 @@ void main() {
       const channel = DownloadController.browserChannel;
       messenger.setMockMethodCallHandler(channel, (call) async {
         methods.add(call.method);
-        return call.method == 'home' ? 'downloads' : null;
+        return call.method == 'home'
+            ? (methods.length == 1 ? 'downloads' : 'settings')
+            : null;
       });
       addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
       await tester.pumpWidget(const StrawApp());
       await tester.pumpAndSettle();
       await tester.tap(find.text('I agree'));
       await tester.pumpAndSettle();
-      expect(c.browserMode.value, isFalse);
-      expect(methods, isEmpty);
-      await tester.tap(find.text('Settings'));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('App mode'));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('Browser'));
-      await tester.pumpAndSettle();
-      expect(c.browserMode.value, isTrue);
       expect(methods, ['home']);
-      expect(
-        (await db.select(db.settingsEntries).get()).any(
-          (r) => r.key == 'appMode' && r.value == 'browser',
-        ),
-        isTrue,
-      );
-      await c.changeMode(false);
+      expect(find.text('Active'), findsOneWidget);
+      expect(find.text('Completed'), findsOneWidget);
+      expect(find.byType(NavigationDestination), findsNWidgets(2));
+      expect(find.text('Settings'), findsNothing);
+      await tester.binding.handlePopRoute();
       await tester.pumpAndSettle();
-      expect(methods, ['home', 'dispose']);
+      expect(methods, ['home', 'home']);
+      expect(find.text('Settings'), findsOneWidget);
+      expect(find.byType(NavigationBar), findsNothing);
+      expect(find.text('App mode'), findsNothing);
+      c.onLaunchUri('add');
+      await tester.pumpAndSettle();
+      expect(c.linkFocus.hasFocus, isTrue);
+      c.onLaunchUri('downloads');
+      await tester.pumpAndSettle();
+      expect(find.text('Video link'), findsNothing);
+      c.onLaunchUri('https://example.org/');
+      await tester.pumpAndSettle();
+      expect(methods.last, 'open');
       expect(api.queued, isEmpty);
       await tester.pumpWidget(const SizedBox());
       Get.delete<DownloadController>();
@@ -180,7 +322,9 @@ void main() {
         expect(call.method, 'open');
         expect(call.arguments, 'https://example.org/movie');
         opens++;
-        return opens == 1 ? null : 'https://cdn.example.org/video.m3u8';
+        return opens == 1
+            ? null
+            : {'url': 'https://cdn.example.org/video.m3u8', 'duration': 3577};
       });
       addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
       await tester.pumpWidget(const StrawApp(share: true));
@@ -199,6 +343,7 @@ void main() {
       await tester.tap(open);
       await tester.pumpAndSettle();
       expect(opens, 2);
+      expect(api.expectedDuration, 3577);
       expect(api.queued, isEmpty);
       await tester.tap(find.textContaining('720p'));
       await tester.pumpAndSettle();
@@ -255,7 +400,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('I agree'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Settings'));
+    Get.find<DownloadController>().tab.value = 2;
     await tester.pumpAndSettle();
     await tester.scrollUntilVisible(
       find.text('Share Straw'),
@@ -330,6 +475,8 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('I agree'));
     await tester.pumpAndSettle();
+    await tester.tap(find.text('Add link'));
+    await tester.pumpAndSettle();
     final link = tester.widget<TextField>(find.byType(TextField).first);
     expect(link.autocorrect, isFalse);
     expect(link.enableSuggestions, isFalse);
@@ -343,7 +490,7 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(find.byType(EnginePanel), findsNothing);
-    await tester.tap(find.text('Settings'));
+    Get.find<DownloadController>().tab.value = 2;
     await tester.pumpAndSettle();
     expect(find.text('Theme'), findsOneWidget);
     Get.find<DownloadController>().report(

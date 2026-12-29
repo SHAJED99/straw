@@ -10,6 +10,21 @@ The earlier Straw v0.2.0 preview saved the MDN WebM and MP4 with matching checks
 
 ## v0.3.0 preview results on Redmi 10 2022, Android 13
 
+### Local changes tested on December 29
+
+In the browser-first build, ADB launch intents opened Downloads cold and over a live MDN tab. Back returned to the page. The launcher opened browser home, the shortcut was registered and Add link displayed the form. The normal tab survived process restart and loaded on selection. These checks simulated notification actions. A live notification tap, completed-file handoff and external link chooser still need end-to-end verification.
+
+The redesigned browser was tested in a separate preview install. The Redmi passed all 39 instrumentation tests, including a two-video overlay and a press outside the videos. Manual checks covered shortcut creation and removal, inline navigation, rotation, private screenshot blocking, toolbar swipes and fading fullscreen tools.
+
+Switching from MP4 to MP3 changed the default folder from Movies to Music. Cancelling the folder picker kept the prior destination. A renamed MDN WebM saved in Movies/Straw matched the original SHA-256. Alternate provider writes, interrupted adaptive downloads and a complete DASH save remain open.
+
+- A YouTube watch page reached 240p and 144p by long press. Closing the confirmation returned to the page. The HLS.js demo grouped numbered variant directories and offered five quality levels through 1080p. Neither test started a transfer.
+- The MDN MP4 used the in-tab sheet to rename the file. The shared duplicate prompt appeared before queueing. Straw returned to the tab and the resulting file matched the reference SHA-256.
+- Vimeo's page extractor reported a login requirement on the phone. The sheet now explains this limitation. A user-initiated new window opened in a second tab. The clear-data confirmation was cancelled.
+- Flutter analysis passed, along with 56 Flutter tests, 113 JVM tests and nine selected device tests covering profile isolation and media processing.
+
+### Earlier preview checks
+
 - The clean install started in Video Download. Browser reopened on cold start. Switching back preserved the saved Library entry.
 - MDN's embedded video offered WebM and MP4 on long press and from full screen. A renamed MP4 saved to Movies/Straw, matched the reference SHA-256 and played in Library. Opening Downloads and returning retained the tab.
 - Opened a private tab, closed it and returned to the normal tab. Instrumentation verified isolated local storage, clearing one profile without affecting another, and migration of an existing v1 queue row to v2.
@@ -17,7 +32,7 @@ The earlier Straw v0.2.0 preview saved the MDN WebM and MP4 with matching checks
 
 ## Acceptance checks
 
-- [ ] **B01 Modes.** Start fresh and upgrade a test copy from v0.1.4. Confirm Video Download opens by default. Switch to Browser, restart, then switch back during a transfer. Check the queue, Library and preferences. Share a public URL from another app in each mode.
+- [ ] **B01 Launch routes.** Test first launch and upgrade, launcher during a transfer, progress and completion notifications, Quick download, external HTTPS, Android Share, Back and session restoration. Check that no private tabs return after process death.
 - [ ] **B02 Navigation.** Open a URL and submit a search. Check favorites, bookmarks, history deletion, back, forward, reload, home, find, desktop view and popup handling. Create, switch and close tabs. Visit Downloads and return to the same page.
 - [ ] **B03 Video actions.** Test the MDN demo before and after playback. Compare long press, full screen and the toolbar. Rotate and exit full screen. Check that ordinary text selection still works.
 - [ ] **B04 Source accuracy.** Use permitted samples with two videos, an embedded player and an overlay. Verify the selected video or an explicit choice. Change pages or tabs during lookup. No stale candidate may appear.

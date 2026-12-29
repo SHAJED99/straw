@@ -3,6 +3,7 @@ package io.github.shajed99.straw.bridge
 import io.github.shajed99.straw.browser.BrowserSource
 import io.github.shajed99.straw.browser.StrawBrowser
 import io.flutter.plugin.common.MethodChannel
+import io.github.shajed99.straw.notify.Notifications
 import android.content.Context
 import android.content.Intent
 import io.flutter.FlutterInjector
@@ -13,8 +14,10 @@ import io.flutter.embedding.engine.FlutterEngineGroup
 import io.flutter.embedding.engine.dart.DartExecutor
 
 abstract class BridgeActivity : FlutterActivity() {
+    private var activeDownloads = 0
     private var browser: MethodChannel? = null
     private var viewer: StrawBrowser? = null
+    internal fun selectedPlaylist() = viewer?.selectedRequest
     private var diagnostics: io.flutter.plugin.common.MethodChannel? = null
     private var api: StrawApiImpl? = null
     open val share = false
@@ -25,7 +28,15 @@ abstract class BridgeActivity : FlutterActivity() {
         if (share && value.action == Intent.ACTION_SEND) {
             sharedText = value.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString()
         } else if (!share) {
-            launchUri = value.dataString
+            launchUri = when (value.action) {
+                Notifications.ACTION_DOWNLOADS -> "downloads"
+                Notifications.ACTION_ADD -> "add"
+                Notifications.ACTION_OPEN_FILE -> value.dataString
+                    ?.takeIf { value.data?.scheme in setOf("content", "file") } ?: "completed"
+                Intent.ACTION_VIEW -> value.dataString?.takeIf { BrowserSource.page(it) != null } ?: "invalid"
+                Intent.ACTION_MAIN -> "browser"
+                else -> null
+            }
         }
     }
 
@@ -53,6 +64,11 @@ abstract class BridgeActivity : FlutterActivity() {
             setMethodCallHandler { call, result ->
                 val page = call.arguments as? String
                 when {
+                    call.method == "count" -> {
+                        activeDownloads = call.arguments as Int
+                        viewer?.showCount(activeDownloads)
+                        result.success(null)
+                    }
                     call.method == "dispose" -> {
                         viewer?.dispose()
                         viewer = null
@@ -63,8 +79,12 @@ abstract class BridgeActivity : FlutterActivity() {
                         result.error("invalid", "Use a public HTTPS page.", null)
                     viewer?.isShowing == true -> result.error("busy", "Browser already open.", null)
                     else -> try {
-                        val dialog = viewer ?: StrawBrowser(this@BridgeActivity).also { viewer = it }
+                        val dialog = viewer ?: StrawBrowser(this@BridgeActivity, if (share) null else this) { callback ->
+                            requireNotNull(api).pickFolder(callback)
+                        }.also { viewer = it }
+                        dialog.showCount(activeDownloads)
                         dialog.open(if (call.method == "open") page else null) { result.success(it) }
+                        if (call.method == "home" && call.arguments == true) dialog.route("browser")
                     } catch (_: Exception) {
                         viewer?.dispose()
                         viewer = null
@@ -103,6 +123,13 @@ abstract class BridgeActivity : FlutterActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         receive(intent)
+        val dialog = viewer
+        val route = launchUri
+        if (dialog != null && dialog.isShowing && route != null) {
+            launchUri = null
+            dialog.route(route)
+            return
+        }
         sharedText?.let { text -> api?.flutter?.onSharedText(text) { if (it.isSuccess && sharedText == text) sharedText = null } }
         launchUri?.let { uri -> api?.flutter?.onLaunchUri(uri) { if (it.isSuccess && launchUri == uri) launchUri = null } }
     }
