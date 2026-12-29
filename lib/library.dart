@@ -17,19 +17,21 @@ List<SavedFileRow> libraryResults(
   LibraryFilter filter,
   LibrarySort sort,
 ) {
+  final text = query.toLowerCase().trim();
   final list = all
       .where(
         (f) =>
             (filter == LibraryFilter.all || filter.name == f.kind.name) &&
-            f.title.toLowerCase().contains(query.toLowerCase().trim()),
+            (f.displayName.toLowerCase().contains(text) ||
+                f.title.toLowerCase().contains(text)),
       )
       .toList();
   list.sort(
     (a, b) => switch (sort) {
       LibrarySort.newest => b.createdAtMs.compareTo(a.createdAtMs),
       LibrarySort.oldest => a.createdAtMs.compareTo(b.createdAtMs),
-      LibrarySort.name => a.title.toLowerCase().compareTo(
-        b.title.toLowerCase(),
+      LibrarySort.name => a.displayName.toLowerCase().compareTo(
+        b.displayName.toLowerCase(),
       ),
       LibrarySort.size => b.sizeBytes.compareTo(a.sizeBytes),
     },
@@ -215,7 +217,7 @@ class LibraryView extends GetView<DownloadController> {
                           : Icons.music_note,
                     ),
               title: Text(
-                f.title,
+                fileLabel(f.displayName),
                 maxLines: 2,
                 overflow: TextOverflow.ellipsis,
               ),

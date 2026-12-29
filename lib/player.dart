@@ -8,6 +8,7 @@ import 'package:media_kit/media_kit.dart';
 import 'package:media_kit_video/media_kit_video.dart';
 import 'data/db/app_database.dart';
 import 'data/native/straw_api.g.dart' hide SubtitleTrack;
+import 'core/format_labels.dart';
 
 int resumePosition(int position, int duration) =>
     duration > 0 && duration - position <= 5000 ? 0 : position;
@@ -117,7 +118,11 @@ class Playback extends BaseAudioHandler with SeekHandler {
       database = db;
       lastSave = 0;
       mediaItem.add(
-        MediaItem(id: row.contentUri, title: row.title, playable: true),
+        MediaItem(
+          id: row.contentUri,
+          title: fileLabel(row.displayName),
+          playable: true,
+        ),
       );
       final pos = resumePosition(
         row.lastPlayPositionMs,
@@ -210,7 +215,7 @@ class _PlayerScreenState extends State<PlayerScreen>
       captions = await widget.api.savedSubtitles(widget.file.contentUri);
       if (mounted) setState(() {});
     } catch (e, stack) {
-      Diagnostics.record('Player',e,stack);
+      Diagnostics.record('Player', e, stack);
       if (mounted) setState(() => error = e.toString());
     }
   }
@@ -241,7 +246,7 @@ class _PlayerScreenState extends State<PlayerScreen>
     final h = playback;
     return Scaffold(
       appBar: AppBar(
-        title: Text(widget.file.title),
+        title: Text(fileLabel(widget.file.displayName)),
         actions: [
           IconButton(
             tooltip: 'Open with',

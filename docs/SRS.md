@@ -294,7 +294,7 @@ Task states and allowed transitions are those in the PRD state diagram.
 | --- | --- | --- | --- |
 | SRS-LIB-01 | The library shall list only files recorded in the local database as downloaded by Straw. | Must | T |
 | SRS-LIB-02 | When the library opens or is refreshed, the system shall remove records whose file no longer exists. | Must | T |
-| SRS-LIB-03 | The library shall support case-insensitive title search, sorting (newest, oldest, name, size) and filtering (All, Video, Audio). | Must | T |
+| SRS-LIB-03 | The library shall show each file by its saved name without the extension, and support case-insensitive search of file names and original titles, sorting (newest, oldest, name, size) and filtering (All, Video, Audio). | Must | T |
 | SRS-LIB-04 | Delete shall ask for confirmation, then delete the file from storage and its record; multi-select delete shall do the same for each selected file. | Must | T |
 | SRS-LIB-05 | Share shall send the file's content URI to the Android share sheet with read permission granted. | Must | D |
 | SRS-LIB-06 | Info shall show source URL, format, size and date, with **Copy source link**. | Must | D |

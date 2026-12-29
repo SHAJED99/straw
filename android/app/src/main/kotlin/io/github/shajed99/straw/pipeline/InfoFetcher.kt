@@ -21,7 +21,7 @@ class InfoFetcher(private val ytdlp: YtDlpRunner, private val cache: InfoCache) 
         val json = ytdlp.run(options + YtDlpArgs.info(url), timeoutMs)
         val info = parse(json)
         if (browser) BrowserIdentity.verify(url, durationSec, info)
-        return info to cache.put(json)
+        return info.withDuration(durationSec) to cache.put(json)
     }
 
     /** One page of a list: entries [offset, offset + limit) and whether more may follow. */
@@ -40,7 +40,7 @@ class InfoFetcher(private val ytdlp: YtDlpRunner, private val cache: InfoCache) 
         task.infoToken?.let { cache.get(it) }?.let { file ->
             runCatching { parse(file.readText()) }.getOrNull()?.let {
                 if (browser) BrowserIdentity.verify(task.sourceUrl, task.durationSec, it)
-                return it to file
+                return it.withDuration(task.durationSec) to file
             }
         }
         val (info, token) = fetch(task.sourceUrl, TASK_INFO_TIMEOUT_MS, browser, task.durationSec)

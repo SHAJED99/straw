@@ -175,9 +175,11 @@ class Home extends GetView<DownloadController> {
                       const Composer(),
                     const SizedBox(height: 12),
                     if (c.tasks.isEmpty)
-                      const EmptyState(
+                      EmptyState(
                         Icons.download_outlined,
-                        'No downloads yet',
+                        c.files.isEmpty
+                            ? 'No downloads yet'
+                            : 'No active downloads',
                         'Tap Add link or hold a video in the browser.',
                       ),
                     for (final task in c.tasks) TaskCard(task),

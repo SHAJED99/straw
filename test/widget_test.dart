@@ -10,6 +10,8 @@ import 'package:straw/data/native/straw_api.g.dart';
 import 'package:straw/download_controller.dart';
 import 'package:straw/main.dart';
 import 'package:straw/download_views.dart';
+import 'package:straw/library.dart';
+import 'package:straw/data/models/library_models.dart';
 
 class FakeApi extends StrawHostApi {
   @override
@@ -685,6 +687,38 @@ void main() {
     await tester.pumpWidget(const SizedBox());
     Get.delete<DownloadController>();
     await tester.pumpAndSettle();
+  });
+
+  test('library shows, finds and sorts renamed files by file name', () async {
+    final db = AppDatabase(NativeDatabase.memory());
+    addTearDown(db.close);
+    CompletedTask file(int id, String name) => CompletedTask(
+      taskId: id,
+      contentUri: 'content://video/$id',
+      displayName: name,
+      mimeType: 'video/mp4',
+      kind: MediaKind.video,
+      sizeBytes: 10,
+      title: 'flower',
+      sourceUrl: 'https://example.org',
+      normalisedUrl: 'https://example.org',
+      choice: FormatChoice(kind: MediaKind.video),
+      formatLabel: 'MP4',
+      completedAtMs: id,
+    );
+    await importFiles(db, [file(1, 'zebra.v2.mp4'), file(2, 'Garden.mp4')]);
+    final rows = await db.select(db.savedFiles).get();
+    List<String> names(String query) => libraryResults(
+      rows,
+      query,
+      LibraryFilter.all,
+      LibrarySort.name,
+    ).map((f) => fileLabel(f.displayName)).toList();
+    expect(names(''), ['Garden', 'zebra.v2']);
+    expect(names('garden'), ['Garden']);
+    expect(names('flower'), hasLength(2));
+    expect(size(1306109854), ' · 1.22 GB');
+    expect(size(1128375), ' · 1.1 MB');
   });
 
   test('repeated completion delivery creates one library record', () async {

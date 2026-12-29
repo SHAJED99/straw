@@ -25,6 +25,16 @@ class BrowserIdentityTest {
         assertEquals(ErrorCode.E12, error.code)
     }
 
+    @Test fun playerLengthGivesDashSizesOnlyWhenTheManifestHasNone() {
+        val dash = YtInfo(extractorKey = "Generic", formats = listOf(
+            YtFormat("v", "mp4", vcodec = "avc1.64001e", acodec = "none", height = 180, tbr = 800.0),
+            YtFormat("a", "m4a", vcodec = "none", acodec = "mp4a.40.2", tbr = 80.0)))
+        assertNull(FormatResolver.videoOptions(dash, true).single().estimatedBytes)
+        assertEquals(1_100_000L, FormatResolver.videoOptions(dash.withDuration(10), true).single().estimatedBytes)
+        assertEquals(12.5, dash.copy(duration = 12.5).withDuration(10).duration!!, 0.0)
+        assertNull(dash.withDuration(null).duration)
+    }
+
     @Test fun rejectsShortClipAndUnrelatedExtractor() {
         mismatch(movie.copy(title = "Remedy", duration = 13.0))
         mismatch(movie.copy(webpageUrl = "https://example.com/redirect"), null)

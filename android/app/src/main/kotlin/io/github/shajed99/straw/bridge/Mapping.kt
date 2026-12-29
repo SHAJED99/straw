@@ -39,7 +39,7 @@ internal fun YtInfo.media(url: String, token: String, av1: Boolean): MediaInfo {
 private fun TaskEntity.choice() = FormatChoice(kind, maxHeight?.toLong(), audioFormat)
 
 internal fun TaskEntity.snapshot(event: TaskEvent) = TaskSnapshot(
-    id, sourceUrl, normalisedUrl, title ?: sourceUrl, thumbnailUrl, choice(), status, stage,
+    id, sourceUrl, normalisedUrl, customName ?: title ?: sourceUrl, thumbnailUrl, choice(), status, stage,
     event.percent, event.downloadedBytes, event.totalBytes, event.speedBps, event.etaSec,
     errorCode, rawError, createdAtMs,
 )

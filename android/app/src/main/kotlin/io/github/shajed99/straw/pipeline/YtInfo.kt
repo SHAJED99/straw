@@ -28,6 +28,10 @@ data class YtInfo(
 ) {
     val isPlaylist: Boolean get() = type == "playlist" || entries != null
 
+    /** DASH manifests often omit the length; the player's own length allows size estimates. */
+    fun withDuration(seconds: Long?): YtInfo =
+        if (duration == null && seconds != null && seconds > 0) copy(duration = seconds.toDouble()) else this
+
     companion object {
         val json = Json {
             ignoreUnknownKeys = true

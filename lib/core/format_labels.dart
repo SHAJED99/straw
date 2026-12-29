@@ -1,7 +1,16 @@
 import '../data/native/straw_api.g.dart';
 
-String size(int? bytes) =>
-    bytes == null ? '' : ' · ${(bytes / 1048576).toStringAsFixed(1)} MB';
+String size(int? bytes) => switch (bytes) {
+  null => '',
+  >= 1073741824 => ' · ${(bytes / 1073741824).toStringAsFixed(2)} GB',
+  _ => ' · ${(bytes / 1048576).toStringAsFixed(1)} MB',
+};
+
+/// The saved file's name without its extension: what the user chose to call it.
+String fileLabel(String displayName) {
+  final dot = displayName.lastIndexOf('.');
+  return dot > 0 ? displayName.substring(0, dot) : displayName;
+}
 
 String videoLabel(VideoOption v) => [
   if (v.height > 0) '${v.height}p',

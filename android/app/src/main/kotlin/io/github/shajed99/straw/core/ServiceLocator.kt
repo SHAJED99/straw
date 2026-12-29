@@ -171,7 +171,7 @@ object ServiceLocator {
         }
         scope.launch {
             bus.events.collect { event ->
-                runCatching { notifications.progress(event) { tasks.get(event.taskId)?.title } }
+                runCatching { notifications.progress(event) { tasks.get(event.taskId)?.let { it.customName ?: it.title } } }
                     .onFailure { Log.w(TAG, "Cannot show task progress", it) }
             }
         }

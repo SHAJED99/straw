@@ -1470,7 +1470,9 @@ class TaskScheduler(
     val entries: List<YtEntry>? = null,
     @SerialName("playlist_count") val playlistCount: Int? = null,
     @SerialName("_has_drm") val hasDrm: Boolean? = null,
-)
+) {
+    fun withDuration(seconds: Long?): YtInfo                  // fills a missing length from the web player, for size estimates
+}
 @Serializable data class YtFormat(
     @SerialName("format_id") val formatId: String,
     val ext: String,

@@ -154,12 +154,16 @@ class TaskScheduler(
         val job = scope.launch(start = CoroutineStart.LAZY) { runOne(t) }
         synchronized(lock) {
             running[t.id] = job
+            stops.remove(t.id)
             busy.value = true
         }
         job.invokeOnCompletion {
             synchronized(lock) {
-                running.remove(t.id)
-                stops.remove(t.id)
+                // A quick resume may already have replaced this run; leave the new one alone.
+                if (running[t.id] === job) {
+                    running.remove(t.id)
+                    stops.remove(t.id)
+                }
                 busy.value = running.isNotEmpty()
             }
             wake.trySend(Unit)
@@ -190,11 +194,11 @@ class TaskScheduler(
         }
         // The result must be stored even if a stop arrives now.
         withContext(NonCancellable) {
-            val title = repo.get(t.id)?.title ?: t.title ?: t.sourceUrl
+            val title = (repo.get(t.id) ?: t).let { it.customName ?: it.title ?: it.sourceUrl }
             when (outcome) {
                 is TaskOutcome.Completed ->
                     if (repo.complete(t.id, outcome.file, outcome.thumbnailPath)) {
-                        notifier.taskCompleted(t.id, title, outcome.file)
+                        notifier.taskCompleted(t.id, outcome.file.displayName.substringBeforeLast('.'), outcome.file)
                     }
                 is TaskOutcome.Failed ->
                     if (repo.transition(t.id, TaskStatus.FAILED, error = outcome.error)) {

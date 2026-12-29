@@ -178,6 +178,7 @@ internal class BrowserSheet(
                         subs.text = "Subtitles (${selected.size})"
                     }.setNegativeButton("Cancel",null).create()
                 if (privateTab) dialog.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+                dialog.window?.setBackgroundDrawable(android.graphics.drawable.InsetDrawable(panel(ink),dp(16)))
                 trackDialog = dialog
                 dialog.show()
             }
@@ -190,16 +191,21 @@ internal class BrowserSheet(
             if (folder == null) pick.text = "Save to   ${destination()}"
             subtitleButton?.visibility = if (index < videos) android.view.View.VISIBLE else android.view.View.GONE
         }
-        body.addView(button("Download") {
+        // Outside the scrolling list, so it stays visible with many qualities or the keyboard open.
+        shell.addView(button("Download") {
             val value = name.text.toString().trim()
-            if (value.all { it == '.' } || invalid.containsMatchIn(value)) name.error = "Enter a valid file name."
+            if (value.all { it == '.' } || invalid.containsMatchIn(value)) {
+                name.error = "Enter a valid file name."
+                name.requestFocus()
+            }
             else if (isShowing && pick.isEnabled) {
                 setOnDismissListener(null)
                 dismiss()
                 submit(mapOf("url" to url,"choice" to index,"name" to value,"folder" to folder,
                     "selected" to if(index < videos) selected.toList() else emptyList<String>()))
             }
-        }.apply { gravity=Gravity.CENTER; background=panel(mint); setTextColor(ink) })
+        }.apply { gravity=Gravity.CENTER; background=panel(mint); setTextColor(ink) },
+            LinearLayout.LayoutParams(-1,-2).apply { topMargin = dp(8) })
         resize()
     }
 }

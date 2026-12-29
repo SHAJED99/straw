@@ -72,6 +72,7 @@ internal class StrawBrowser(private val owner: Activity,
         activeDialog?.dismiss()
         return builder.create().also {
             activeDialog = it
+            it.window?.setBackgroundDrawable(android.graphics.drawable.InsetDrawable(panel(ink, 22), dp(16)))
             if (current?.privateTab == true) it.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
             it.show()
         }
@@ -94,7 +95,22 @@ internal class StrawBrowser(private val owner: Activity,
     private val progress = ProgressBar(context, null, android.R.attr.progressBarStyleHorizontal)
     private val stage = FrameLayout(context)
     private val media = row()
-    private val hint = label("", 13, muted)
+    private val hint = label("", 13, Color.WHITE)
+    private val unreachable = column().apply {
+        gravity = Gravity.CENTER
+        setPadding(dp(28), dp(28), dp(28), dp(28))
+        setBackgroundColor(ink)
+        visibility = View.GONE
+        addView(label("Could not load this page", 20))
+        addView(label("Check your connection and the address, then try again.", 15, muted).apply {
+            setPadding(0, dp(8), 0, dp(20))
+        })
+        addView(action("Try again", "Try again", 16) { current?.web?.reload() }.apply {
+            setTextColor(ink)
+            background = panel(mint, 24)
+            setPadding(dp(24), 0, dp(24), 0)
+        }, LinearLayout.LayoutParams(-2, dp(48)))
+    }
     private val sourcesButton = action("Scan page", "Download video", 14) { current?.pick() }
     private val badge = label("", 11, ink).apply {
         background = panel(mint, 12)
@@ -142,6 +158,7 @@ internal class StrawBrowser(private val owner: Activity,
         layout.addView(progress, -1, dp(2))
         val viewport = FrameLayout(context)
         viewport.addView(stage, -1, -1)
+        viewport.addView(unreachable, -1, -1)
         layout.addView(viewport, LinearLayout.LayoutParams(-1, 0, 1f))
         media.setPadding(dp(8), dp(6), dp(10), dp(6))
         media.addView(hint, flex())
@@ -336,7 +353,12 @@ internal class StrawBrowser(private val owner: Activity,
         tabCount.text = tabs.size.toString()
         tabCount.contentDescription = "${tabs.size} tabs"
         val count = if (BrowserSource.videoPage(web.url) != null) 1 else BrowserSource.choices(tab.sources.values).size
-        media.visibility = if (tab.home || (count == 0 && tab.error == null)) View.GONE else View.VISIBLE
+        val failed = !tab.home && tab.loadFailed
+        unreachable.visibility = if (failed) View.VISIBLE else View.GONE
+        // Hides Android's own error page, also from screen readers.
+        stage.visibility = if (failed) View.INVISIBLE else View.VISIBLE
+        media.background = if (tab.error != null) panel(ink, 28) else null
+        media.visibility = if (failed || tab.home || (count == 0 && tab.error == null)) View.GONE else View.VISIBLE
         hint.visibility = if (tab.error != null) View.VISIBLE else View.GONE
         hint.text = tab.error.orEmpty()
         bar.getChildAt(1).alpha = if (tab.home && tab.returnFromHome || !tab.home && web.canGoForward()) 1f else .4f
@@ -885,6 +907,7 @@ internal class StrawBrowser(private val owner: Activity,
         var home = true
         var returnFromHome = false
         var error: String? = null
+        var loadFailed = false
         var preview: Bitmap? = null
         @Volatile private var generation = 0
         private var overVideo = false
@@ -1021,7 +1044,7 @@ internal class StrawBrowser(private val owner: Activity,
                     }, 1500)
                 }
                 override fun onReceivedError(view: WebView, request: WebResourceRequest, err: WebResourceError) {
-                    if (request.isForMainFrame) resetPage("Could not load page.")
+                    if (request.isForMainFrame) resetPage("Could not load page.", unreachable = true)
                 }
                 override fun onReceivedHttpError(view: WebView, request: WebResourceRequest, response: WebResourceResponse) {
                     if (request.isForMainFrame) resetPage("Page unavailable (HTTP ${response.statusCode}).")
@@ -1037,11 +1060,12 @@ internal class StrawBrowser(private val owner: Activity,
             }
         }
 
-        fun resetPage(problem: String? = null) {
+        fun resetPage(problem: String? = null, unreachable: Boolean = false) {
             generation++
             sources.clear()
             playlists.clear()
             error = problem
+            loadFailed = unreachable
             if (current === this) {
                 activeDialog?.dismiss()
                 refresh()
@@ -1101,7 +1125,7 @@ internal class StrawBrowser(private val owner: Activity,
                 }
                 val items = BrowserSource.choices(candidates)
                 if (found.isEmpty() && items.size > 1 && (pressed || scope == "blob")) {
-                    hint.text = "Multiple streams. Play one video and try again."
+                    message("Multiple streams. Play one video and try again.")
                     return@evaluateJavascript
                 }
                 offer(items, duration, id)

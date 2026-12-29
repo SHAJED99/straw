@@ -16,13 +16,16 @@ Preview build on the Redmi over USB. Flutter analysis was clean. 57 Flutter, 113
 
 Passed: external HTTPS intent, long press, rename, duplicate prompt, MP4 save (matching SHA-256), live progress and completion notification taps, playback in Straw and an external player, private tab history and screenshot blocking, offline page, landscape, pause and cancel. A 480p HLS save survived a Wi-Fi interruption and a 180p DASH save completed. Both decoded without errors at full length.
 
-Open findings:
+Findings, fixed and rechecked on the Redmi the same day:
 
-- Library rows, Library search and notifications use the original title after a rename, so renamed files look identical.
-- Resume left a task paused once and worked on the only valid retry. Cause unknown.
-- "Could not load page." is pale text on a white page and is hard to read.
-- With eight qualities, the Download button is below the visible part of the save sheet. DASH sizes are missing.
-- The source chooser is a grey system dialog. Active says "No downloads yet" when completed files exist.
+- Library rows, Library search, the player and notifications now use the saved file name. Earlier renamed files show correctly too. The notification text is covered by a device test only.
+- A page that cannot load shows a Straw screen with Try again, which recovered after Wi-Fi returned.
+- Download stays visible below the scrolling list. DASH sizes use the player's length. Large sizes show in GB.
+- Browser dialogs use Straw's colours. Active says "No active downloads" when completed files exist.
+
+Still unexplained: Resume left a task paused once. Six later attempts worked, four of them quick repeats and one after an 18 second pause. A possible race between a paused run ending and its replacement starting was closed, but the new test also passes without that change, so it is not a confirmed cause.
+
+After the fixes, analysis was clean and 58 Flutter, 114 JVM and 41 device tests passed.
 
 Not tested: alternate storage providers, a folder permission loss, process death during a transfer, and other Android versions. Testing stopped at 1% battery.
 

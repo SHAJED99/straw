@@ -24,6 +24,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.yield
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -46,11 +47,12 @@ class TaskSchedulerTest {
     private val notes = Collections.synchronizedList(mutableListOf<String>())
     /** Fake runs of these ids move to PROCESSING before they wait for their result. */
     private val processing = Collections.synchronizedSet(mutableSetOf<Long>())
+    private val titles = ConcurrentHashMap<Long, String>()
     private lateinit var scheduler: TaskScheduler
 
     private val notifier = object : TaskNotifier {
         override fun summary(active: Int, total: Int) { notes += "summary $active/$total" }
-        override fun taskCompleted(taskId: Long, title: String, file: FinalFile) { notes += "done $taskId" }
+        override fun taskCompleted(taskId: Long, title: String, file: FinalFile) { notes += "done $taskId"; titles[taskId] = title }
         override fun taskFailed(taskId: Long, title: String, code: ErrorCode) { notes += "failed $taskId $code" }
         override fun cancelTask(taskId: Long) { notes += "cancel $taskId" }
     }
@@ -138,6 +140,33 @@ class TaskSchedulerTest {
         assertEquals(TaskStatus.CANCELLED, status(b))
         assertTrue("cancel $b" in notes)
         assertFalse(scheduler.pause(a))   // not running any more
+    }
+
+    @Test fun aQuickResumeKeepsTheNewRunUnderControl() = test {
+        // A free slot lets the new run start before the paused one has left the scheduler.
+        config.value = DownloadConfig(parallelDownloads = 3, wifiOnly = false)
+        val (id, _) = add("a", "keeps-the-loop-alive")
+        val loop = async { scheduler.runUntilIdle() }
+        repeat(2) { started.receive() }
+        repeat(100) {
+            assertTrue("pause $it", scheduler.pause(id))
+            while (status(id) != TaskStatus.PAUSED) yield()
+            assertTrue(repo.transition(id, TaskStatus.QUEUED))
+            assertEquals(id, started.receive())
+            delay(2)
+        }
+        assertTrue(scheduler.cancel(id))
+        awaitStatus(id, TaskStatus.CANCELLED)
+        loop.cancel()
+    }
+
+    @Test fun completionUsesTheSavedFileName() = test {
+        val id = add("a").single()
+        val loop = async { scheduler.runUntilIdle() }
+        started.receive()
+        result(id).complete(TaskOutcome.Completed(FinalFile("content://x/1", "My.name.mp4", "video/mp4", 10), null))
+        loop.await()
+        assertEquals("My.name", titles[id])
     }
 
     @Test fun processingCannotBePausedAndOutlivesNetworkLoss() = test {
