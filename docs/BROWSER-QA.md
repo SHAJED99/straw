@@ -10,6 +10,22 @@ The earlier Straw v0.2.0 preview saved the MDN WebM and MP4 with matching checks
 
 ## v0.3.0 preview results on Redmi 10 2022, Android 13
 
+### Full test of the browser-first build, December 29
+
+Preview build on the Redmi over USB. Flutter analysis was clean. 57 Flutter, 113 JVM and 39 instrumentation tests passed. `lintDebug` did not run: Gradle cannot configure `audio_session` lint with the project and pub cache on different drives.
+
+Passed: external HTTPS intent, long press, rename, duplicate prompt, MP4 save (matching SHA-256), live progress and completion notification taps, playback in Straw and an external player, private tab history and screenshot blocking, offline page, landscape, pause and cancel. A 480p HLS save survived a Wi-Fi interruption and a 180p DASH save completed. Both decoded without errors at full length.
+
+Open findings:
+
+- Library rows, Library search and notifications use the original title after a rename, so renamed files look identical.
+- Resume left a task paused once and worked on the only valid retry. Cause unknown.
+- "Could not load page." is pale text on a white page and is hard to read.
+- With eight qualities, the Download button is below the visible part of the save sheet. DASH sizes are missing.
+- The source chooser is a grey system dialog. Active says "No downloads yet" when completed files exist.
+
+Not tested: alternate storage providers, a folder permission loss, process death during a transfer, and other Android versions. Testing stopped at 1% battery.
+
 ### Local changes tested on December 29
 
 In the browser-first build, ADB launch intents opened Downloads cold and over a live MDN tab. Back returned to the page. The launcher opened browser home, the shortcut was registered and Add link displayed the form. The normal tab survived process restart and loaded on selection. These checks simulated notification actions. A live notification tap, completed-file handoff and external link chooser still need end-to-end verification.

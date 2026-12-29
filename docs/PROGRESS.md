@@ -23,7 +23,9 @@ Last updated: 2026-12-29
 - [x] **4. Save** Show available formats, quality and size when known. Support rename and destination selection.
 - [x] **5. Privacy and tools** Add isolated private tabs, clearable history, bookmarks, desktop view, find on page and popup controls. Test storage separation before labelling a tab private.
 - [x] **6. Test suites** Analysis clean. 57 Flutter, 113 JVM and 39 Redmi device tests passed, including selection through an overlay on a two-video page.
-- [ ] Finish the remaining [device checks](BROWSER-QA.md), including alternate storage writes, interrupted adaptive transfers and a full DASH save.
+- [x] Full test of the browser-first build: interrupted HLS, DASH and live notification taps passed. See [results](BROWSER-QA.md).
+- [ ] Fix the open findings from the full test, starting with renamed files showing the original title and the unexplained Resume failure.
+- [ ] Finish the remaining [device checks](BROWSER-QA.md), including alternate storage writes and other Android versions.
 - [x] **7. Prerelease** Verified the published v0.3.0 prerelease, all four APK checksums and signatures, and stable API, redirect and website links to v0.1.4. The stable in-app check remains a separate device test.
 - [x] **Local browser preview, December 29** Installed editable shortcuts, inline search, tab previews, swipe navigation, bottom tools and a unified save sheet on the Redmi. This redesign is unpublished.
 
@@ -177,6 +179,7 @@ Legend: `[x]` done · `[ ]` outstanding · *(Should)* may slip to v1.1
 
 | Date | What changed |
 | --- | --- |
+| 2026-12-29 | Fully tested the browser-first build on the Redmi. 57 Flutter, 113 JVM and 39 device tests passed. Interrupted HLS, DASH and notification taps passed. Recorded open UI findings and one unexplained Resume failure. |
 | 2026-12-28 | Published v0.1.4 from v0.1.3 with the branded Share Straw link and no browser. 52 Flutter and 92 JVM tests passed. Agreed on v0.3.0 as a two-mode prerelease. |
 | 2026-12-27 | Kept v0.2.0 as a prerelease. Tested DOM storage in a local preview on Redmi. |
 | 2026-12-26 | Prepared v0.1.3. A connection dropped during a transfer is now a network error (E05), so it is retried; it used to fail with E99. The retries also cover the info lookup at the start of a task (`TaskRunner.withRetries`). Checked on the Android 15 emulator with a local server that cut the first 13 responses: both test tasks waited 5 s, resumed the partial file and saved a byte-identical video. The emulator's NAT loses the last byte of some responses, so use `adb reverse` for local servers; its YouTube failures do not show how phones behave. Analysis clean, 52 Flutter and 92 JVM tests passed. |
