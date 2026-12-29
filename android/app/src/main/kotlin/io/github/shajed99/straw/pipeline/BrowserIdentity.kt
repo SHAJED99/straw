@@ -3,7 +3,6 @@ package io.github.shajed99.straw.pipeline
 import io.github.shajed99.straw.browser.BrowserSource
 import io.github.shajed99.straw.errors.ErrorCode
 import io.github.shajed99.straw.errors.StrawError
-import java.net.URI
 import kotlin.math.abs
 
 /** A successful extraction can describe an entirely different clip after a redirect. */
@@ -13,8 +12,8 @@ internal object BrowserIdentity {
         val source = BrowserSource.selected(url) ?: reject("Unrecognized source")
         if (info.isPlaylist) reject("Expected one video")
         if (info.hasDrm == true || info.isLive == true || info.liveStatus in setOf("is_live", "is_upcoming")) return
-        val expected = URI(source.url)
-        fun matches(value: String?): Boolean = value?.let { BrowserSource.page(it.substringBefore('#')) } == expected
+        val expected = BrowserSource.page(source.url)?.uri()
+        fun matches(value: String?): Boolean = value?.let { BrowserSource.page(it.substringBefore('#'))?.uri() } == expected
         val actual = info.duration
         if (durationSec != null && durationSec > 0 && actual != null && actual.isFinite() && actual > 0 &&
             abs(durationSec - actual) > (durationSec * 0.01).coerceIn(2.0, 10.0)) {

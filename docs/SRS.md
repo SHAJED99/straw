@@ -379,7 +379,7 @@ These requirements apply to the browser-first development preview. Stable distri
 | ID | Observable requirement | Check |
 | --- | --- | --- |
 | SRS-BRW-01 | The launcher shall open browser home. Download notifications shall open the queue or the completed file. Share shall open the picker. Back from Downloads shall restore the browser. Only normal tab addresses may persist. | B01 |
-| SRS-BRW-02 | Browser shall support search, HTTPS addresses, favorites, navigation, tab previews, bookmarks, history controls, desktop view and find on page. | B02 |
+| SRS-BRW-02 | Browser shall support search, HTTPS addresses (HTTP links open as HTTPS), favorites, navigation, tab previews, bookmarks, history controls, desktop view and find on page. | B02 |
 | SRS-BRW-03 | Long press, the player download control and the media toolbar shall open a common save flow. Detection shall be scoped to the active tab and document. | B03, B04 |
 | SRS-BRW-04 | The user shall confirm a format, valid filename and destination before enqueue. Cancellation creates no task. Repeated confirmation creates at most one. | B05 |
 | SRS-BRW-05 | Private browsing shall isolate storage and history from normal tabs, avoid persisted previews and clear session data on exit. Disclose persistent downloads before confirmation. | B06 |

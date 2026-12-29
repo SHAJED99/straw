@@ -83,9 +83,29 @@ class StrawApiImpl(activity: BridgeActivity, messenger: BinaryMessenger) : Andro
     }
 
     override fun pause(taskId: Long, callback: (Result<Unit>) -> Unit) = io(callback) {
-        if (!sl.scheduler.pause(taskId)) {
-            check(tasks.get(taskId)?.status == TaskStatus.QUEUED && tasks.transition(taskId, TaskStatus.PAUSED))
+        if (!stopTask(taskId, TaskStatus.PAUSED, setOf(TaskStatus.QUEUED), sl.scheduler::pause)) {
+            throw FlutterError("E99", "This download can't be paused right now.")
         }
+    }
+
+    /**
+     * Stops a running task through the scheduler, or moves an idle one itself. Between "queued" and
+     * "running" neither works for a moment, so it tries again: a task must never look stopped while
+     * it runs. True when the task is stopping or already in [to].
+     */
+    private suspend fun stopTask(id: Long, to: TaskStatus, idle: Set<TaskStatus>, stop: (Long) -> Boolean): Boolean {
+        repeat(20) {
+            if (stop(id)) return true
+            if (tasks.transition(id, to, from = idle)) {
+                if (to == TaskStatus.CANCELLED) sl.finishCancelled(id)
+                return true
+            }
+            val status = tasks.get(id)?.status
+            if (status == to || status == null && to == TaskStatus.CANCELLED) return true
+            if (status != TaskStatus.DOWNLOADING && status !in idle) return false
+            kotlinx.coroutines.delay(50)
+        }
+        return false
     }
 
     private suspend fun restart(id: Long, expected: TaskStatus) {
@@ -96,10 +116,9 @@ class StrawApiImpl(activity: BridgeActivity, messenger: BinaryMessenger) : Andro
     override fun resume(taskId: Long, callback: (Result<Unit>) -> Unit) = io(callback) { restart(taskId, TaskStatus.PAUSED) }
     override fun retry(taskId: Long, callback: (Result<Unit>) -> Unit) = io(callback) { restart(taskId, TaskStatus.FAILED) }
     override fun cancel(taskId: Long, callback: (Result<Unit>) -> Unit) = io(callback) {
-        if (!sl.scheduler.cancel(taskId)) {
-            check(tasks.get(taskId)?.status !in io.github.shajed99.straw.queue.TaskStateMachine.running)
-            check(tasks.transition(taskId, TaskStatus.CANCELLED))
-            sl.cleanUpCancelled(taskId)
+        val idle = setOf(TaskStatus.QUEUED, TaskStatus.PAUSED, TaskStatus.WAITING_FOR_NETWORK, TaskStatus.FAILED)
+        if (!stopTask(taskId, TaskStatus.CANCELLED, idle, sl.scheduler::cancel)) {
+            throw FlutterError("E99", "This download can't be cancelled right now.")
         }
     }
 

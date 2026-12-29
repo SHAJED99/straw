@@ -80,7 +80,8 @@ class Processor {
                 }
             }
             is Processing.ConvertAudio -> {
-                val a = part(parts, PartRole.AUDIO)
+                // Sites with only combined files give one SINGLE part; its audio track is decoded.
+                val a = parts.media.values.singleOrNull() ?: part(parts, PartRole.AUDIO)
                 onStage(TaskStage.CONVERTING)
                 step(out) { fd, cancelled ->
                     when (processing.to) {

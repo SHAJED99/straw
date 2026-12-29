@@ -47,7 +47,8 @@ object ErrorMapper {
     fun fromEngine(stderr: String, exitCode: Int? = null): StrawError {
         // youtubedl-android always points yt-dlp at a missing FFmpeg; those warnings mean nothing (8.5).
         val lines = stderr.lines().filterNot { it.trimStart().startsWith("WARNING:") }
-        val text = lines.joinToString("\n").lowercase()
+        // Sites write "you’re" with a curly apostrophe.
+        val text = lines.joinToString("\n").lowercase().replace('\u2019', '\'')
         val code = rules.firstOrNull { it.matches(text) }?.code ?: ErrorCode.E99
         val message = lines.lastOrNull { it.trimStart().startsWith("ERROR:") }?.trim()
             ?: lines.firstOrNull { it.isNotBlank() }?.trim()

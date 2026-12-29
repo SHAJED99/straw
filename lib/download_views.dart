@@ -570,7 +570,7 @@ class TaskCard extends GetView<DownloadController> {
                         ? 'Failed · ${task.errorCode ?? 'E99'}'
                         : status == TaskStatus.waitingForNetwork
                         ? 'Waiting for network'
-                        : '${task.stage?.name ?? status.name}${percent == null ? '' : ' · ${percent.round()}%'}${size(task.downloadedBytes)}',
+                        : '${statusLabel(status, task.stage)}${percent == null ? '' : ' · ${percent.round()}%'}${size(task.downloadedBytes)}',
                   ),
                 ),
                 if (status == TaskStatus.paused)
@@ -622,7 +622,7 @@ class TaskCard extends GetView<DownloadController> {
             ],
             if (status == TaskStatus.downloading && task.speedBps != null)
               Text(
-                '${(task.speedBps! / 1024).round()} KB/s${task.etaSec == null ? '' : ' · ${task.etaSec}s left'}',
+                '${(task.speedBps! / 1024).round()} KB/s${task.etaSec == null ? '' : ' · ${timeLeft(task.etaSec!)}'}',
               ),
             if (status == TaskStatus.downloading ||
                 status == TaskStatus.processing)

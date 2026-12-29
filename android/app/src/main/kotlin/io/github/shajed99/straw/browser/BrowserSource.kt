@@ -2,6 +2,57 @@ package io.github.shajed99.straw.browser
 
 import java.net.URI
 
+/** A web address parsed the way browsers do: java.net.URI alone refuses many that work. */
+internal data class WebAddress(
+    val url: String, val scheme: String, val host: String, val port: Int, val rawAuthority: String,
+    val path: String, val query: String?, val rawQuery: String?,
+) {
+    override fun toString() = url
+    fun uri() = URI(url)
+
+    companion object {
+        private val plainHost = Regex("([A-Za-z0-9._-]+)(?::([0-9]{1,5}))?")
+
+        /** Percent-encodes what java.net.URI refuses after the host. The host itself is never repaired. */
+        fun encode(raw: String): String {
+            val start = raw.indexOf("://").let { if (it < 0) return raw else it + 3 }
+            val tail = raw.indexOfAny(charArrayOf('/', '?', '#'), start).let { if (it < 0) return raw else it }
+            val out = StringBuilder(raw.substring(0, tail))
+            var query = false
+            var fragment = false
+            for (i in tail until raw.length) {
+                val c = raw[i]
+                val bad = when (c) {
+                    ' ', '"', '<', '>', '\\', '^', '`', '{', '|', '}' -> true
+                    '[', ']' -> !query && !fragment
+                    '#' -> fragment
+                    '%' -> !(i + 2 < raw.length && raw[i + 1].isHex() && raw[i + 2].isHex())
+                    else -> false
+                }
+                if (c == '?') query = true
+                if (c == '#') fragment = true
+                if (bad) out.append("%%%02X".format(c.code)) else out.append(c)
+            }
+            return out.toString()
+        }
+
+        private fun Char.isHex() = this in '0'..'9' || this in 'a'..'f' || this in 'A'..'F'
+
+        /** Null when it is not a hierarchical address, or carries a user name or password. */
+        fun parse(raw: String): WebAddress? {
+            val uri = runCatching { URI(encode(raw)) }.getOrNull() ?: return null
+            val authority = uri.rawAuthority ?: return null
+            if (uri.rawUserInfo != null || '@' in authority) return null
+            // URI leaves the host empty for names with an underscore.
+            val plain = if (uri.host == null) plainHost.matchEntire(authority) ?: return null else null
+            val host = uri.host ?: plain!!.groupValues[1]
+            val port = if (plain == null) uri.port else plain.groupValues[2].toIntOrNull() ?: -1
+            return WebAddress(uri.toString(), uri.scheme ?: return null, host, port, authority,
+                uri.path.orEmpty(), uri.query, uri.rawQuery)
+        }
+    }
+}
+
 /** Only expose ordinary HTTPS media links. PlaylistRequest handles public HLS context separately. */
 internal data class BrowserSource(val url: String, val format: String, val label: String) {
     companion object {
@@ -10,21 +61,45 @@ internal data class BrowserSource(val url: String, val format: String, val label
             "(?i)(?:^|[&;])(?:access_token|token|auth|authorization|session|sessionid|key|api_key|signature|sig|policy|x-amz-[^=]+|x-goog-[^=]+)="
         )
 
-        fun page(raw: String?): URI? {
+        fun page(raw: String?): WebAddress? {
             if (raw == null || raw.length > 8192) return null
-            val uri = runCatching { URI(raw) }.getOrNull() ?: return null
-            val host = uri.host?.lowercase()?.trimEnd('.') ?: return null
-            if (uri.scheme != "https" || uri.rawUserInfo != null || uri.port !in listOf(-1, 443)) return null
+            val uri = WebAddress.parse(raw) ?: return null
+            val host = uri.host.lowercase().trimEnd('.')
+            if (uri.scheme != "https" || uri.port !in listOf(-1, 443)) return null
             if ('.' !in host || host.substringAfterLast('.') in setOf("localhost", "local", "internal", "lan", "home")) return null
             if (host.substringAfterLast('.').firstOrNull()?.isLetter() != true || host.startsWith("[")) return null
             return uri
         }
 
+        /** The https form of an http link, or null when it is not a public http page. */
+        fun secure(raw: String?): String? {
+            if (raw == null || !raw.startsWith("http://", ignoreCase = true)) return null
+            val rest = raw.substring(7).replace(Regex("^([^/?#]*):80(?=[/?#]|$)"), "$1")
+            return page("https://$rest")?.toString()
+        }
+
+        private val identity = setOf("v", "id", "video", "video_id", "vid", "clip", "watch", "p")
+        /** Whether two addresses of one tab show the same video page; seek times and tracking don't count. */
+        fun sameVideoPage(a: String?, b: String?): Boolean {
+            val x = page(a) ?: return a == b
+            val y = page(b) ?: return false
+            fun ids(p: WebAddress) = p.rawQuery.orEmpty().split('&')
+                .filter { it.substringBefore('=').lowercase() in identity }.toSet()
+            return x.host.equals(y.host, true) && x.path == y.path && ids(x) == ids(y)
+        }
+
+        private val otherSchemes = setOf("javascript", "data", "file", "content", "intent", "about", "blob",
+            "mailto", "tel", "sms", "market", "view-source", "chrome")
         fun address(value: String): String? {
             val text = value.trim()
             if (text.isBlank() || text.length > 2048) return null
-            if (Regex("^[a-zA-Z][a-zA-Z0-9+.-]*:").containsMatchIn(text)) return page(text)?.toString()
-            if (text.none { it.isWhitespace() } && ('.' in text || text == "localhost")) {
+            secure(text)?.let { return it }
+            val scheme = Regex("^([a-zA-Z][a-zA-Z0-9+.-]*):").find(text)?.groupValues?.get(1)?.lowercase()
+            if (scheme == "https" || scheme in otherSchemes || text.contains("://")) return page(text)?.toString()
+            // 'site:example.com cats' and '3.5' are searches; 'example.com:443' and '192.168.0.1' are not.
+            val number = Regex("[0-9]+([.][0-9]+)?").matches(text)
+            if (!number && text.none { it.isWhitespace() } && (scheme == null || '.' in scheme) &&
+                ('.' in text || text == "localhost")) {
                 return page("https://$text")?.toString()
             }
             return "https://www.google.com/search?q=" + java.net.URLEncoder.encode(text, "UTF-8")
@@ -65,16 +140,17 @@ internal data class BrowserSource(val url: String, val format: String, val label
             val unique = candidates.distinctBy { it.url }
             val children = mutableSetOf<String>()
             val hls = unique.filter { it.format == "HLS" }
-            val directories = hls.groupBy { URI(it.url).resolve(".") }
+            fun link(source: BrowserSource) = URI(WebAddress.encode(source.url))
+            val directories = hls.groupBy { link(it).resolve(".") }
             for (stream in hls) {
-                val dir = URI(stream.url).resolve(".")
+                val dir = link(stream).resolve(".")
                 if (!variantFolder.matches(dir.path.trimEnd('/').substringAfterLast('/'))) continue
                 val root = directories[dir.resolve("../")]?.singleOrNull() ?: continue
                 if (hls.indexOf(root) < hls.indexOf(stream)) children.add(stream.url)
             }
-            unique.filter { it.format == "HLS" }.groupBy { URI(it.url).resolve(".") }.values.forEach { group ->
+            unique.filter { it.format == "HLS" }.groupBy { link(it).resolve(".") }.values.forEach { group ->
                 val (tracks, roots) = group.partition {
-                    rendition.matches(URI(it.url).path.substringAfterLast('/'))
+                    rendition.matches(link(it).path.substringAfterLast('/'))
                 }
                 if (roots.size == 1) children.addAll(tracks.map { it.url })
             }
@@ -83,11 +159,11 @@ internal data class BrowserSource(val url: String, val format: String, val label
             val remaining = unique.filter { it.format == "HLS" && it.url !in children }
             if (remaining.size == 3 && children.isEmpty()) {
                 val (tracks, roots) = remaining.partition {
-                    rendition.matches(URI(it.url).path.substringAfterLast('/'))
+                    rendition.matches(link(it).path.substringAfterLast('/'))
                 }
                 if (roots.size == 1 && roots.single() == remaining.first() &&
-                    tracks.map { URI(it.url).path.substringAfterLast('/').take(5).lowercase() }.toSet() == setOf("audio", "video") &&
-                    remaining.map { URI(it.url).host }.distinct().size == 1) {
+                    tracks.map { link(it).path.substringAfterLast('/').take(5).lowercase() }.toSet() == setOf("audio", "video") &&
+                    remaining.map { link(it).rawAuthority }.distinct().size == 1) {
                     children.addAll(tracks.map { it.url })
                 }
             }

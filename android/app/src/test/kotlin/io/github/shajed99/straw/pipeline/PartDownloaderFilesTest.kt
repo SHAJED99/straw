@@ -22,6 +22,19 @@ class PartDownloaderFilesTest {
         assertNull(PartDownloader.finishedFile(dir, "s"))
     }
 
+    @Test fun bytesOfAnotherFormatAreNotContinued() {
+        val dir = tmp.newFolder()
+        fun spec(id: String) = PartSpec(PartRole.VIDEO, id, "mp4", null)
+        PartDownloader.dropOtherFormat(dir, spec("137"))
+        val partial = dir.put("v.mp4.part"); val audio = dir.put("a.m4a.part")
+        PartDownloader.dropOtherFormat(dir, spec("137"))
+        assertEquals(true, partial.exists())
+        PartDownloader.dropOtherFormat(dir, spec("299"))
+        assertEquals(false, partial.exists())
+        assertEquals(true, audio.exists())
+        assertNull(PartDownloader.finishedFile(dir, "v"))
+    }
+
     @Test fun extrasAreFound() {
         val dir = tmp.newFolder()
         dir.put("v.webm")

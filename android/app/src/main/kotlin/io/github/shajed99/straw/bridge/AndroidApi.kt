@@ -1,10 +1,12 @@
 package io.github.shajed99.straw.bridge
 
 import android.Manifest
+import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
+import android.provider.DocumentsContract
 import android.provider.Settings
 import android.widget.Toast
 import androidx.core.app.NotificationManagerCompat
@@ -93,8 +95,12 @@ abstract class AndroidApi(private val activity: BridgeActivity) : StrawHostApi {
     }
     private fun provider(file: File) = FileProvider.getUriForFile(activity, activity.packageName + ".files", file)
     override fun openFile(contentUri: String, mimeType: String) {
-        activity.startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(external(contentUri), mimeType)
-            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
+        try {
+            activity.startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(external(contentUri), mimeType)
+                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
+        } catch (_: ActivityNotFoundException) {
+            throw FlutterError("E99", "No app on this phone can open this file.")
+        }
     }
     override fun shareFiles(contentUris: List<String>, mimeType: String) {
         val files = ArrayList(contentUris.map(::external))
@@ -107,18 +113,27 @@ abstract class AndroidApi(private val activity: BridgeActivity) : StrawHostApi {
             try {
                 resolver.openFileDescriptor(external(it), "r")?.close()
                 true
-            } catch (_: java.io.FileNotFoundException) {
-                false
-            } catch (_: Exception) {
+            } catch (e: Exception) {
                 // Permission and transient provider failures are not evidence of deletion.
-                true
+                !isMissing(e)
             }
         }
     }
+    /** A folder provider reports a deleted document as an IllegalArgumentException naming the cause. */
+    private fun isMissing(e: Exception) = e is java.io.FileNotFoundException ||
+        e is IllegalArgumentException && e.message?.contains("FileNotFoundException") == true
     override fun savedSubtitles(contentUri: String, callback: (Result<Map<String, String>>) -> Unit) =
         io(callback) { sl.targets.savedSubtitles(contentUri) }
     override fun deleteFile(contentUri: String, callback: (Result<Boolean>) -> Unit) = io(callback) {
-        val removed = resolver.delete(external(contentUri), null, null) > 0
+        val uri = external(contentUri)
+        // Providers of custom folders refuse ContentResolver.delete().
+        val removed = if (DocumentsContract.isDocumentUri(activity, uri)) {
+            try {
+                DocumentsContract.deleteDocument(resolver, uri)
+            } catch (e: Exception) {
+                if (isMissing(e)) true else throw e
+            }
+        } else resolver.delete(uri, null, null) > 0
         if (removed) sl.targets.forgetSubtitles(contentUri)
         removed
     }

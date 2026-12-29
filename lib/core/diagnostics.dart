@@ -19,7 +19,7 @@ abstract final class Diagnostics {
   }
 
   static String classify(String message) {
-    final text = message.toLowerCase();
+    final text = message.toLowerCase().replaceAll('\u2019', "'");
     final status = RegExp(r'http(?: error)?[ :]+([45]\d\d)\b').firstMatch(text);
     if (status != null) return 'HTTP ${status[1]}';
     for (final item in const {
@@ -27,6 +27,8 @@ abstract final class Diagnostics {
       'ip address is blocked': 'IP blocked',
       'authentication is required': 'Login required',
       'login required': 'Login required',
+      "confirm you're not a bot": 'Rate limited',
+      'confirm your age': 'Age restricted',
       'sign in': 'Login required',
       'no video found': 'No public video',
       'no downloadable formats': 'No formats',

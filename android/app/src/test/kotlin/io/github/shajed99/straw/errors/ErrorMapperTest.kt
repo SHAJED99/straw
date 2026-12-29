@@ -24,6 +24,7 @@ class ErrorMapperTest {
             "ERROR: [youtube] x: The uploader has not made this video available in your country" to ErrorCode.E04,
             "ERROR: [youtube] x: Video unavailable. This video is not available in your country" to ErrorCode.E04,
             "ERROR: [youtube] x: Sign in to confirm you're not a bot. HTTP Error 429: Too Many Requests" to ErrorCode.E09,
+            "ERROR: [youtube] x: Sign in to confirm you’re not a bot. This helps protect our community." to ErrorCode.E09,
             "ERROR: unable to write data: [Errno 28] No space left on device" to ErrorCode.E06,
             "ERROR: [youtube] x: Unable to download webpage: <urlopen error [Errno 7] No address associated with hostname>" to ErrorCode.E05,
             "ERROR: [vimeo] 1: Unable to download webpage: HTTP Error 404: Not Found" to ErrorCode.E07,

@@ -143,7 +143,9 @@ class TaskRepository(
         to: TaskStatus,
         stage: TaskStage? = null,
         error: StrawError? = null,
-    ): Boolean = move(id, to, stage, error) { it }
+        /** When set, the task moves only if it is in one of these states right now. */
+        from: Set<TaskStatus>? = null,
+    ): Boolean = move(id, to, stage, error, from) { it }
 
     /** DOWNLOADING or PROCESSING → COMPLETED, storing the saved file. False if not allowed. */
     suspend fun complete(id: Long, result: FinalFile, thumbnailPath: String?): Boolean =
@@ -162,10 +164,12 @@ class TaskRepository(
         to: TaskStatus,
         stage: TaskStage?,
         error: StrawError?,
+        from: Set<TaskStatus>? = null,
         patch: (TaskEntity) -> TaskEntity,
     ): Boolean {
         val updated = mutex.withLock {
             val t = dao.get(id) ?: return false
+            if (from != null && t.status !in from) return false
             if (!TaskStateMachine.canMove(t.status, to)) {
                 Log.w(TAG, "task $id: refused ${t.status} → $to")
                 return false
@@ -334,6 +338,17 @@ class TaskRepository(
         processingIds.remove(id)
         throttle.forget(id)
         changeFlow.tryEmit(Unit)
+    }
+
+    /**
+     * Deletes a cancelled task's row with its link. Kept while a half-saved file recorded in it is
+     * still on disk, so the next start can delete that file.
+     */
+    suspend fun removeCancelled(id: Long) {
+        val task = dao.get(id) ?: return
+        if (task.status != TaskStatus.CANCELLED) return
+        if (task.outputUri?.let { it.startsWith("/") && java.io.File(it).exists() } == true) return
+        remove(id)
     }
 
     /** DOWNLOADING, PROCESSING, WAITING_FOR_NETWORK → QUEUED (SRS-DL-09). Returns the count. */

@@ -56,6 +56,22 @@ class TaskRepositoryTest {
         subtitleLangs = listOf("en", "bn"),
     )
 
+    @Test fun aStopNeverOverridesATaskThatJustStarted() = runTest {
+        val id = repo.insert(listOf(req("https://e.org/1"))).single()
+        assertTrue(repo.transition(id, TaskStatus.DOWNLOADING))
+        assertFalse(repo.transition(id, TaskStatus.PAUSED, from = setOf(TaskStatus.QUEUED)))
+        assertEquals(TaskStatus.DOWNLOADING, repo.get(id)!!.status)
+    }
+
+    @Test fun onlyCancelledTasksAreForgotten() = runTest {
+        val (a, b) = repo.insert(listOf(req("https://e.org/1"), req("https://e.org/2")))
+        repo.transition(a, TaskStatus.CANCELLED)
+        repo.removeCancelled(a)
+        repo.removeCancelled(b)
+        assertNull(repo.get(a))
+        assertNotNull(repo.get(b))
+    }
+
     @Test fun insertMapsFieldsKeepsOrderAndEmits() = runTest {
         val events = mutableListOf<TaskEvent>()
         val job = launch(UnconfinedTestDispatcher(testScheduler)) { bus.events.toList(events) }

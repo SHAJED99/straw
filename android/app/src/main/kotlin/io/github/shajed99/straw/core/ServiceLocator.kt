@@ -124,7 +124,7 @@ object ServiceLocator {
         thumbsDir = File(app.filesDir, "thumbs")
         targets = OutputTargetFactory(app, config)
         scheduler = TaskScheduler(tasks, config.changes, network.state, ::runnerFor, notifications,
-            ::cleanUpCancelled, ::prepareEngine)
+            ::finishCancelled, ::prepareEngine)
         infoCache = InfoCache(File(app.cacheDir, "info"), clock)
         http = HttpsClient("Straw/${BuildConfig.VERSION_NAME}")
         jsBridge = JsChallengeBridge(app)
@@ -186,6 +186,7 @@ object ServiceLocator {
                 .onFailure { Log.w(TAG, "Update recovery failed", it) }
         }
         scope.launch {
+            QueueStarter.dropOldQueue(app)
             recovered.await()
             if (tasks.hasWork()) QueueStarter.ensureRunning(app)
         }
@@ -214,5 +215,11 @@ object ServiceLocator {
     suspend fun cleanUpCancelled(id: Long) {
         tasks.get(id)?.outputUri?.let { targets.discard(it) }
         workDirs.delete(id)
+    }
+
+    /** A cancelled task leaves nothing behind, not even its link. */
+    suspend fun finishCancelled(id: Long) {
+        cleanUpCancelled(id)
+        tasks.removeCancelled(id)
     }
 }

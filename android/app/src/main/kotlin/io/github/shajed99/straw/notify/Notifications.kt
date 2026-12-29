@@ -12,6 +12,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.SystemClock
 import io.github.shajed99.straw.bridge.TaskEvent
+import io.github.shajed99.straw.bridge.TaskStatus
 import io.github.shajed99.straw.queue.TaskStateMachine
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
@@ -104,6 +105,8 @@ class Notifications(private val ctx: Context) : TaskNotifier {
         if (event.status !in TaskStateMachine.running) {
             lastProgress.remove(id)
             nm.cancel(progressId(id))
+            // Retried or cancelled: an old "Download failed" no longer applies.
+            if (event.status == TaskStatus.QUEUED || event.status == TaskStatus.CANCELLED) nm.cancel(doneId(id))
             return
         }
         val now = SystemClock.elapsedRealtime()
@@ -111,10 +114,10 @@ class Notifications(private val ctx: Context) : TaskNotifier {
         lastProgress[id] = now
         val percent = event.percent?.toInt()?.coerceIn(0, 100)
         val details = listOfNotNull(
-            event.stage?.name?.lowercase()?.replace('_', ' '),
+            event.stage?.name?.lowercase()?.replace('_', ' ')?.replaceFirstChar { it.uppercase() },
             percent?.let { "$it%" },
             event.speedBps?.let { "${it / 1024} KB/s" },
-            event.etaSec?.let { "${it / 60}m ${it % 60}s left" },
+            event.etaSec?.let(::timeLeft),
         ).joinToString(" · ")
         post(progressId(id), NotificationCompat.Builder(ctx, CH_DOWNLOADS)
             .setSmallIcon(R.drawable.ic_stat_straw)
@@ -185,6 +188,13 @@ class Notifications(private val ctx: Context) : TaskNotifier {
         const val ACTION_DOWNLOADS = "io.github.shajed99.straw.DOWNLOADS"
         const val ACTION_ADD = "io.github.shajed99.straw.ADD_LINK"
         const val ACTION_OPEN_FILE = "io.github.shajed99.straw.OPEN_FILE"
+
+        /** '45s left', '3m 20s left', '1h 5m left'. */
+        internal fun timeLeft(seconds: Long): String = when {
+            seconds >= 3600 -> "${seconds / 3600}h ${seconds % 3600 / 60}m left"
+            seconds >= 60 -> "${seconds / 60}m ${seconds % 60}s left"
+            else -> "${seconds}s left"
+        }
 
         fun progressId(taskId: Long) = (1_000 + taskId).toInt()
         fun doneId(taskId: Long) = (100_000 + taskId).toInt()

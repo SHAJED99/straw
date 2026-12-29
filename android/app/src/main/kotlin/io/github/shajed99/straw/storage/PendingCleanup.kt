@@ -28,6 +28,7 @@ object PendingCleanup {
                 }
             }
         }
+        for (task in tasks.byStatus(TaskStatus.CANCELLED)) tasks.removeCancelled(task.id)
         if (Build.VERSION.SDK_INT < 29) return
         val protected = tasks.visible().filterNot { it.status == TaskStatus.FAILED }
             .mapNotNull { it.outputUri?.substringAfterLast('/')?.toLongOrNull() }.toSet()

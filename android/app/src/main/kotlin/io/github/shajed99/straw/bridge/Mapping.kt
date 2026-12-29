@@ -14,10 +14,8 @@ internal fun List<YtEntry>.page(offset: Long) = mapIndexed { i, item ->
     MultiEntry(offset + i + 1, item.url.orEmpty(), item.title, item.thumbnail, item.duration?.toLong(), unavailable)
 }
 
-internal fun isWebUrl(value: String?): Boolean = runCatching {
-    val uri = java.net.URI(value!!)
-    uri.scheme?.lowercase() in setOf("https", "http") && uri.host != null && uri.userInfo == null
-}.getOrDefault(false)
+internal fun isWebUrl(value: String?): Boolean =
+    value?.let { io.github.shajed99.straw.browser.WebAddress.parse(it) }?.scheme?.lowercase() in setOf("https", "http")
 
 internal fun YtInfo.media(url: String, token: String, av1: Boolean): MediaInfo {
     val list = entries.orEmpty()

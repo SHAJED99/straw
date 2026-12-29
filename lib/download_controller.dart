@@ -226,6 +226,8 @@ class DownloadController extends GetxController
       );
       return;
     }
+    // A notification tapped over the player or a dialog must show what it names.
+    Get.key.currentState?.popUntil((route) => route.isFirst);
     if (contentUri == 'add') return addLink();
     if (contentUri == 'downloads' || contentUri == 'invalid') {
       tab.value = 0;
@@ -289,9 +291,12 @@ class DownloadController extends GetxController
         _again = false;
         final rows = await api.listTasks();
         if (rows.any((t) => t.status == TaskStatus.completed)) {
-          final done = await api.takeCompletedTasks();
-          await importFiles(db, done);
-          await api.ackImported(done.map((t) => t.taskId).toList());
+          // A file that cannot be recorded must not stop the queue from updating.
+          await guard(() async {
+            final done = await api.takeCompletedTasks();
+            await importFiles(db, done);
+            await api.ackImported(done.map((t) => t.taskId).toList());
+          });
         }
         tasks.assignAll(rows.where((t) => t.status != TaskStatus.completed));
         final count = tasks
@@ -324,7 +329,10 @@ class DownloadController extends GetxController
   }) async {
     if (!accepted.value || busy.value || browsing.value) return;
     linkFocus.unfocus();
-    final page = externalPage ?? UrlExtractor.firstHttpUrl(link.text);
+    var page = externalPage ?? UrlExtractor.firstHttpUrl(link.text);
+    if (page != null && page.scheme == 'http') {
+      page = page.replace(scheme: 'https');
+    }
     if (!home &&
         (page == null || page.scheme != 'https' || page.userInfo.isNotEmpty)) {
       error.value = 'Paste a public HTTPS page to open in Straw Browser.';
@@ -364,6 +372,7 @@ class DownloadController extends GetxController
         pending = true;
         final future = inspect(
           browserSource: uri,
+          browserUrl: args['url'] as String,
           playerSeconds: args['duration'] as int?,
         );
         final lookup = request = _request;
@@ -449,6 +458,7 @@ class DownloadController extends GetxController
       tab.value = 0;
       await inspect(
         browserSource: source,
+        browserUrl: selectedUrl as String,
         playerSeconds: duration is int ? duration : null,
       );
     } catch (e, stack) {
@@ -481,7 +491,12 @@ class DownloadController extends GetxController
     return null;
   }
 
-  Future<void> inspect({Uri? browserSource, int? playerSeconds}) async {
+  /// [browserUrl] is the address exactly as the browser saw it; Dart's Uri may rewrite escapes.
+  Future<void> inspect({
+    Uri? browserSource,
+    String? browserUrl,
+    int? playerSeconds,
+  }) async {
     if (!accepted.value) return;
     lastFailure = null;
     clipboard.value = null;
@@ -510,7 +525,10 @@ class DownloadController extends GetxController
       if (request != _request) return;
       final media = browserSource == null
           ? await api.getInfo(url.toString())
-          : await api.getBrowserInfo(url.toString(), playerSeconds);
+          : await api.getBrowserInfo(
+              browserUrl ?? url.toString(),
+              playerSeconds,
+            );
       if (request != _request) return;
       if (media.hasDrm) {
         error.value = 'This video is copy-protected.';
@@ -523,7 +541,7 @@ class DownloadController extends GetxController
       if (media.kind == InfoKind.single &&
           media.videoOptions.isEmpty &&
           media.audioOptions.isEmpty) {
-        browserFallback.value = url.scheme == 'https';
+        browserFallback.value = url.scheme.startsWith('http');
         error.value = 'No downloadable formats found.';
         Diagnostics.record('Lookup', error.value);
         return;
@@ -578,9 +596,16 @@ class DownloadController extends GetxController
       }
       final category = Diagnostics.classify(e.toString());
       browserFallback.value =
-          url.scheme == 'https' &&
+          url.scheme.startsWith('http') &&
           (lastFailure?.code == 'E01' || category == 'Unsupported link');
       Diagnostics.record('Lookup', e, stack);
+      // The engine's own verdict beats words found in its message.
+      if (const {
+        'E02', 'E03', 'E04', 'E06', 'E07', 'E08', 'E09', 'E11', //
+      }.contains(lastFailure?.code)) {
+        error.value = failureReason(lastFailure!.code);
+        return;
+      }
       error.value = switch (category) {
         'TLS rejected' || 'IP blocked' || 'HTTP 403' =>
           'The site blocked this request. Try a different public link.',
@@ -814,35 +839,44 @@ class DownloadController extends GetxController
 
 const alreadyQueued = 'Already in downloads';
 
-Future<void> importFiles(AppDatabase db, List<CompletedTask> done) =>
-    db.transaction(() async {
-      for (final t in done) {
-        await db
-            .into(db.savedFiles)
-            .insert(
-              SavedFilesCompanion.insert(
-                nativeTaskId: t.taskId,
-                contentUri: t.contentUri,
-                displayName: t.displayName,
-                title: t.title,
-                mimeType: t.mimeType,
-                kind: t.kind,
-                sizeBytes: t.sizeBytes,
-                durationSec: Value(t.durationSec),
-                sourceUrl: t.sourceUrl,
-                normalisedUrl: t.normalisedUrl,
-                choiceKey: t.choice.key,
-                formatLabel: t.formatLabel,
-                thumbnailPath: Value(t.thumbnailPath),
-                createdAtMs: t.completedAtMs,
-              ),
-              mode: InsertMode.insertOrIgnore,
-            );
-        final saved = await (db.select(
-          db.savedFiles,
-        )..where((f) => f.contentUri.equals(t.contentUri))).getSingleOrNull();
-        if (saved == null || saved.nativeTaskId != t.taskId) {
-          throw StateError('Could not import ${t.displayName}');
-        }
-      }
-    });
+Future<void> importFiles(
+  AppDatabase db,
+  List<CompletedTask> done,
+) => db.transaction(() async {
+  for (final t in done) {
+    // A custom folder reuses the address of a deleted file for a new one with the same name.
+    await (db.delete(db.savedFiles)..where(
+          (f) =>
+              f.contentUri.equals(t.contentUri) &
+              f.nativeTaskId.equals(t.taskId).not(),
+        ))
+        .go();
+    await db
+        .into(db.savedFiles)
+        .insert(
+          SavedFilesCompanion.insert(
+            nativeTaskId: t.taskId,
+            contentUri: t.contentUri,
+            displayName: t.displayName,
+            title: t.title,
+            mimeType: t.mimeType,
+            kind: t.kind,
+            sizeBytes: t.sizeBytes,
+            durationSec: Value(t.durationSec),
+            sourceUrl: t.sourceUrl,
+            normalisedUrl: t.normalisedUrl,
+            choiceKey: t.choice.key,
+            formatLabel: t.formatLabel,
+            thumbnailPath: Value(t.thumbnailPath),
+            createdAtMs: t.completedAtMs,
+          ),
+          mode: InsertMode.insertOrIgnore,
+        );
+    final saved = await (db.select(
+      db.savedFiles,
+    )..where((f) => f.contentUri.equals(t.contentUri))).getSingleOrNull();
+    if (saved == null || saved.nativeTaskId != t.taskId) {
+      throw StateError('Could not import ${t.displayName}');
+    }
+  }
+});

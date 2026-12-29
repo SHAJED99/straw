@@ -29,6 +29,22 @@ After the fixes, analysis was clean and 58 Flutter, 114 JVM and 41 device tests 
 
 Not tested: alternate storage providers, a folder permission loss, process death during a transfer, and other Android versions. Testing stopped at 1% battery.
 
+### Audit fixes, December 29
+
+An audit of the whole app listed 20 problems. All have a fix. Analysis was clean and 60 Flutter, 117 JVM and 46 device tests passed on the final build.
+
+Confirmed by hand on the Redmi:
+
+- An MP3 saved from the MDN MP4, which has only a combined file. It failed before.
+- A video saved to a custom folder, was deleted outside Straw, saved again under the same name and appeared once in Library. Deleting it in Straw removed the file.
+- An HTTP address opened over HTTPS and an address containing `|` opened.
+- Close all closed two private tabs and kept the normal ones.
+- The Downloads notification action, sent over ADB, closed the player and showed the queue.
+
+Covered by automated tests only: downloads running while a network wait is pending, resume after a format change, cancelled tasks being forgotten, stop requests that race a start, bot-check and age messages, status labels and time left.
+
+Checked by reading only: pop-up windows closing themselves, sources dropped when a page changes its address, bookmarks past 100, the actual name reported by storage providers, clearing an old failure notification and the message when no app can open a file.
+
 ### Local changes tested on December 29
 
 In the browser-first build, ADB launch intents opened Downloads cold and over a live MDN tab. Back returned to the page. The launcher opened browser home, the shortcut was registered and Add link displayed the form. The normal tab survived process restart and loaded on selection. These checks simulated notification actions. A live notification tap, completed-file handoff and external link chooser still need end-to-end verification.

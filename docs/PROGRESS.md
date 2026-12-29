@@ -25,6 +25,7 @@ Last updated: 2026-12-29
 - [x] **6. Test suites** Analysis clean. 57 Flutter, 113 JVM and 39 Redmi device tests passed, including selection through an overlay on a two-video page.
 - [x] Full test of the browser-first build: interrupted HLS, DASH and live notification taps passed. See [results](BROWSER-QA.md).
 - [x] Fix the findings from the full test: file names, page errors, the save sheet, DASH sizes and dialogs.
+- [x] Fix the 20 findings from the full audit. See [results](BROWSER-QA.md).
 - [ ] Watch for Resume leaving a task paused. Seen once, not reproduced.
 - [ ] Finish the remaining [device checks](BROWSER-QA.md), including alternate storage writes and other Android versions.
 - [x] **7. Prerelease** Verified the published v0.3.0 prerelease, all four APK checksums and signatures, and stable API, redirect and website links to v0.1.4. The stable in-app check remains a separate device test.
@@ -180,6 +181,7 @@ Legend: `[x]` done · `[ ]` outstanding · *(Should)* may slip to v1.1
 
 | Date | What changed |
 | --- | --- |
+| 2026-12-29 | Fixed 20 audit findings, including MP3 from combined videos, deleting from custom folders, downloads stuck behind a Wi-Fi wait and links with unusual characters. 60 Flutter, 117 JVM and 46 device tests passed. |
 | 2026-12-29 | Fixed the full-test findings. Renamed files show their own name, failed pages offer Try again, Download stays visible and DASH shows sizes. 58 Flutter, 114 JVM and 41 device tests passed. |
 | 2026-12-29 | Fully tested the browser-first build on the Redmi. 57 Flutter, 113 JVM and 39 device tests passed. Interrupted HLS, DASH and notification taps passed. Recorded open UI findings and one unexplained Resume failure. |
 | 2026-12-28 | Published v0.1.4 from v0.1.3 with the branded Share Straw link and no browser. 52 Flutter and 92 JVM tests passed. Agreed on v0.3.0 as a two-mode prerelease. |

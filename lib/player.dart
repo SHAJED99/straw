@@ -3,6 +3,7 @@ import 'dart:async';
 import 'dart:ffi' show Abi;
 import 'package:audio_service/audio_service.dart';
 import 'package:drift/drift.dart' show Value;
+import 'package:flutter/services.dart' show PlatformException;
 import 'package:material_ui/material_ui.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:media_kit_video/media_kit_video.dart';
@@ -253,10 +254,16 @@ class _PlayerScreenState extends State<PlayerScreen>
             icon: const Icon(Icons.open_in_new),
             onPressed: () async {
               await h?.pause();
-              await widget.api.openFile(
-                widget.file.contentUri,
-                widget.file.mimeType,
-              );
+              try {
+                await widget.api.openFile(
+                  widget.file.contentUri,
+                  widget.file.mimeType,
+                );
+              } on PlatformException catch (e) {
+                await widget.api.showToast(
+                  e.message ?? 'Could not open this file.',
+                );
+              }
             },
           ),
         ],

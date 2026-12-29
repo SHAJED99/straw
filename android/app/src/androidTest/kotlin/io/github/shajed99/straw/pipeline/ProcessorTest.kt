@@ -65,6 +65,14 @@ class ProcessorTest {
         assertTrue(out.length() in 60_000L..90_000L)
     }
 
+    /** Sites with only combined files: the MP3 comes from the video file's audio track. */
+    @Test fun convertsACombinedFileToMp3() = runBlocking {
+        val src = fixture("test-hls.ts", "s.mp4")
+        val out = processor.process(plan(Processing.ConvertAudio(AudioTarget.MP3_192), "mp3"), parts(PartRole.SINGLE to src), dir)
+        assertDuration(out, "audio/mpeg", 2.0)
+        assertFalse(src.exists())
+    }
+
     @Test fun convertsToAacInM4a() = runBlocking {
         val wav = wav(File(dir, "a.wav"), seconds = 3)
         val out = processor.process(plan(Processing.ConvertAudio(AudioTarget.AAC_128), "m4a"), parts(PartRole.AUDIO to wav), dir)

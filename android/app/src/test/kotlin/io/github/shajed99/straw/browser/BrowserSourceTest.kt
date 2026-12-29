@@ -41,7 +41,11 @@ class BrowserSourceTest {
     @Test fun addressOrSearch() {
         assertEquals("https://example.org/a", BrowserSource.address(" example.org/a "))
         assertEquals("https://www.google.com/search?q=video+sample", BrowserSource.address("video sample"))
-        for (value in listOf("", "http://site.org", "file:///a", "javascript:alert(1)", "localhost",
+        assertEquals("https://site.org/a", BrowserSource.address("http://site.org:80/a"))
+        assertEquals("https://site.org:443/a", BrowserSource.address("site.org:443/a"))
+        for (search in listOf("site:youtube.com cats", "define:word", "3.5", "12"))
+            assertTrue(search, BrowserSource.address(search)!!.startsWith("https://www.google.com/search?q="))
+        for (value in listOf("", "http://192.168.0.1/", "ftp://site.org", "file:///a", "javascript:alert(1)", "localhost",
             "192.168.0.1", "https://u:p@example.org")) assertNull(BrowserSource.address(value))
     }
 
@@ -52,6 +56,27 @@ class BrowserSourceTest {
             "javascript:alert(1)", "content://a.b/video.mp4", "intent://example.org", "blob:https://example.org/x")) {
             assertNull(unsafe, BrowserSource.page(unsafe))
         }
+    }
+
+    @Test fun acceptsAddressesBrowsersAccept() {
+        assertEquals("https://e.org/css?f=A%7CB", BrowserSource.page("https://e.org/css?f=A|B").toString())
+        assertEquals("my_shop.example.com", BrowserSource.page("https://my_shop.example.com/v.mp4")?.host)
+        for (ok in listOf("https://e.org/a?q={x}", "https://e.org/50%", "https://e.org/[a]?x[]=1", "https://e.org/#a#b"))
+            assertNotNull(ok, BrowserSource.page(ok))
+        for (unsafe in listOf("https://u:p@my_shop.example.com/", "https://my_shop.example.com:8443/", "https://my_host/",
+            "https://a.org\\@b.org/", "https://my_nas.local/"))
+            assertNull(unsafe, BrowserSource.page(unsafe))
+        val piped = BrowserSource.detect("https://cdn_1.example.org/m.m3u8?a=1|2")!!
+        assertEquals(listOf(piped), BrowserSource.choices(listOf(piped)))
+        assertTrue(io.github.shajed99.straw.bridge.isWebUrl("http://my_shop.example.com/a|b"))
+        assertFalse(io.github.shajed99.straw.bridge.isWebUrl("https://u:p@example.com/"))
+    }
+
+    @Test fun noticesWhenATabMovesToAnotherVideo() {
+        val base = "https://e.org/watch?v=1"
+        assertTrue(BrowserSource.sameVideoPage(base, "$base&t=90#c"))
+        for (other in listOf("https://e.org/watch?v=2", "https://e.org/clip/9?v=1", "https://f.org/watch?v=1"))
+            assertFalse(other, BrowserSource.sameVideoPage(base, other))
     }
 
     @Test fun mediaTypesAreMatchedByPathOnly() {

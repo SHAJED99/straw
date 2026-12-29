@@ -721,6 +721,44 @@ void main() {
     expect(size(1128375), ' · 1.1 MB');
   });
 
+  test('engine words map to the right reason', () {
+    expect(
+      Diagnostics.classify('Sign in to confirm you\u2019re not a bot'),
+      'Rate limited',
+    );
+    expect(
+      Diagnostics.classify('Sign in to confirm your age'),
+      'Age restricted',
+    );
+    expect(timeLeft(3671), '1h 1m left');
+    expect(
+      statusLabel(TaskStatus.downloading, TaskStage.waitingToRetry),
+      'Waiting to retry',
+    );
+  });
+
+  test('a new file at a deleted file\'s address replaces its record', () async {
+    final db = AppDatabase(NativeDatabase.memory());
+    addTearDown(db.close);
+    CompletedTask done(int id) => CompletedTask(
+      taskId: id,
+      contentUri: 'content://folder/document/a.mp4',
+      displayName: 'a.mp4',
+      mimeType: 'video/mp4',
+      kind: MediaKind.video,
+      sizeBytes: id,
+      title: 'a',
+      sourceUrl: 'https://example.org/$id',
+      normalisedUrl: 'https://example.org/$id',
+      choice: FormatChoice(kind: MediaKind.video),
+      formatLabel: '',
+      completedAtMs: id,
+    );
+    await importFiles(db, [done(1)]);
+    await importFiles(db, [done(2)]);
+    expect((await db.select(db.savedFiles).get()).single.nativeTaskId, 2);
+  });
+
   test('repeated completion delivery creates one library record', () async {
     final db = AppDatabase(NativeDatabase.memory());
     addTearDown(db.close);

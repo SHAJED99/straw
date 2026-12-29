@@ -776,7 +776,8 @@ class LibraryRepository {
   Future<int> importCompleted();
   /// filesExist in batches of 100; deletes rows whose file is gone. Returns count removed.
   Future<int> removeMissing();
-  /// native.deleteFile for each, then deletes the rows that succeeded. Returns ids that failed.
+  /// native.deleteFile for each (DocumentsContract for files in a custom folder; a missing file counts
+  /// as deleted), then deletes the rows that succeeded. Returns ids that failed.
   Future<List<int>> delete(List<int> ids);
   Future<void> savePosition(int id, int positionMs);
 }
@@ -1295,7 +1296,9 @@ class TaskRepository(private val dao: TaskDao, private val bus: TaskEventBus, pr
     /** Validates with TaskStateMachine, persists, emits a status event. Returns false (and logs) if not
      *  allowed or the task is gone. FAILED stores error.code (E99 if null) and raw cut to 20 KB;
      *  FAILED → QUEUED clears the error and attempt. Leaving DOWNLOADING/PROCESSING drops live progress. */
-    suspend fun transition(id: Long, to: TaskStatus, stage: TaskStage? = null, error: StrawError? = null): Boolean
+    suspend fun transition(id: Long, to: TaskStatus, stage: TaskStage? = null, error: StrawError? = null,
+                           from: Set<TaskStatus>? = null): Boolean     // also refused when the task is not in `from`
+    suspend fun removeCancelled(id: Long)                               // forgets the row after cancel cleanup
     suspend fun setStage(id: Long, stage: TaskStage)                    // running tasks only
     suspend fun setAttempt(id: Long, attempt: Int)                      // network retries used (SRS-DL-07)
     /** Emits through ProgressThrottle (≤ 1 per 500 ms); persists at most every 5 s. Ignored unless running. */
@@ -1382,13 +1385,18 @@ class TaskEventBus {
 
 // queue/QueueStarter.kt
 object QueueStarter {
-    const val WORK_NAME = "straw-queue"
+    const val WORK_NAME = "straw-downloads"
+    const val WAIT_NAME = "straw-network"
+    /** Cancels "straw-queue", the single name used up to 0.3.0. Called at process start. */
+    fun dropOldQueue(context: Context)
     /** enqueueUniqueWork(WORK_NAME, APPEND_OR_REPLACE, DownloadWorker). Called after enqueue,
      *  resume, retry, configure and at process start when there is work. Skipped when
      *  scheduler.offer() is true (a running loop will see the change), so enqueues do not pile
      *  extra workers onto the chain. */
     fun ensureRunning(context: Context)
-    /** Same work name, with constraint NetworkType.CONNECTED or UNMETERED (Wi-Fi only). */
+    /** Enqueues NetworkWaiter under WAIT_NAME (REPLACE) with constraint NetworkType.CONNECTED or
+     *  UNMETERED (Wi-Fi only). It calls ensureRunning when there is work. The separate name keeps a
+     *  worker that may run now from queueing behind one that waits for Wi-Fi. */
     fun runWhenNetwork(context: Context, unmetered: Boolean)
 }
 
@@ -1581,7 +1589,8 @@ internal fun sumProgress(parts: List<PartSpec>, latest: Map<PartRole, PartProgre
 class PartDownloader(private val ytdlp: YtDlpRunner) {
     /** One yt-dlp process per part (in parallel unless lowRam) plus one extras process, which never
      *  fails the task ('extra.done' marks it finished). A part whose finished '<stem>.<ext>' is in the
-     *  work dir is skipped; yt-dlp's --continue resumes '.part' files. Reports summed progress from
+     *  work dir is skipped; yt-dlp's --continue resumes '.part' files. 'format.<stem>' records the
+     *  format id: files of another format are deleted first, so two formats never mix. Reports summed progress from
      *  yt-dlp's thread, never before a part has spoken. Returns role → downloaded file. */
     suspend fun download(
         plan: DownloadPlan, infoJson: File, workDir: File, lowRam: Boolean,
@@ -2039,7 +2048,7 @@ Rules:
 - A run starts by discarding `task.outputUri` if set: a run that died while saving left a pending item, and its name would push the new file to `(2)`.
 - Retry (`withRetries(stage)`, around `InfoFetcher.forTask` and the download, which share the attempts): an E05 waits `RetryPolicy.delayFor(attempt)` with stage WAITING_TO_RETRY, stores the attempt and tries again; other errors, or E05 with no retries left, fail the task.
 - Progress reaches the repository through a conflated flow (yt-dlp reports on its own thread); the last value is written after the download returns, so status changes copy the final bytes into the row.
-- Cancel cleanup runs in `TaskScheduler`'s `onCancelled` hook (`ServiceLocator.cleanUpCancelled`): discard `outputUri`, delete the work dir.
+- Cancel cleanup runs in `TaskScheduler`'s `onCancelled` hook (`ServiceLocator.finishCancelled`): discard `outputUri`, delete the work dir, then remove the row (`repo.removeCancelled`) so the link is not kept. `PendingCleanup` removes rows left by a process death.
 - Subtitles (SRS-STO-05): VTT files become `sub.<lang>.srt` in the work dir before saving; after the video is committed each goes through `OutputTargetFactory.createSubtitle`. A subtitle that fails is logged and the task still completes (a Should).
 - A finished `out.<ext>` in the work dir (`Processor.finishedOutput`) skips the download: Retry after a failure at the saving step goes straight to saving.
 - Processing reports through a conflated flow into `repo.stepProgress`; `onStage` calls `repo.setStage`.
@@ -2334,3 +2343,4 @@ Other findings: the Wi-Fi used had flaky DNS (`[Errno 7] No address associated w
 | 0.11 | 2026-12-25 | S-08 on Xiaomi 21121119SG (Android 13), yt-dlp 2026.12.12. YouTube info took 18.607 s foreground and 28.074 s background, of which V8 used 4.046 s and 1.032 s respectively. These are two individual samples with different scripts. The background run is close to the 30 s timeout. Rejected loopback POST requests now half-close the response and drain the incoming body for up to 250 ms to prevent a TCP reset. |
 | 0.12 | 2026-12-25 | Added recovery cleanup, bridge and share engine, task progress notifications and a first Flutter interface. The main engine uses MaterialApp with GetX bindings and a DownloadController. |
 | 0.13 | 2026-12-26 | `EngineManager.updateBundled` with `ServiceLocator.prepareEngine` and `TaskScheduler.beforeStart` (SRS-ENG-07). `enqueue` restarts Failed tasks (`requeueFailed`, SRS-INP-09) and reports duplicates with the code `ALREADY_QUEUED`, shown as a notice. `InfoCache.clear` runs after an engine install. |
+| 0.14 | 2026-12-29 | Audit fixes. `QueueStarter` uses separate names for downloads and network waits (`NetworkWaiter`). `transition` takes `from`. Cancelled rows are removed. `PartDownloader` drops partial files of another format. `BrowserSource.page` returns `WebAddress`, a lenient address parser that accepts what browsers accept and still refuses user info, local hosts and non-HTTPS; `BrowserSource.secure` turns http links into https. `importFiles` replaces a record whose file address was reused. MP3 conversion accepts a combined file. |

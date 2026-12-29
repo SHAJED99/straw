@@ -40,6 +40,7 @@ class PartDownloader(private val ytdlp: YtDlpRunner) {
         fun report() = onProgress(sumProgress(plan.parts, latest))
 
         suspend fun part(spec: PartSpec): Pair<PartRole, File> {
+            dropOtherFormat(workDir, spec)
             finishedFile(workDir, spec.role.stem)?.let { done ->
                 latest[spec.role] = PartProgress(done.length(), done.length(), null, null)
                 report()
@@ -93,6 +94,18 @@ class PartDownloader(private val ytdlp: YtDlpRunner) {
         private val IMAGE_EXTS = setOf("jpg", "jpeg", "png", "webp")
         private val SUB_EXTS = setOf("srt", "vtt")
         private val UNFINISHED = listOf(".part", ".ytdl", ".aria2", ".temp")
+
+        /**
+         * A later run fetches fresh info and may resolve to another format. Its bytes must not be
+         * appended to a partial file of the old one, so those files go. `format.<stem>` records the id.
+         */
+        internal fun dropOtherFormat(workDir: File, spec: PartSpec) {
+            val marker = File(workDir, "format.${spec.role.stem}")
+            if (marker.isFile && marker.readText() != spec.formatId) {
+                workDir.listFiles()?.filter { it.name.startsWith("${spec.role.stem}.") }?.forEach { it.delete() }
+            }
+            marker.writeText(spec.formatId)
+        }
 
         /** `<stem>.<ext>` once yt-dlp has finished it; null while only partial files exist. */
         internal fun finishedFile(workDir: File, stem: String): File? =

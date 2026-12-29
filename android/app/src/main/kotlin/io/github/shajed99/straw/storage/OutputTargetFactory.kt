@@ -145,12 +145,16 @@ class OutputTargetFactory(private val ctx: Context, private val config: ConfigSt
     private fun hasPermission(tree: String): Boolean =
         resolver.persistedUriPermissions.any { it.uri.toString() == tree && it.isWritePermission }
 
-    /** The provider adds ' (1)' itself when the name is taken. */
+    /** The provider adds ' (1)' itself when the name is taken, so the final name is read back. */
     private fun saf(tree: Uri, name: String, mime: String): OutputTarget {
         val parent = DocumentsContract.buildDocumentUriUsingTree(tree, DocumentsContract.getTreeDocumentId(tree))
         val uri = DocumentsContract.createDocument(resolver, parent, mime, name)
             ?: throw java.io.IOException("cannot create $name in the custom folder")
-        return OutputTarget.SafDocument(resolver, uri, name, mime)
+        val actual = runCatching {
+            resolver.query(uri, arrayOf(DocumentsContract.Document.COLUMN_DISPLAY_NAME), null, null, null)
+                ?.use { if (it.moveToFirst()) it.getString(0) else null }
+        }.getOrNull()
+        return OutputTarget.SafDocument(resolver, uri, actual?.takeIf { it.isNotBlank() } ?: name, mime)
     }
 
     private companion object {

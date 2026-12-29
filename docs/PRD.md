@@ -35,7 +35,7 @@ The user taps **Share → Straw** on a video in any app, picks a quality, and th
 
 The launcher opens browser home after onboarding. Back, Forward, Menu and Tabs form the bottom toolbar. Open Downloads from Menu or the home shortcut. Downloads shows the active queue, completed files and an Add link action. Back restores the current page. A floating action offers media detected on that page.
 
-Progress and failure notifications open the queue. A completion opens the saved file. The download summary and launcher shortcut offer Add link. Android Share opens the format picker. Opening a supported public HTTPS link with Straw creates a normal tab.
+Progress and failure notifications open the queue. A completion opens the saved file. The download summary and launcher shortcut offer Add link. Android Share opens the format picker. Opening a supported public HTTPS link with Straw creates a normal tab. HTTP links in the browser open over HTTPS.
 
 **Browser navigation.** Show tab previews with new and close actions. Separate normal and private tabs. The menu gives access to bookmarks, history, find on page, desktop view, sharing, Downloads and Settings. Back exits full screen or a sheet before navigating away. A user can check a transfer and return to the same tab.
 

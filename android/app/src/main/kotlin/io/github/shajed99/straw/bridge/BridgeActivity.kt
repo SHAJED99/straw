@@ -33,7 +33,7 @@ abstract class BridgeActivity : FlutterActivity() {
                 Notifications.ACTION_ADD -> "add"
                 Notifications.ACTION_OPEN_FILE -> value.dataString
                     ?.takeIf { value.data?.scheme in setOf("content", "file") } ?: "completed"
-                Intent.ACTION_VIEW -> value.dataString?.takeIf { BrowserSource.page(it) != null } ?: "invalid"
+                Intent.ACTION_VIEW -> value.dataString?.let { BrowserSource.secure(it) ?: it }?.takeIf { BrowserSource.page(it) != null } ?: "invalid"
                 Intent.ACTION_MAIN -> "browser"
                 else -> null
             }

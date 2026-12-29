@@ -299,16 +299,36 @@ internal class StrawBrowser(private val owner: Activity,
     }
 
     private fun close(tab: Tab) {
-        if (!tabs.remove(tab)) return
-        if (tab === current) {
+        val next = tab.opener?.takeIf { it in tabs }
+        if (drop(listOf(tab))) display(current ?: next ?: tabs.last())
+    }
+
+    /** Closes a group without opening its other tabs on the way: restored pages must not load. */
+    private fun closeAll(group: List<Tab>) {
+        if (!drop(group)) return
+        current?.let { return display(it) }
+        val next = tabs.last()
+        if (!next.home) next.returnFromHome = true
+        display(next, true)
+    }
+
+    /** True when tabs remain to show; otherwise a new one is already open. */
+    private fun drop(group: List<Tab>): Boolean {
+        val gone = group.filter { tabs.remove(it) }
+        if (gone.isEmpty()) return false
+        if (current in gone) {
             exitFull()
             stage.removeAllViews()
             current = null
         }
-        tab.destroy()
+        gone.forEach { it.destroy() }
         saveSession()
         if (tabs.none { it.privateTab }) clearPrivate()
-        if (tabs.isEmpty()) newTab(false) else display(current ?: tabs.last())
+        if (tabs.isEmpty()) {
+            newTab(false)
+            return false
+        }
+        return true
     }
 
     private fun display(tab: Tab, home: Boolean = tab.home) {
@@ -396,10 +416,12 @@ internal class StrawBrowser(private val owner: Activity,
         val entries = saved(key).toMutableList()
         entries.remove(url)
         if (!remove) entries.add(0, url)
-        val editor = prefs.edit().putString(key, JSONArray(entries.take(100)).toString())
+        // Only history is trimmed; a bookmark goes only when the user removes it.
+        val kept = if (key == "history") entries.take(100) else entries
+        val editor = prefs.edit().putString(key, JSONArray(kept).toString())
         if (key == "history") {
             val titles = pageTitles()
-            titles.keys().asSequence().toList().filterNot { it in entries.take(100) }.forEach { titles.remove(it) }
+            titles.keys().asSequence().toList().filterNot { it in kept }.forEach { titles.remove(it) }
             current?.web?.title?.let { titles.put(url,it.take(150)) }
             editor.putString("titles",titles.toString())
         }
@@ -506,7 +528,7 @@ internal class StrawBrowser(private val owner: Activity,
         }
         box.getButton(-1).setOnClickListener {
             val raw = field.text.toString().trim()
-            val value = BrowserSource.page(if (raw.contains("://")) raw else "https://$raw")
+            val value = BrowserSource.page(BrowserSource.secure(raw) ?: if (raw.contains("://")) raw else "https://$raw")
             if (value == null) field.error = "Enter a public HTTPS website." else update(value.toString())
         }
         if (url != null) box.getButton(-3).setOnClickListener { update(null) }
@@ -619,7 +641,7 @@ internal class StrawBrowser(private val owner: Activity,
             addView(label("Tabs",23).apply { gravity = Gravity.START; setTypeface(typeface,Typeface.BOLD) }, flex())
             if (group.isNotEmpty()) addView(action("Close all","Close all tabs in this group",15) {
                 dialog(AlertDialog.Builder(context).setTitle(if (secret) "Close all private tabs?" else "Close all normal tabs?")
-                    .setNegativeButton("Cancel", null).setPositiveButton("Close all") { _,_ -> group.forEach { close(it) } })
+                    .setNegativeButton("Cancel", null).setPositiveButton("Close all") { _,_ -> closeAll(group) })
             })
             addView(icon("close","Return to page") { activeDialog?.dismiss() })
         })
@@ -908,6 +930,11 @@ internal class StrawBrowser(private val owner: Activity,
         var returnFromHome = false
         var error: String? = null
         var loadFailed = false
+        /** The tab whose link opened this one; it comes back when a pop-up closes itself. */
+        var opener: Tab? = null
+        private var upgraded: String? = null
+        private var pageUrl: String? = null
+        private val seenAt = mutableMapOf<String, Long>()
         var preview: Bitmap? = null
         @Volatile private var generation = 0
         private var overVideo = false
@@ -982,10 +1009,15 @@ internal class StrawBrowser(private val owner: Activity,
                     newTab(privateTab)
                     val target = current ?: return false
                     if (target === this@Tab) return false
+                    target.opener = this@Tab
                     display(target, false)
                     (resultMsg.obj as WebView.WebViewTransport).webView = target.web
                     resultMsg.sendToTarget()
                     return true
+                }
+                override fun onCloseWindow(window: WebView) {
+                    // Not from inside its own callback: closing destroys the WebView.
+                    root.post { close(this@Tab) }
                 }
                 override fun onProgressChanged(view: WebView, value: Int) {
                     if (current === this@Tab) refresh()
@@ -998,7 +1030,15 @@ internal class StrawBrowser(private val owner: Activity,
             }
             web.webViewClient = object : WebViewClient() {
                 override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
-                    val blocked = BrowserSource.page(request.url.toString()) == null
+                    val raw = request.url.toString()
+                    val secure = BrowserSource.secure(raw)
+                    // A site that sends https back to http would loop, so each redirect is upgraded once.
+                    if (secure != null && request.isForMainFrame && !(request.isRedirect && secure == upgraded)) {
+                        upgraded = secure
+                        view.loadUrl(secure)
+                        return true
+                    }
+                    val blocked = BrowserSource.page(raw) == null
                     if (blocked && request.isForMainFrame && request.hasGesture() && current === this@Tab) {
                         message("This link needs another app. Only HTTPS pages open here.")
                     }
@@ -1006,7 +1046,14 @@ internal class StrawBrowser(private val owner: Activity,
                 }
 
                 override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
+                    pageUrl = url
                     resetPage()
+                }
+
+                override fun doUpdateVisitedHistory(view: WebView, url: String, isReload: Boolean) {
+                    val before = pageUrl
+                    pageUrl = url
+                    if (before != null && !BrowserSource.sameVideoPage(before, url)) dropOldSources()
                 }
 
                 override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
@@ -1031,6 +1078,7 @@ internal class StrawBrowser(private val owner: Activity,
                     return null
                 }
                 override fun onPageFinished(view: WebView, url: String) {
+                    upgraded = null
                     if (error != null || url != web.url || this@Tab !in tabs) return
                     if (!privateTab) {
                         sessionUrl = url.takeIf { BrowserSource.page(it) != null }
@@ -1063,6 +1111,7 @@ internal class StrawBrowser(private val owner: Activity,
         fun resetPage(problem: String? = null, unreachable: Boolean = false) {
             generation++
             sources.clear()
+            seenAt.clear()
             playlists.clear()
             error = problem
             loadFailed = unreachable
@@ -1070,6 +1119,16 @@ internal class StrawBrowser(private val owner: Activity,
                 activeDialog?.dismiss()
                 refresh()
             }
+        }
+        /**
+         * The page moved to another video without loading again. A stream seen just before the
+         * address changed usually belongs to the new video. An open save sheet keeps its own link.
+         */
+        private fun dropOldSources() {
+            val limit = android.os.SystemClock.elapsedRealtime() - 2000
+            val old = sources.keys.filter { (seenAt[it] ?: 0L) < limit }
+            old.forEach { sources.remove(it); playlists.remove(it); seenAt.remove(it) }
+            if (current === this) refresh()
         }
         fun pause() {
             if (!home) web.evaluateJavascript("""
@@ -1093,7 +1152,10 @@ internal class StrawBrowser(private val owner: Activity,
         }
         private fun add(id: Int, source: BrowserSource) {
             if (this !in tabs || error != null || generation != id || sources.size >= 32) return
-            if (sources.putIfAbsent(source.url, source) == null && current === this) refresh()
+            if (sources.putIfAbsent(source.url, source) == null) {
+                seenAt[source.url] = android.os.SystemClock.elapsedRealtime()
+                if (current === this) refresh()
+            }
         }
         fun pick() {
             if (error != null) web.reload() else scan(true)
