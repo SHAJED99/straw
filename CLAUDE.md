@@ -33,6 +33,10 @@ Setup notes:
 - On the Xiaomi test phone, `connectedDebugAndroidTest` often fails with `INSTALL_FAILED_USER_RESTRICTED` (the on-screen install prompt is not answered in time). Instead, build with `./gradlew :app:assembleDebug :app:assembleDebugAndroidTest`, install `build/app/outputs/apk/debug/app-debug.apk` and `build/app/outputs/apk/androidTest/debug/app-debug-androidTest.apk` with `adb install -r -t` (tap Install on the phone), then run `adb shell am instrument -w -r io.github.shajed99.straw.test/androidx.test.runner.AndroidJUnitRunner`.
 - Release signing is not set up yet; release builds still use the debug key (SDD section 11 describes the GitHub Actions signing).
 
+## Testing
+
+Test every change twice: run the checks yourself, and have Codex review or test it too (`codex exec -s read-only`). Fix what is important and repeat until nothing important is left.
+
 ## Planned architecture (details in docs/SDD.md)
 
 Two layers that talk only over Pigeon-generated platform channels (`pigeons/straw_api.dart` is the contract):
@@ -40,7 +44,7 @@ Two layers that talk only over Pigeon-generated platform channels (`pigeons/stra
 - **Flutter (Dart)** — UI (Material 3), **GetX** for state, DI and navigation, media_kit player. Follow the GetX rules G-01–G-08 in SDD section 6.7: controllers get dependencies via constructor (only bindings call `Get.find`), one binding per route, `Rx` + `Obx` only (no `GetBuilder`), no `GetConnect`/`GetStorage`/GetX translations, tests use `Get.testMode` and `Get.reset`. Drift (SQLite) holds the **library, settings and app-update state**. The Flutter side never contacts video sites; it only calls GitHub for the app update check.
 - **Android native (Kotlin)** — owns the **download queue** in Room, because downloads must run and survive reboots with no Flutter engine alive. A WorkManager foreground worker (`dataSync`) runs `TaskScheduler` → `TaskRunner`. Straw runs the pipeline itself: separate yt-dlp processes (youtubedl-android) for video and audio in parallel, then its own media step with no FFmpeg (SDD D-11): MediaMuxer for merging, LAME and libopus (`android/app/src/main/cpp`, built by CMake into `libstrawmedia.so`) and MediaCodec for audio conversion, building the file in the work dir and copying it into MediaStore. Finished tasks are handed to the Flutter library via `takeCompletedTasks()` / `ackImported()`.
 - **Two Flutter engines** — `main()` for the app and `shareMain()` for the translucent `ShareActivity` bottom sheet (FlutterEngineGroup), so sharing doesn't leave the other app.
-- **Input** — `ACTION_SEND` (text/plain) from other apps' Share menu is the main entry; pasting a link is a fallback. No in-app browser.
+- **Input** — `ACTION_SEND` (text/plain) from other apps' Share menu is the main entry; pasting a link is a fallback. The app also has a browser (native WebView, `browser/`); its redesign follows [docs/BROWSER-DESIGN.md](docs/BROWSER-DESIGN.md) step by step.
 - **Updates** — yt-dlp updated in-app from GitHub (checksum-verified); the app updates itself from GitHub Releases (FR-19).
 
 ## Hard constraints

@@ -1,0 +1,228 @@
+# Straw browser redesign
+
+Status: approved on 2026-12-30, being built. The [progress list](PROGRESS.md) shows which steps are done. The current browser stays until the new one passes the checks in [BROWSER-QA.md](BROWSER-QA.md).
+
+The pictures are in the Stitch project "Straw Private Browser Design". They show layout and style. **This document decides behaviour**, and it wins where the two differ. Stitch cannot draw a frame lower than 884 px, so the landscape pictures are taller than a real phone; only their bar and buttons count. Requirements stay in the [SRS](SRS.md) (SRS-BRW-01 to 07) and wording in the [PRD](PRD.md).
+
+## Decisions
+
+| Topic | Decision | Why |
+|---|---|---|
+| Web engine | Android System WebView, as today | Detection, private profiles and the saved-page flow depend on it |
+| Browser screens | Jetpack Compose with Material 3, in Kotlin | Direct access to WebView, standard components, less hand-drawn code |
+| Window | Keep one browser window owned by `BridgeActivity`, as a `ComponentDialog` that hosts Compose | A second activity would mean redoing notification routes, folder results and the return from Downloads |
+| Downloads, Library, Settings, player, share sheet | Stay in Flutter, restyled to match | They already work. Two versions of one screen would drift apart |
+| Ad blocker | Not in this redesign. No switch, no counter | It needs its own testing against video detection |
+| Logo | `assets/branding/straw.svg`, unchanged | It is the launcher icon |
+| Colours | The logo's teal and mint, see below, in the browser and in the Flutter screens | The green that Flutter makes from the seed today does not match the logo |
+| Site icons, search | Icons supplied by visited sites, the current search engine | The pictures use invented ones |
+
+## Rules for every screen
+
+- The word is **Download**, never Save, for the main action.
+- Text: screen title 22 sp, list title and address 16 sp, supporting text 14 sp, labels at least 12 sp. Text grows with the system setting up to 200%: rows get taller and sheets scroll.
+- Every control has its own touch area of at least 48 × 48 dp.
+- One flat tonal surface per group. No card inside a card.
+- Selection always has a check mark, radio mark or 3 dp outline as well as colour. The pale selection colour alone has only 1.23:1 contrast against the page.
+- Text contrast is at least 4.5:1. Icons and outlines that carry meaning have at least 3:1.
+- Colours come from one palette, below, and follow the Theme setting. Changing the theme never reloads a page.
+- No request goes to an icon, suggestion or thumbnail service.
+
+## Colours
+
+Taken from the logo: teal `#0F3D3E` and mint `#2DD4A7`.
+
+| Use | Light | Dark |
+|---|---|---|
+| Page | `#F4FBF9` | `#0A1F20` |
+| Bars and groups | `#E6F2EF` | `#123233` |
+| Raised surface | `#FFFFFF` | `#173B3C` |
+| Text | `#0E2526` | `#DDEBE8` |
+| Supporting text | `#3F4F4E` | `#A9C2BE` |
+| Main button and its text | `#0F3D3E`, `#FFFFFF` | `#2DD4A7`, `#062B2C` |
+| Links and text buttons | `#0B7A64` | `#2DD4A7` |
+| Selected item and its text | `#BFF3E3`, `#0F3D3E` | `#173B3C` with a mint outline, `#DDEBE8` |
+| Progress, switch that is on | `#14AE90` | `#2DD4A7` |
+| Error | `#BA1A1A` | `#FFB4AB` |
+
+- Mint is never text on a light background: its contrast there is only 1.8:1.
+- Private pages keep a navy bar, so they differ from the dark theme.
+- `strawTheme` in `lib/main.dart` sets these colours directly instead of a seed. `browser_theme.xml` holds the same values and `test/browser_theme_test.dart` keeps comparing the two.
+
+## Bottom bar
+
+One flat surface attached to the bottom edge, at least 112 dp high plus the system navigation area. Heights are minimums and grow with the text size:
+
+1. The address pill, 48 dp: lock icon, site host in bold, Reload or Stop. A private tab also shows the shield icon and the word Private.
+2. The action row, 56 dp: Back, Forward, the centre button, Tabs with a count, Menu.
+
+A thin line on the top edge shows loading progress.
+
+| Situation | Behaviour |
+|---|---|
+| Scrolling down | The address pill slides away after a deliberate scroll. The action row stays, so Download is always reachable |
+| Scrolling up, or at the top of the page | The address pill returns |
+| During a scroll | The page is not resized. It is resized once, after the finger lifts and the movement ends |
+| Typing an address | The field sits on the keyboard, the action row is hidden and suggestions fill the space above |
+| Typing on a website | The whole bar is hidden until the keyboard closes |
+| Full-screen video | The bar is hidden. Download and Exit fade in on touch. They stay visible while TalkBack is on |
+| Wide enough for one row (600 dp and more, also in landscape) | One row: Back, Forward, address pill, centre button, Tabs, Menu |
+| Too narrow for the words, for example 320 dp or 200% text | The bar measures itself. First Forward moves into Menu, then the count moves onto the icon. The words in the centre button go last |
+| Gesture navigation | The bar respects the system insets. Swiping the action row changes tab, but a swipe that starts in the system's edge area is left to Android |
+
+The address pill can move to the top in Settings later. It is not part of the first version.
+
+### Centre button
+
+Always in the same place and always with words. It is never shown as an icon alone.
+
+| State | Look | Tap |
+|---|---|---|
+| Home | Outlined, "Add link" | Opens the Add link form |
+| Page open, nothing detected | Outlined, "Find video" | Looks up the page |
+| Media detected | Filled, "Download", and a count when more than one | Opens the download sheet |
+| Page could not load | Outlined, "Retry" | Loads the page again |
+
+- **The count never decides what is downloaded.** One detected file can be an advert. As today, only a pressed video, the one playing video with its own file, or a known video page goes straight to its formats. Everything else looks up the page first and offers the files found as alternatives (SRS-BRW-03, `Tab.scan`).
+- A lookup belongs to its sheet. Closing the sheet cancels it.
+- The count is the number of detected media, grouped as today. It never counts qualities or running downloads. TalkBack reads "Download, 3 media found on this page".
+- Running downloads are shown only on Home, on the Menu entry and in the notification.
+- The first time a page has media, a one-line hint above the button says "Straw found a video. Tap to download it." It is shown once.
+- Long press on a video and the full-screen Download button open the same flow.
+
+## Download sheet
+
+Keeps everything `BrowserSheet` does today, in this order:
+
+1. **Looking.** Says what is being checked, has Cancel, and lists files already found so the user need not wait. An arrow on each file shows that another step follows. After 9 seconds it adds that some sites take up to a minute.
+2. **Choose a video.** Only when there are several. Each row has a title, length and source. A thumbnail shows only if the lookup returned one.
+3. **Choose a quality.** Thumbnail, title, length. Video and Audio switch. Only qualities the site offers, highest first, with **Original** and **Size unknown** where they apply. The one that matches Settings is preselected and marked "Your default". A clip without sound says so. If only sound can be saved, the Video side says why.
+4. **Options.** File name with edit, folder, subtitles. Compact rows under the qualities, each with a pencil or an arrow so it looks tappable.
+5. **Download**, fixed at the bottom and above the keyboard. A second tap does nothing. The page returns with "Added to downloads" and **View**.
+
+"Not this one? Choose another" returns to step 2. A private tab shows "Saved files remain in Downloads, Library and the destination folder." before the button.
+
+After **Download**:
+
+| Outcome | What the user sees |
+|---|---|
+| Task accepted | "Added to downloads" with **View**. Shown only after the queue returned a task |
+| Same video already saved | "Already downloaded" with Open and Download again. Closing it returns to the sheet with every choice kept |
+| Already in the queue | "Already in downloads" with View |
+| Folder no longer available, or storage permission refused | The reason and Choose folder or Try again. The sheet and its choices stay |
+| Any other failure | The reason and Try again. No task exists |
+
+Failures replace the content of the sheet and keep any other files selectable:
+
+| Case | Text | Actions |
+|---|---|---|
+| Nothing found | "No video found on this page. Start playing it, then try again." | Try again, Back to page |
+| E02 login, E03 copy protection, E04 region, E08 age, E11 live | The app's current text for the code (`failureReason`) | Back to page. Copy-protected videos offer no other source |
+| E05 no connection | "Check your internet connection." It promises no later start, because no task exists | Try again |
+| E09 too many requests | The app's current text | Try again |
+| E07 no longer available | The app's current text | Back to page, Update engine when a newer one exists |
+| E12 another video | The app's current text | Back to page. It is not reloaded, because a feed could lose the video |
+| E01, E99 engine cannot read the site | The app's current text | Try again, Update engine when a newer one exists, Copy log. E99 also has Report a problem |
+| E06 storage full | The app's current text | Try again |
+| The site blocked the request | "The site blocked this request. Try a different public link." | Back to page |
+| Already in the queue | "Already in downloads" | View |
+
+Every failure with a code also offers Copy log. A private tab offers neither Copy log nor Report a problem, because the raw error can name the video.
+
+Technical rules:
+
+- The file name is always sent, also when the user did not change it. `InfoFetcher.forTask` uses it to know that the video must be verified again.
+- The Audio list sends the original position in the combined list, not its position on screen.
+- The lookup reply gains structured rows (label, size, kind, position), the position to preselect and a thumbnail address. Flutter picks the preselected row, because it knows the settings: the highest quality not above the preferred one, else the lowest offered; audio in the preferred format, else the first. The sheet never reads meaning out of a label.
+- The folder is fixed at confirmation, also when it is the standard one. Changing Settings later does not move a waiting download. This needs a value for "standard folder" in the task, which does not exist today.
+- The rule against addresses with a key or token applies to the page the user has open, because that key may be theirs. Files and list entries come from the site's public answer and may carry one.
+- When a page changes its video without loading again, an open sheet stays with the address and title it asked for. The next tap uses the new one. A stream seen just before the change is kept, because it usually belongs to the new video. But it is never chosen by itself: the page is looked up first and the stream is one of the choices, also when it is the only one left after the page failed.
+- A thumbnail is loaded only from the address the video's own site returned, and never in a private tab.
+- An unconfirmed lookup leaves nothing on the phone (`InfoCache.put` and `keep`).
+
+## Other screens
+
+**Home.** Four favourites with Edit, then Downloads, Bookmarks, History and Add site. More favourites continue below, up to 12. **Continue browsing** appears only when other normal tabs exist and opens the existing tab. The download card appears only while something is running; it shows title, progress and speed, and opens Downloads. A new installation shows the favourites, the shortcuts and one line: "Open a site and play a video. Straw finds it for you."
+
+**Address typing.** Tapping the pill selects the whole address. Suggestions come only from this phone: search for the typed text, open tabs, bookmarks, history. Nothing is sent before the user submits. Paste is a button; the clipboard is read only when it is tapped. A private tab suggests nothing from normal browsing and stores nothing.
+
+**Tabs.** Two columns, more on wide screens. Normal and Private groups, search in the shown group, Close all, New tab. Close all asks first and names the group and the number of tabs; a search does not change what it closes. The title gets the full width beside the site icon, and close has its own area. Closing a normal tab offers Undo for 5 seconds. Its WebView is paused, silent and cut off from the bar, history and downloads, and is destroyed when the time ends, another tab opens or the app leaves the screen. Undo shows the same WebView again. If its page process died meanwhile, the address loads again. A page may have changed in those seconds; Undo does not promise the exact state. Private tabs close at once without Undo. The limit stays 12 tabs, with the current message. Restored tabs load only when selected, and never to make a preview.
+
+**Menu.** Quick actions: Bookmark, Share, Find in page, Desktop site (a toggle). List: Home, Downloads with the active count, Add link, Find video, Bookmarks, History, Playback speed, Clear site data, Settings. Playback speed shows a value only after the player accepted one. Private tabs leave out Bookmark, Share, Bookmarks, History and Clear site data, as now. **Clear site data** keeps its current name and explanation, because history and bookmarks stay.
+
+**History.** Search, groups Today, Yesterday, dates and Earlier, Clear. Each entry has a menu with Remove. Entries saved before this version have no date and go under Earlier.
+
+**Bookmarks.** The same layout as History without dates: search, open, rename, remove.
+
+**Find in page.** A field with a match count, previous, next and close, in place of the address pill.
+
+**Long press.** Video: the download flow. Link: open in new tab, open in private tab, copy, share. Text: normal selection.
+
+**Private pages.** The bar uses the private colour, the shield and the word Private on every page, not only on private Home. While the address pill is hidden or replaced by Find in page, the shield moves to the action row. If the phone's WebView is too old, the Private button explains that Android System WebView must be updated and never opens a normal tab instead.
+
+**Page could not load.** The site's name, the reason in plain words, Retry and Home. Android's own error page is never shown.
+
+**Site requests.** Choosing a file to upload opens the system file picker. Camera, microphone and location are refused, with one short message naming the site and the request.
+
+**Empty lists.** Tabs, History, Bookmarks, Downloads and a search without results each say what is empty and offer the next step.
+
+**Downloads (Flutter).** Active and Completed, with Add link on both. The rows keep today's states, stages and wording (`lib/core/format_labels.dart`): queued, preparing, downloading, merging, converting, saving, paused, waiting for a network or for Wi-Fi, waiting to try again, failed. They also keep today's actions: Pause, Resume, Cancel, Retry, Update engine, Copy log and Remove, each only where it is allowed now. Resume is a button with the word, so it is not mistaken for Play. The picture shows a few examples. Completed rows have Play, Share, Delete and details. Back returns to the same tab and scroll position.
+
+**Settings (Flutter).** The current settings, in groups. No setting is added for a feature that does not exist.
+
+## Stored data
+
+| Data | Where | Private tabs |
+|---|---|---|
+| History | One versioned list: address, title, last visit. 100 entries | Never stored |
+| Bookmarks | Address and title | Not available |
+| Site icons | From `onReceivedIcon` only, at most 200 small files, removed with site data. A letter until a site was visited | Never stored |
+| Tab previews | Memory only | None |
+| Normal tabs | Addresses only | Never stored |
+
+## Structure
+
+| Part | Job |
+|---|---|
+| `BrowserSession` | Tabs, selection, limit, session restore, private profile lifetime |
+| `BrowserTab` | One WebView with its clients, found media and document generation. Has a stable id |
+| `BrowserStore` | History, bookmarks, favourites, icons |
+| `DownloadFlow` | Source choice, lookup, cancel, confirm, messages to Flutter |
+| Compose screens | Show state and send actions. They never call WebView directly |
+
+- A WebView belongs to its tab, not to the screen. Compose only attaches it. Redrawing, a theme change, the keyboard or progress must never load a page.
+- Every lookup carries the tab id, document generation and request number. A late answer for another page, a closed sheet or a tab waiting for Undo is dropped.
+- Private mode travels with every lookup and result that leaves the browser: `StrawApiImpl` skips the engine's disk cache, also for more entries of a list, `Diagnostics` records no failure, and every Flutter screen that shows the result loads no picture and blocks capture. Flutter shows no picker while the browser is open. The share sheet shows the notice about saved files.
+- Private addresses, titles and typed text are kept out of saved screen state. Every private window and dialog blocks capture unless the user allows it.
+
+## Behaviour that must survive
+
+Each line needs a test before the old screen is replaced.
+
+- Launcher, notification, share and external link routes, and returning to the same page from Downloads.
+- Back closes typing, full screen and sheets before it leaves a page.
+- Tab limit, lazy restore, tab swipe, long press on Tabs for a new tab, pop-ups opening in the same mode.
+- Pausing playback in background tabs and freeing closed ones.
+- Dropping old media when a page changes its video without loading again.
+- Refusing copy-protected video without offering other sources.
+- HTTPS only, no file or content access, no mixed content, Safe Browsing, recovery when a page process dies.
+- Private profile isolation and cleanup.
+- Android Share using its own Flutter picker.
+- Quick download never skipping the browser's confirmation.
+
+## Build order
+
+Each step ends with a build the user can try and its own checks. The checks B01 to B08 in [BROWSER-QA.md](BROWSER-QA.md) run in full at step 8. B09 follows: its workflow check before the release is tagged, the rest after it is published. A debug switch selects the old or the new browser, one per app start.
+
+| Step | Work | Done when |
+|---|---|---|
+| 1 | Record start-up time and APK size. Write the missing tests for the list above. Keep a fixed site list in the repository: address, chosen format and expected result for each | All pass on the current browser |
+| 2 | Move tabs, storage and the download logic out of `StrawBrowser` | The old browser looks and works the same |
+| 3 | The new colours in both themes. Compose window with one real WebView and the bottom bar | Navigate, scroll, type, rotate, change theme, visit Downloads and return without a reload. Each release APK stays under 60 MB and the browser is usable within 2 seconds |
+| 4 | Home, private Home, address typing, page error | Launch routes (B01); search, addresses, favourites, back, forward, reload |
+| 5 | Download sheet with all its states, full-screen controls, long press | B03, B05, B08 and B04 without changing tabs pass. The fixed site list gives the same or better result as in step 1 on the same day |
+| 6 | Tabs, menu, find, history, bookmarks | The rest of B02 and B04, and B06 with a look into the app's storage after a cancelled private lookup |
+| 7 | Restyle Downloads, Library and Settings in Flutter | Existing Flutter tests pass |
+| 8 | Landscape, tablet, large text, TalkBack, light and dark, Android 8 to 17. Remove the old browser | B01 to B08 pass |
+
+New dependencies: the Compose compiler plugin, Compose UI, Material 3 and activity-compose, all Apache-2.0. Icons are single vector files; the large Material icon package is not added.
