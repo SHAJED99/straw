@@ -33,8 +33,14 @@ class FakeApi extends StrawHostApi {
   int? expectedDuration;
   bool wrongVideo = false;
   String? siteAnswer;
+  final privateLookups = <bool>[];
   @override
-  Future<MediaInfo> getBrowserInfo(String url, int? durationSec) async {
+  Future<MediaInfo> getBrowserInfo(
+    String url,
+    int? durationSec,
+    bool isPrivate,
+  ) async {
+    privateLookups.add(isPrivate);
     expectedDuration = durationSec;
     if (wrongVideo) {
       throw PlatformException(code: 'E12', message: 'Video duration changed');
@@ -173,6 +179,7 @@ void main() {
         final response = await incoming('lookup') as Map;
         // The app behind the browser must not show a private video or load its picture.
         expect(c.fromPrivate, isTrue);
+        expect(api.privateLookups, [true]);
         await tester.pump();
         expect(find.byType(FormatPicker), findsNothing);
         expect((response['labels'] as List).first, contains('720p'));

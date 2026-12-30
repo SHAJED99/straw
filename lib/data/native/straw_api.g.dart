@@ -1442,14 +1442,14 @@ class StrawHostApi {
 
   final String pigeonVar_messageChannelSuffix;
 
-  Future<MediaInfo> getBrowserInfo(String url, int? durationSec) async {
+  Future<MediaInfo> getBrowserInfo(String url, int? durationSec, bool isPrivate) async {
     final pigeonVar_channelName = 'dev.flutter.pigeon.straw.StrawHostApi.getBrowserInfo$pigeonVar_messageChannelSuffix';
     final pigeonVar_channel = BasicMessageChannel<Object?>(
       pigeonVar_channelName,
       pigeonChannelCodec,
       binaryMessenger: pigeonVar_binaryMessenger,
     );
-    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(<Object?>[url, durationSec]);
+    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(<Object?>[url, durationSec, isPrivate]);
     final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
 
     final Object? pigeonVar_replyValue = _extractReplyValueOrThrow(
@@ -1480,14 +1480,14 @@ class StrawHostApi {
     return pigeonVar_replyValue! as MediaInfo;
   }
 
-  Future<EntryPage> getEntries(String url, int offset, int limit) async {
+  Future<EntryPage> getEntries(String url, int offset, int limit, bool isPrivate) async {
     final pigeonVar_channelName = 'dev.flutter.pigeon.straw.StrawHostApi.getEntries$pigeonVar_messageChannelSuffix';
     final pigeonVar_channel = BasicMessageChannel<Object?>(
       pigeonVar_channelName,
       pigeonChannelCodec,
       binaryMessenger: pigeonVar_binaryMessenger,
     );
-    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(<Object?>[url, offset, limit]);
+    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(<Object?>[url, offset, limit, isPrivate]);
     final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
 
     final Object? pigeonVar_replyValue = _extractReplyValueOrThrow(

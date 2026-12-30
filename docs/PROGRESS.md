@@ -32,7 +32,16 @@ Last updated: 2026-12-30
 - [x] Look up the page when no file is certain, find embedded players, and test downloads on 156 websites. See [results](BROWSER-QA.md).
 - [x] Try another copy of the same quality when a site refuses the chosen file.
 - [x] Keep unconfirmed lookups off the disk, and never join parts of two different videos after a failed download.
-- [ ] **Browser redesign** Follow the 8 steps in [BROWSER-DESIGN.md](BROWSER-DESIGN.md). The design is approved; step 1 is next.
+- [ ] **Browser redesign** Follow the 8 steps in [BROWSER-DESIGN.md](BROWSER-DESIGN.md). The design is approved.
+  - [x] Step 1: 23 behaviour tests, the fixed site list and the numbers before the redesign in [BROWSER-QA.md](BROWSER-QA.md).
+  - [x] Step 2: move tabs, storage and the download logic out of the window.
+  - [ ] Codex checks the fixes made after its review of step 2 (its usage limit was reached).
+  - [ ] Step 3: new colours, Compose window, bottom bar.
+  - [ ] Step 4: Home, private Home, address typing, page error.
+  - [ ] Step 5: download sheet, full screen, long press.
+  - [ ] Step 6: tabs, menu, find, history, bookmarks.
+  - [ ] Step 7: restyle the Flutter screens.
+  - [ ] Step 8: landscape, tablet, large text, TalkBack, all Android versions; remove the old browser.
 - [ ] Next download fixes: update the engine by itself, and tell the user when pieces of a stream are missing.
 - [ ] Install this build on the Redmi and repeat a few downloads there.
 - [ ] Watch for Resume leaving a task paused. Seen once, not reproduced.
@@ -190,6 +199,7 @@ Legend: `[x]` done · `[ ]` outstanding · *(Should)* may slip to v1.1
 
 | Date | What changed |
 | --- | --- |
+| 2026-12-30 | Browser redesign steps 1 and 2. The tabs, storage and save-sheet logic are separate parts with their own tests; the browser looks the same. The Codex review found two new faults, a sheet that could reopen while closing and a hidden browser that could load a page, and older ones, all fixed: a sheet that stayed after its tab closed itself, a probe answer for the previous video, and private lookups that relied on the open tab. 66 Flutter and 180 JVM tests pass. On the Android 15 emulator 84 device tests pass and 1 is skipped. SDD 0.19. |
 | 2026-12-30 | Planned a new browser in [BROWSER-DESIGN.md](BROWSER-DESIGN.md) with pictures in Stitch. The review also found faults in today's app, now fixed: lookups were written to disk before the user confirmed, also from private tabs, and a failed download could continue with parts of another video. 66 Flutter, 163 JVM and 56 device tests passed; one device test needs a newer WebView than the emulator has. SDD 0.18. |
 | 2026-12-30 | Page lookup in the browser and downloads tested on 156 websites: 115 saved, 8 still transferring long programmes, 9 rightly refused, 24 not possible. Fixed a queue that stalled after Straw was closed, podcasts, redirected pages, surround sound, and sites that refuse their plain files. 65 Flutter, 154 JVM and 57 device tests passed. |
 | 2026-12-30 | Added a setting, off by default, that lets screenshots and mirroring show private tabs. 64 Flutter, 137 JVM and 52 device tests passed. |

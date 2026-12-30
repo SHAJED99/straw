@@ -1,12 +1,9 @@
 package io.github.shajed99.straw.browser
 
-import android.annotation.SuppressLint
 import android.app.Activity
 import android.app.AlertDialog
 import android.app.Dialog
 import android.content.Intent
-import android.graphics.Bitmap
-import android.graphics.Canvas
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.text.InputType
@@ -16,13 +13,8 @@ import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
 import android.webkit.*
 import android.widget.*
-import androidx.webkit.ProfileStore
 import androidx.webkit.WebStorageCompat
-import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
-import org.json.JSONArray
-import java.io.ByteArrayInputStream
-import java.util.UUID
 
 /** Blocks or allows screenshots, screen recording and mirroring of this window. */
 internal fun Window.blockCapture(block: Boolean) =
@@ -36,23 +28,21 @@ internal class StrawBrowser(private val owner: Activity,
     private val channel: io.flutter.plugin.common.MethodChannel? = null,
     private val folderPicker: ((Result<io.github.shajed99.straw.bridge.FolderPick?>) -> Unit) -> Unit = { it(Result.success(null)) },
 ) :
-    Dialog(owner, BrowserColors.window(dark())) {
+    Dialog(owner, BrowserColors.window(dark())), TabHost {
     private var palette = BrowserColors(owner, dark())
     private val ink get() = palette.page
     private val surface get() = palette.surface
     private val mint get() = palette.accent
     private val muted get() = palette.muted
-    private val prefs = owner.getSharedPreferences("browser", 0)
-    private val tabs = mutableListOf<Tab>()
-    private var current: Tab? = null
+    private val store = BrowserStore(owner.getSharedPreferences("browser", 0))
+    private val session: BrowserSession by lazy {
+        BrowserSession(context, store, this, channel != null, ::message, ::display) { exitFull(); if (!it.home) activeDialog?.dismiss() }
+    }
+    private val tabs get() = session.tabs
+    val current get() = session.current
     private var complete: ((Any?) -> Unit)? = null
     private var activeDialog: Dialog? = null
     private var fullscreen: WebChromeClient.CustomViewCallback? = null
-    private var privateProfile: String? = null
-    private val profiles by lazy {
-        WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE) &&
-            WebViewFeature.isFeatureSupported(WebViewFeature.DELETE_BROWSING_DATA)
-    }
     private fun dp(n: Int) = (n * context.resources.displayMetrics.density).toInt()
     private fun panel(color: Int, radius: Int = 18) = GradientDrawable().apply {
         setColor(color)
@@ -81,7 +71,7 @@ internal class StrawBrowser(private val owner: Activity,
         foreground = palette.ripple(radius, palette.onAccent)
         setTextColor(palette.onAccent)
     }
-    private fun message(value: String) = Toast.makeText(context, value, Toast.LENGTH_SHORT).show()
+    override fun message(value: String) = Toast.makeText(context, value, Toast.LENGTH_SHORT).show()
     private fun dialog(builder: AlertDialog.Builder): AlertDialog {
         activeDialog?.dismiss()
         return builder.create().also {
@@ -136,7 +126,7 @@ internal class StrawBrowser(private val owner: Activity,
     private val back = icon("back","Back") { onBackPressed() }
     private val forward = icon("forward","Forward") {
         current?.let {
-            if (it.home && it.returnFromHome) display(it, false)
+            if (it.home && it.returnFromHome) session.select(it, false)
             else if (!it.home && it.web.canGoForward()) it.web.goForward()
         }
     }
@@ -242,7 +232,7 @@ internal class StrawBrowser(private val owner: Activity,
             if (oldRight > oldLeft && right-left != oldRight-oldLeft) {
                 val tab = current
                 if (tab != null && tab.home) stage.post {
-                    if (tab === current && tab.home && isShowing) display(tab,true)
+                    if (tab === current && tab.home && isShowing) session.select(tab,true)
                 }
             }
         }
@@ -276,16 +266,11 @@ internal class StrawBrowser(private val owner: Activity,
         }
         listOf(back, forward, menuWithBadge, counter)
             .forEach { bar.addView(it, LinearLayout.LayoutParams(0,-1,1f)) }
-        tabCount.setOnLongClickListener { newTab(current?.privateTab == true); true }
+        tabCount.setOnLongClickListener { session.add(current?.privateTab == true); true }
         layout.addView(bar, -1, dp(56))
         setContentView(root)
         setCanceledOnTouchOutside(false)
-        if (profiles) {
-            val store = ProfileStore.getInstance()
-            store.allProfileNames.filter { it.startsWith("straw-private-") }.forEach {
-                runCatching { store.deleteProfile(it) }
-            }
-        }
+        session
     }
 
     var selectedRequest: PlaylistRequest? = null
@@ -295,17 +280,7 @@ internal class StrawBrowser(private val owner: Activity,
         selectedRequest = null
         show()
         window?.setLayout(-1, -1)
-        if (tabs.isEmpty() && channel != null) {
-            // Do not contact restored sites until the user actually selects a tab.
-            saved("session").take(12).forEach { url ->
-                tabs.add(Tab(false).apply { sessionUrl = url; deferredPage = url; home = false })
-            }
-        }
-        if (current == null && tabs.size == 12) {
-            tabs.first().returnFromHome = true
-            display(tabs.first(), true)
-        }
-        if (current == null || page != null) newTab(false, page)
+        session.start(page)
         complete = result
         resumePage()
     }
@@ -314,27 +289,14 @@ internal class StrawBrowser(private val owner: Activity,
         when {
             destination == "browser" -> {
                 activeDialog?.dismiss()
-                val start = tabs.firstOrNull { !it.privateTab && it.home }
-                when {
-                    start != null -> display(start)
-                    tabs.size < 12 -> newTab(false)
-                    else -> current?.let { it.returnFromHome = true; display(it, true) }
-                }
+                session.startPage()
             }
             BrowserSource.page(destination) != null -> {
                 activeDialog?.dismiss()
-                newTab(false, destination)
+                session.add(false, destination)
             }
             else -> leave(mapOf("route" to destination))
         }
-    }
-
-    private fun saveSession() {
-        if (channel == null) return
-        val pages = tabs.filterNot { it.privateTab }.mapNotNull { tab ->
-            tab.sessionUrl
-        }
-        prefs.edit().putString("session", JSONArray(pages).toString()).apply()
     }
 
     private fun leave(value: Any?) {
@@ -356,92 +318,21 @@ internal class StrawBrowser(private val owner: Activity,
         current?.pause()
     }
     fun resumePage() {
-        if (isShowing && current?.home == false) current?.web?.onResume()
+        session.resume()
     }
     fun dispose() {
         leave(null)
         stage.removeAllViews()
-        tabs.forEach { it.destroy() }
-        tabs.clear()
-        current = null
-        clearPrivate()
+        session.dispose()
     }
 
-    private fun clearPrivate() {
-        val name = privateProfile ?: return
-        privateProfile = null
-        val store = ProfileStore.getInstance()
-        val storage = store.getOrCreateProfile(name).webStorage
-        WebStorageCompat.deleteBrowsingData(storage) { runCatching { store.deleteProfile(name) } }
-    }
-
-    private fun newTab(secret: Boolean, page: String? = null) {
-        if (secret && !profiles) {
-            message("Private tabs require a newer Android System WebView.")
-            return
-        }
-        if (tabs.size >= 12) {
-            message("Close a tab before opening another.")
-            return
-        }
-        val tab = Tab(secret)
-        tabs.add(tab)
-        display(tab, page == null)
-        if (page != null) navigate(page)
-    }
-
-    private fun close(tab: Tab) {
-        val next = tab.opener?.takeIf { it in tabs }
-        if (drop(listOf(tab))) display(current ?: next ?: tabs.last())
-    }
-
-    /** Closes a group without opening its other tabs on the way: restored pages must not load. */
-    private fun closeAll(group: List<Tab>) {
-        if (!drop(group)) return
-        current?.let { return display(it) }
-        val next = tabs.last()
-        if (!next.home) next.returnFromHome = true
-        display(next, true)
-    }
-
-    /** True when tabs remain to show; otherwise a new one is already open. */
-    private fun drop(group: List<Tab>): Boolean {
-        val gone = group.filter { tabs.remove(it) }
-        if (gone.isEmpty()) return false
-        if (current in gone) {
-            exitFull()
-            stage.removeAllViews()
-            current = null
-        }
-        gone.forEach { it.destroy() }
-        saveSession()
-        if (tabs.none { it.privateTab }) clearPrivate()
-        if (tabs.isEmpty()) {
-            newTab(false)
-            return false
-        }
-        return true
-    }
-
-    private fun display(tab: Tab, home: Boolean = tab.home) {
-        exitFull()
-        current?.let {
-            if (!it.home && it.web.width > 0 && !it.privateTab) it.snapshot()
-            it.pause()
-        }
+    private fun display(tab: BrowserTab) {
         root.requestFocus()
         bar.visibility = View.VISIBLE
         stage.removeAllViews()
-        current = tab
-        tab.home = home
-        if (!home) tab.returnFromHome = false
         protect()
-        if (home) stage.addView(startPage(tab), -1, -1)
-        else {
-            stage.addView(tab.web, -1, -1)
-            tab.web.onResume()
-            tab.deferredPage?.let { tab.deferredPage = null; tab.web.loadUrl(it) }
-        }
+        if (tab.home) stage.addView(startPage(tab), -1, -1)
+        else stage.addView(tab.web, -1, -1)
         refresh()
     }
 
@@ -463,7 +354,7 @@ internal class StrawBrowser(private val owner: Activity,
         progress.progress = web.progress
         tabCount.text = tabs.size.toString()
         tabCount.contentDescription = "${tabs.size} tabs"
-        val count = if (BrowserSource.videoPage(web.url) != null) 1 else BrowserSource.choices(tab.sources.values).size
+        val count = tab.mediaCount
         val failed = !tab.home && tab.loadFailed
         unreachable.visibility = if (failed) View.VISIBLE else View.GONE
         // Hides Android's own error page, also from screen readers.
@@ -494,34 +385,14 @@ internal class StrawBrowser(private val owner: Activity,
             address.hasFocus() -> root.requestFocus()
             fullscreen != null -> exitFull()
             activeDialog?.isShowing == true -> activeDialog?.dismiss()
-            tab.home && tab.returnFromHome -> display(tab, false)
+            tab.home && tab.returnFromHome -> session.select(tab, false)
             !tab.home && tab.web.canGoBack() -> tab.web.goBack()
-            !tab.home -> display(tab, true)
+            !tab.home -> session.select(tab, true)
             channel == null -> leave(null)
             else -> owner.moveTaskToBack(true)
         }
     }
 
-    private fun saved(key: String): List<String> {
-        val data = runCatching { JSONArray(prefs.getString(key, "[]")) }.getOrNull() ?: return emptyList()
-        return (0 until data.length()).map { data.optString(it) }.filter { BrowserSource.page(it) != null }
-    }
-    private fun remember(key: String, url: String, remove: Boolean = false) {
-        if (current?.privateTab != false || BrowserSource.page(url) == null) return
-        val entries = saved(key).toMutableList()
-        entries.remove(url)
-        if (!remove) entries.add(0, url)
-        // Only history is trimmed; a bookmark goes only when the user removes it.
-        val kept = if (key == "history") entries.take(100) else entries
-        val editor = prefs.edit().putString(key, JSONArray(kept).toString())
-        if (key == "history") {
-            val titles = pageTitles()
-            titles.keys().asSequence().toList().filterNot { it in kept }.forEach { titles.remove(it) }
-            current?.web?.title?.let { titles.put(url,it.take(150)) }
-            editor.putString("titles",titles.toString())
-        }
-        editor.apply()
-    }
     private fun glyph(key: String, tint: Int = muted, size: Int = 23) = BrowserGlyph(key, tint, dp(size))
 
     private fun icon(key: String, description: String, click: () -> Unit) = ImageButton(context).apply {
@@ -555,7 +426,7 @@ internal class StrawBrowser(private val owner: Activity,
                 else {
                     context.getSystemService(InputMethodManager::class.java).hideSoftInputFromWindow(windowToken,0)
                     clearFocus()
-                    navigate(url)
+                    session.navigate(url)
                 }
             }
             true
@@ -593,16 +464,6 @@ internal class StrawBrowser(private val owner: Activity,
             })
         }
 
-    private val defaults = listOf("https://www.google.com/", "https://www.youtube.com/",
-        "https://www.wikipedia.org/", "https://github.com/")
-    private fun shortcuts() = if (prefs.contains("shortcuts")) saved("shortcuts") else defaults
-    private fun siteName(url: String) = BrowserSource.page(url)?.host.orEmpty().removePrefix("www.").let {
-        when (it) {
-            "youtube.com" -> "YouTube"
-            "github.com" -> "GitHub"
-            else -> it.substringBefore('.').replaceFirstChar { c -> c.uppercase() }
-        }
-    }
     private fun editShortcut(url: String? = null) {
         val field = toolbarInput().apply {
             setText(url.orEmpty())
@@ -614,13 +475,9 @@ internal class StrawBrowser(private val owner: Activity,
             .setView(inset(field, note)).setPositiveButton("Save", null).setNegativeButton("Cancel", null)
             .apply { if (url != null) setNeutralButton("Remove", null) })
         fun update(value: String?) {
-            val entries = shortcuts().toMutableList()
-            val index = entries.indexOf(url)
-            if (index >= 0) entries.removeAt(index)
-            if (value != null) entries.add(if (index < 0) entries.size else index, value)
-            prefs.edit().putString("shortcuts", JSONArray(entries.distinct()).toString()).apply()
+            store.changeFavourite(url, value)
             box.dismiss()
-            current?.let { display(it, true) }
+            current?.let { session.select(it, true) }
         }
         box.getButton(-1).setOnClickListener {
             val raw = field.text.toString().trim()
@@ -630,7 +487,7 @@ internal class StrawBrowser(private val owner: Activity,
         if (url != null) box.getButton(-3).setOnClickListener { update(null) }
     }
 
-    private fun startPage(tab: Tab): View {
+    private fun startPage(tab: BrowserTab): View {
         val body = column().apply {
             setPadding(dp(16), dp(12), dp(16), dp(18))
             isFocusableInTouchMode = true
@@ -644,7 +501,7 @@ internal class StrawBrowser(private val owner: Activity,
                 setTypeface(typeface, Typeface.BOLD)
             }, flex())
             addView(action(if (tab.privateTab) "Tabs" else "Private", if (tab.privateTab) "Private tabs" else "New private tab", 15) {
-                if (tab.privateTab) tabsMenu() else newTab(true)
+                if (tab.privateTab) tabsMenu() else session.add(true)
             }.apply {
                 setCompoundDrawablesWithIntrinsicBounds(glyph("shield", mint, 20), null, null, null)
                 compoundDrawablePadding = dp(6)
@@ -654,7 +511,7 @@ internal class StrawBrowser(private val owner: Activity,
         if (tab.privateTab) {
             body.addView(label("History is off. Close all private tabs to clear site data. Downloads stay in your Library.", 15, muted))
         } else {
-            val sites = shortcuts()
+            val sites = store.favourites
             body.addView(row().apply {
                 addView(label("Shortcuts",17).apply { gravity = Gravity.START }, flex())
                 if (sites.isNotEmpty()) addView(action("Edit","Edit shortcuts",15) {
@@ -662,13 +519,13 @@ internal class StrawBrowser(private val owner: Activity,
                 })
             })
             val cells = sites.map { url ->
-                val name = siteName(url)
+                val name = BrowserStore.siteName(url)
                 val symbol = when (url) {
-                    defaults[1] -> "play"
-                    defaults[3] -> "#GH"
+                    BrowserStore.DEFAULTS[1] -> "play"
+                    BrowserStore.DEFAULTS[3] -> "#GH"
                     else -> "#${name.take(1)}"
                 }
-                tile(name,symbol,site = true) { navigate(url) }.apply {
+                tile(name,symbol,site = true) { session.navigate(url) }.apply {
                     setOnLongClickListener { editShortcut(url); true }
                 }
             }.toMutableList()
@@ -677,14 +534,14 @@ internal class StrawBrowser(private val owner: Activity,
             cells += tile("Downloads","down") { leave("downloads") }
             if (sites.size < 12) cells += tile("Add","plus") { editShortcut() }
             body.addView(tiles(cells, if (context.resources.configuration.screenWidthDp >= 650) 8 else 4))
-            val recent = saved("history").take(4)
+            val recent = store.history.take(4)
             if (recent.isNotEmpty()) body.addView(label("Recent pages",17).apply {
                 gravity = Gravity.START
                 setPadding(0,dp(20),0,dp(8))
             })
-            recent.forEach { url ->
-                val text = pageTitles().optString(url).ifBlank { siteName(url) + "  ·  " + BrowserSource.page(url)?.path.orEmpty().takeLast(40) }
-                body.addView(action(text, text,15) { navigate(url) }.apply {
+            recent.forEach { page ->
+                val text = store.nameOf(page)
+                body.addView(action(text, text,15) { session.navigate(page.url) }.apply {
                     gravity = Gravity.START or Gravity.CENTER_VERTICAL
                     setTextColor(palette.text)
                     setCompoundDrawablesWithIntrinsicBounds(glyph("clock",mint,19),null,glyph("right",muted,17),null)
@@ -695,16 +552,6 @@ internal class StrawBrowser(private val owner: Activity,
             }
         }
         return ScrollView(context).apply { isFillViewport = true; addView(body) }
-    }
-
-    private fun pageTitles() = runCatching { org.json.JSONObject(prefs.getString("titles","{}")!!) }
-        .getOrElse { org.json.JSONObject() }
-
-    private fun navigate(url: String) {
-        if (BrowserSource.page(url) == null) return message("Only public HTTPS pages are supported.")
-        val tab = current ?: return
-        if (tab.home) { tab.deferredPage = null; display(tab, false) }
-        tab.web.loadUrl(url)
     }
 
     private fun sheet(body: View, full: Boolean = false, secure: Boolean = false): Dialog {
@@ -735,7 +582,7 @@ internal class StrawBrowser(private val owner: Activity,
             addView(label("Tabs",23).apply { gravity = Gravity.START; setTypeface(typeface,Typeface.BOLD) }, flex())
             if (group.isNotEmpty()) addView(action("Close all","Close all tabs in this group",15) {
                 dialog(AlertDialog.Builder(context).setTitle(if (secret) "Close all private tabs?" else "Close all normal tabs?")
-                    .setNegativeButton("Cancel", null).setPositiveButton("Close all") { _,_ -> closeAll(group) })
+                    .setNegativeButton("Cancel", null).setPositiveButton("Close all") { _,_ -> session.closeAll(group) })
             })
             addView(icon("close","Return to page") { activeDialog?.dismiss() })
         })
@@ -751,12 +598,9 @@ internal class StrawBrowser(private val owner: Activity,
                 }, flex())
             }
         })
-        val titles = pageTitles()
         val cards = group.mapIndexed { index, tab ->
             val title = if (secret) "Private ${index + 1}" else if (tab.home) "Start page"
-                else tab.web.title?.takeIf { it.isNotBlank() }
-                    ?: tab.deferredPage?.let { titles.optString(it).takeIf { value -> value.isNotBlank() } }
-                    ?: BrowserSource.page(tab.deferredPage ?: tab.web.url)?.host ?: "Page"
+                else tab.title ?: tab.deferredPage?.let { store.titleOf(it) } ?: BrowserSource.page(tab.url)?.host ?: "Page"
             column().apply {
                 setPadding(dp(5),dp(7),dp(5),dp(7))
                 addView(column().apply {
@@ -764,12 +608,12 @@ internal class StrawBrowser(private val owner: Activity,
                     clipToOutline = true
                     isFocusable = true
                     foreground = palette.ripple(18)
-                    setOnClickListener { activeDialog?.dismiss(); display(tab) }
+                    setOnClickListener { activeDialog?.dismiss(); session.select(tab) }
                     addView(row().apply {
                         addView(label(title,14).apply { maxLines=1; ellipsize=TextUtils.TruncateAt.END }, flex())
                         addView(icon("close", "Close $title") {
                             activeDialog?.dismiss()
-                            close(tab)
+                            session.close(tab)
                             tabsMenu(secret)
                         })
                     })
@@ -788,7 +632,7 @@ internal class StrawBrowser(private val owner: Activity,
         }, LinearLayout.LayoutParams(-1,0,1f))
         body.addView(action(if (secret) "＋  New private tab" else "＋  New tab","New tab",16) {
             activeDialog?.dismiss()
-            newTab(secret)
+            session.add(secret)
         }.apply { filled(28) })
         sheet(body, full = true, secure = secret)
     }
@@ -823,20 +667,16 @@ internal class StrawBrowser(private val owner: Activity,
     }
 
     private fun savedMenu(key: String) {
-        val items = saved(key)
+        val items = if (key == "history") store.history else store.bookmarks
         val title = if (key == "history") "History" else "Bookmarks"
         if (items.isEmpty()) return message("No saved pages yet.")
         dialog(AlertDialog.Builder(context).setTitle(title)
-            .setItems(items.map { it.substringBefore('?').take(110) }.toTypedArray()) { _, i -> navigate(items[i]) }
+            .setItems(items.map { it.url.substringBefore('?').take(110) }.toTypedArray()) { _, i -> session.navigate(items[i].url) }
             .setNegativeButton("Close", null).setNeutralButton("Clear") { _, _ ->
                 dialog(AlertDialog.Builder(context).setMessage("Clear all ${title.lowercase()}?")
                     .setPositiveButton("Clear") { _, _ ->
-                        prefs.edit().remove(key).apply()
-                        if (key == "history") {
-                            prefs.edit().remove("titles").remove("session").apply()
-                            tabs.forEach { it.sessionUrl = null; it.web.clearHistory() }
-                        }
-                        current?.takeIf { it.home }?.let { display(it) }
+                        if (key == "history") session.clearHistory() else store.clearBookmarks()
+                        current?.takeIf { it.home }?.let { session.select(it) }
                     }.setNegativeButton("Cancel", null))
             })
     }
@@ -847,14 +687,14 @@ internal class StrawBrowser(private val owner: Activity,
         val items = linkedMapOf<String, () -> Unit>()
         items["Downloads"] = { leave("downloads") }
         if (!tab.home) {
-            items["Home"] = { tab.returnFromHome = true; display(tab, true) }
+            items["Home"] = { session.goHome(tab) }
             items["Find video"] = { tab.pick() }
-            items["Playback speed"] = { speed(web) }
+            items["Playback speed"] = { speed(tab) }
             val url = web.url.orEmpty()
             if (!tab.privateTab) {
-                val exists = url in saved("bookmarks")
+                val exists = store.isBookmarked(url)
                 items[if (exists) "Remove bookmark" else "Bookmark page"] = {
-                    remember("bookmarks", url, exists)
+                    if (exists) store.removeBookmark(url) else store.bookmark(url, tab.title)
                     message(if (exists) "Bookmark removed" else "Bookmark saved")
                 }
             }
@@ -872,16 +712,7 @@ internal class StrawBrowser(private val owner: Activity,
                 box.getButton(-3).setOnClickListener { find(false) }
                 box.setOnDismissListener { web.clearMatches() }
             }
-            items[if (tab.desktop) "Mobile site" else "Desktop site"] = {
-                tab.desktop = !tab.desktop
-                web.settings.apply {
-                    userAgentString = if (tab.desktop) tab.mobileUA.replace(Regex("Linux; Android[^)]*"), "X11; Linux x86_64")
-                        .replace(" Mobile", "") else tab.mobileUA
-                    useWideViewPort = tab.desktop
-                    loadWithOverviewMode = tab.desktop
-                }
-                web.reload()
-            }
+            items[if (tab.desktop) "Mobile site" else "Desktop site"] = { tab.setDesktop(!tab.desktop) }
             if (!tab.privateTab) items["Share page"] = {
                 owner.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).apply {
                     type = "text/plain"
@@ -912,18 +743,10 @@ internal class StrawBrowser(private val owner: Activity,
         showTools(items)
     }
 
-    private fun speed(web: WebView) {
+    private fun speed(tab: BrowserTab) {
         val rates = listOf("0.5","0.75","1","1.25","1.5","1.75","2")
         dialog(AlertDialog.Builder(context).setTitle("Playback speed").setItems(rates.map { "$it×" }.toTypedArray()) { _,i ->
-            web.evaluateJavascript("""
-                (() => {
-                  const players = Array.from(document.querySelectorAll('video'));
-                  const v = players.find(v=>!v.paused) || (players.length===1 && players[0]);
-                  if (!v) return false;
-                  v.playbackRate = ${rates[i]};
-                  return true;
-                })()
-            """) { message(if (it == "true") "${rates[i]}×" else "This player does not expose speed controls.") }
+            tab.setSpeed(rates[i]) { message(if (it) "${rates[i]}×" else "This player does not expose speed controls.") }
         })
     }
 
@@ -949,14 +772,13 @@ internal class StrawBrowser(private val owner: Activity,
             val start = swipeStart
             swipeStart = null
             if (start != null && kotlin.math.abs(event.rawX-start) > dp(76)) {
-                val group = tabs.filter { it.privateTab == current?.privateTab }
-                val target = group.getOrNull(group.indexOf(current) + if (event.rawX < start) 1 else -1)
+                val target = session.beside(if (event.rawX < start) 1 else -1)
                 if (target != null) {
                     val cancel = MotionEvent.obtain(event)
                     cancel.action = MotionEvent.ACTION_CANCEL
                     super.dispatchTouchEvent(cancel)
                     cancel.recycle()
-                    display(target)
+                    session.select(target)
                     return true
                 }
             }
@@ -1016,343 +838,77 @@ internal class StrawBrowser(private val owner: Activity,
         })
     }
 
-    @SuppressLint("SetJavaScriptEnabled", "ClickableViewAccessibility")
-    private inner class Tab(val privateTab: Boolean) {
-        val web = WebView(context)
-        val mobileUA: String
-        val sources = linkedMapOf<String, BrowserSource>()
-        private val playlists = mutableMapOf<String, PlaylistRequest>()
-        var sessionUrl: String? = null
-        var deferredPage: String? = null
-        var desktop = false
-        var home = true
-        var returnFromHome = false
-        var error: String? = null
-        var loadFailed = false
-        /** The tab whose link opened this one; it comes back when a pop-up closes itself. */
-        var opener: Tab? = null
-        private var upgraded: String? = null
-        private var pageUrl: String? = null
-        /** Where the last full load ended, after redirects. */
-        private var landedUrl: String? = null
-        private val seenAt = mutableMapOf<String, Long>()
-        var preview: Bitmap? = null
-        @Volatile private var generation = 0
-        private var overVideo = false
-        private var lastTouch = 0L
-        private var x = 0f
-        private var y = 0f
+    // What the tabs ask for
 
-        init {
-            if (privateTab) {
-                val profile = privateProfile ?: "straw-private-${UUID.randomUUID()}".also { privateProfile = it }
-                WebViewCompat.setProfile(web, profile)
-                WebViewCompat.getProfile(web).cookieManager.setAcceptCookie(false)
-            } else {
-                CookieManager.getInstance().apply {
-                    setAcceptCookie(true)
-                    setAcceptThirdPartyCookies(web, false)
-                }
-            }
-            mobileUA = web.settings.userAgentString
-            web.settings.apply {
-                allowFileAccess = false
-                allowContentAccess = false
-                mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
-                safeBrowsingEnabled = true
-                javaScriptCanOpenWindowsAutomatically = false
-                setSupportMultipleWindows(true)
-                mediaPlaybackRequiresUserGesture = true
-                cacheMode = if (privateTab) WebSettings.LOAD_NO_CACHE else WebSettings.LOAD_DEFAULT
-                domStorageEnabled = true
-                javaScriptEnabled = true
-                builtInZoomControls = true
-                displayZoomControls = false
-            }
-            web.importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
-            web.setOnScrollChangeListener { _,_,y,_,old ->
-                if (current === this && !home) {
-                    val before = bar.visibility
-                    if (y < dp(60) || old - y > dp(4)) bar.visibility = View.VISIBLE
-                    else if (y - old > dp(5)) bar.visibility = View.GONE
-                    if (bar.visibility != before) refresh()
-                }
-            }
-            web.setOnTouchListener { _, event ->
-                if (event.actionMasked == MotionEvent.ACTION_DOWN) {
-                    root.requestFocus()
-                    x = event.x
-                    y = event.y
-                    overVideo = false
-                    val touch = event.downTime
-                    lastTouch = touch
-                    web.evaluateJavascript(mediaProbe(true,x/web.width.coerceAtLeast(1),y/web.height.coerceAtLeast(1))) { result ->
-                        if (lastTouch == touch) overVideo = result != null && result.startsWith("[") && !result.startsWith("[\"miss\"")
-                    }
-                }
-                false
-            }
-            web.setOnLongClickListener {
-                val hit = web.hitTestResult
-                val link = hit.extra?.let { BrowserSource.detect(it) }
-                if (link != null) {
-                    open(null, listOf(link), null, generation)
-                    true
-                } else if (overVideo && hit.type == WebView.HitTestResult.UNKNOWN_TYPE) {
-                    scan(true, true)
-                    true
-                } else false
-            }
-            web.webChromeClient = object : WebChromeClient() {
-                override fun onCreateWindow(view: WebView, isDialog: Boolean, isUserGesture: Boolean,
-                                            resultMsg: android.os.Message): Boolean {
-                    if (!isUserGesture || current !== this@Tab || !isShowing || activeDialog?.isShowing == true ||
-                        tabs.size >= 12 || privateTab && !profiles) return false
-                    // Only a user-initiated link may create a tab. Never launch an external app.
-                    newTab(privateTab)
-                    val target = current ?: return false
-                    if (target === this@Tab) return false
-                    target.opener = this@Tab
-                    display(target, false)
-                    (resultMsg.obj as WebView.WebViewTransport).webView = target.web
-                    resultMsg.sendToTarget()
-                    return true
-                }
-                override fun onCloseWindow(window: WebView) {
-                    // Not from inside its own callback: closing destroys the WebView.
-                    root.post { close(this@Tab) }
-                }
-                override fun onProgressChanged(view: WebView, value: Int) {
-                    if (current === this@Tab) refresh()
-                }
-                override fun onShowCustomView(view: View, callback: CustomViewCallback) {
-                    if (current === this@Tab && !home && isShowing) full(view, callback)
-                    else callback.onCustomViewHidden()
-                }
-                override fun onHideCustomView() { if (current === this@Tab) exitFull() }
-            }
-            web.webViewClient = object : WebViewClient() {
-                override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
-                    val raw = request.url.toString()
-                    val secure = BrowserSource.secure(raw)
-                    // A site that sends https back to http would loop, so each redirect is upgraded once.
-                    if (secure != null && request.isForMainFrame && !(request.isRedirect && secure == upgraded)) {
-                        upgraded = secure
-                        view.loadUrl(secure)
-                        return true
-                    }
-                    val blocked = BrowserSource.page(raw) == null
-                    if (blocked && request.isForMainFrame && request.hasGesture() && current === this@Tab) {
-                        message("This link needs another app. Only HTTPS pages open here.")
-                    }
-                    return blocked
-                }
+    override val visible get() = isShowing
+    override fun isShown(tab: BrowserTab) = current === tab && !tab.home && isShowing
+    override fun isCurrent(tab: BrowserTab) = current === tab
+    override fun isOpen(tab: BrowserTab) = tab in tabs
+    override fun changed(tab: BrowserTab) { if (current === tab) refresh() }
+    override fun replaced(tab: BrowserTab) {
+        if (current !== tab) return
+        activeDialog?.dismiss()
+        refresh()
+    }
+    override fun visited(tab: BrowserTab, url: String) = session.visited(tab, url)
+    override fun close(tab: BrowserTab) = session.close(tab)
+    override fun popup(from: BrowserTab): BrowserTab? {
+        if (current !== from || !isShowing || activeDialog?.isShowing == true || tabs.size >= BrowserSession.MAX_TABS) return null
+        return session.add(from.privateTab)?.also { session.select(it, false) }
+    }
+    override fun canOffer(tab: BrowserTab) = activeDialog?.isShowing != true
+    override fun enterFullScreen(tab: BrowserTab, view: View, callback: WebChromeClient.CustomViewCallback) = full(view, callback)
+    override fun exitFullScreen(tab: BrowserTab) { if (current === tab) exitFull() }
+    override fun touched(tab: BrowserTab) { root.requestFocus() }
+    override fun scrolled(tab: BrowserTab, y: Int, before: Int) {
+        val shown = bar.visibility
+        if (y < dp(60) || before - y > dp(4)) bar.visibility = View.VISIBLE
+        else if (y - before > dp(5)) bar.visibility = View.GONE
+        if (bar.visibility != shown) refresh()
+    }
 
-                override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
-                    pageUrl = url
-                    landedUrl = url
-                    resetPage()
-                }
+    /** Opens the save sheet. */
+    override fun offer(tab: BrowserTab, offer: Offer) {
+        // The sheet covers the page, so this is the result of a second tap.
+        if ((activeDialog as? BrowserSheet)?.isShowing == true) return
+        if (channel == null) return openForShare(tab, offer)
+        activeDialog?.dismiss()
+        tab.pause()
+        selectedRequest = null
+        val id = tab.generation
+        val sheet = BrowserSheet(owner, palette, channel, tab.privateTab, tab.privateTab && !showPrivate(), tab.web.title.orEmpty(), folderPicker,
+            onSource = { selectedRequest = tab.playlist(it) }) { result ->
+            if (tab.generation == id && isShown(tab)) {
+                // Straw's own screen names the video when it could not be added.
+                owner.window.blockCapture(tab.privateTab && !showPrivate())
+                leave(result)
+            }
+        }
+        activeDialog = sheet
+        tab.web.onResume()
+        sheet.start(offer, tab.askedAddress)
+    }
 
-                override fun doUpdateVisitedHistory(view: WebView, url: String, isReload: Boolean) {
-                    val before = pageUrl
-                    pageUrl = url
-                    if (before != null && !BrowserSource.sameVideoPage(before, url)) dropOldSources()
-                }
-
-                override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
-                    val id = generation
-                    val raw = request.url.toString()
-                    if (BrowserSource.page(raw) == null) {
-                        return WebResourceResponse("text/plain", "utf-8", ByteArrayInputStream(byteArrayOf()))
-                    }
-                    if (request.method == "GET" && request.requestHeaders.keys.none { it.equals("Authorization", true) }) {
-                        BrowserSource.detect(raw)?.let { source ->
-                            val headers = request.requestHeaders
-                            owner.runOnUiThread {
-                                add(id, source)
-                                if (id == generation && source.url in sources && this@Tab in tabs) {
-                                    val context = PlaylistRequest.observed(source, web.url, headers, privateTab, web.title)
-                                    if (context == null) playlists.remove(source.url)
-                                    else playlists[source.url] = context
-                                }
-                            }
-                        }
-                    }
-                    return null
-                }
-                override fun onPageFinished(view: WebView, url: String) {
-                    upgraded = null
-                    if (error != null || url != web.url || this@Tab !in tabs) return
-                    if (!privateTab) {
-                        sessionUrl = url.takeIf { BrowserSource.page(it) != null }
-                        saveSession()
-                        if (current === this@Tab) remember("history", url)
-                    }
-                    scan()
-                    val id = generation
-                    web.postDelayed({
-                        if (this@Tab in tabs && current === this@Tab && id == generation && !home) scan()
-                    }, 1500)
-                }
-                override fun onReceivedError(view: WebView, request: WebResourceRequest, err: WebResourceError) {
-                    if (request.isForMainFrame) resetPage("Could not load page.", unreachable = true)
-                }
-                override fun onReceivedHttpError(view: WebView, request: WebResourceRequest, response: WebResourceResponse) {
-                    if (request.isForMainFrame) resetPage("Page unavailable (HTTP ${response.statusCode}).")
-                }
-                override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
-                    message("Page closed. Try opening it again.")
-                    close(this@Tab)
-                    return true
-                }
-            }
-            web.setDownloadListener { url, _, _, _, _ ->
-                val file = BrowserSource.detect(url)
-                if (current !== this || home || !isShowing) file?.let { add(generation, it) }
-                else if (file == null) message("Straw can't save this file. It saves videos and their sound.")
-                else {
-                    add(generation, file)
-                    if (activeDialog?.isShowing != true) open(null, listOf(file), null, generation)
-                }
-            }
+    /** The share sheet has its own picker, so the browser only returns the chosen address. */
+    private fun openForShare(tab: BrowserTab, offer: Offer) {
+        val id = tab.generation
+        val page = offer.page
+        val files = offer.files
+        fun choose(url: String, seconds: Long?) {
+            if (!isShown(tab) || tab.generation != id) return
+            selectedRequest = tab.playlist(url)
+            // The share sheet now shows the video's name, like the page did.
+            owner.window.blockCapture(tab.privateTab && !showPrivate())
+            leave(mapOf("url" to url, "duration" to seconds, "private" to tab.privateTab))
         }
-
-        fun resetPage(problem: String? = null, unreachable: Boolean = false) {
-            generation++
-            sources.clear()
-            seenAt.clear()
-            playlists.clear()
-            error = problem
-            loadFailed = unreachable
-            if (current === this) {
-                activeDialog?.dismiss()
-                refresh()
-            }
-        }
-        /**
-         * The page moved to another video without loading again. A stream seen just before the
-         * address changed usually belongs to the new video. An open save sheet keeps its own link.
-         */
-        private fun dropOldSources() {
-            val limit = android.os.SystemClock.elapsedRealtime() - 2000
-            val old = sources.keys.filter { (seenAt[it] ?: 0L) < limit }
-            old.forEach { sources.remove(it); playlists.remove(it); seenAt.remove(it) }
-            if (current === this) refresh()
-        }
-        fun pause() {
-            if (!home) web.evaluateJavascript("""
-                [document, ...Array.from(document.querySelectorAll('iframe')).slice(0,8)
-                  .map(f=>f.contentDocument).filter(Boolean)].forEach(d=>
-                    d.querySelectorAll('video,audio').forEach(v=>v.pause()))
-            """, null)
-            web.onPause()
-        }
-        fun destroy() {
-            generation++
-            web.destroy()
-            preview = null
-        }
-        fun snapshot() {
-            if (privateTab || web.width <= 0 || web.height <= 0) return
-            val bitmap = Bitmap.createBitmap(160, 180, Bitmap.Config.RGB_565)
-            val scale = 160f / web.width
-            web.draw(Canvas(bitmap).apply { scale(scale, scale); translate(-web.scrollX.toFloat(), -web.scrollY.toFloat()) })
-            preview = bitmap
-        }
-        private fun add(id: Int, source: BrowserSource) {
-            if (this !in tabs || error != null || generation != id || sources.size >= 32) return
-            if (sources.putIfAbsent(source.url, source) == null) {
-                seenAt[source.url] = android.os.SystemClock.elapsedRealtime()
-                if (current === this) refresh()
-            }
-        }
-        fun pick() {
-            if (error != null) web.reload() else scan(true)
-        }
-        private fun scan(choose: Boolean = false, pressed: Boolean = false) {
-            val id = generation
-            val px = x / web.width.coerceAtLeast(1)
-            val py = y / web.height.coerceAtLeast(1)
-            web.evaluateJavascript(mediaProbe(pressed, px, py)) { json ->
-                if (this !in tabs || id != generation || error != null) return@evaluateJavascript
-                val data = runCatching { JSONArray(json) }.getOrNull() ?: JSONArray()
-                val scope = data.optString(0)
-                val found = (3 until minOf(35, data.length())).mapNotNull {
-                    BrowserSource.detect(data.optString(it))
-                }.distinctBy { it.url }
-                found.forEach { add(id, it) }
-                if (!choose || current !== this || home || !isShowing || scope == "miss") return@evaluateJavascript
-                if (scope == "protected") return@evaluateJavascript message("Protected video is unsupported.")
-                val duration = data.optLong(1).takeIf { it > 0 }
-                val page = BrowserSource.lookupPage(web.url)
-                // These sites play from pieces that mean nothing alone; the page address is the video.
-                val known = BrowserSource.videoPage(web.url) != null && found.isEmpty() && data.optInt(2) <= 1
-                val exact = when {
-                    known -> emptyList()
-                    scope == "target" -> BrowserSource.choices(found)
-                    scope == "blob" && data.optInt(2) <= 1 ->
-                        BrowserSource.choices(sources.values.filter { it.format in setOf("HLS", "DASH") }).takeIf { it.size == 1 }.orEmpty()
-                    else -> emptyList()
-                }
-                if (known) return@evaluateJavascript open(page, emptyList(), null, id)
-                if (exact.isNotEmpty()) return@evaluateJavascript open(page, exact, duration, id)
-                web.evaluateJavascript(PageSearch.SCRIPT) { more ->
-                    if (this !in tabs || id != generation || error != null || current !== this || home || !isShowing)
-                        return@evaluateJavascript
-                    val all = BrowserSource.choices(found + sources.values + PageSearch.read(more)).filter { it.url != page }
-                    open(page, all, null, id, pageFirst = true)
-                }
-            }
-        }
-
-        /** Opens the save sheet for the [page], for [files] of the pressed or playing video, or both. */
-        private fun open(page: String?, files: List<BrowserSource>, duration: Long?, id: Int, pageFirst: Boolean = false) {
-            if (current !== this || generation != id || home) return
-            // The sheet covers the page, so this is the result of a second tap.
-            if ((activeDialog as? BrowserSheet)?.isShowing == true) return
-            if (page == null && files.isEmpty()) return message("No video found that Straw can save.")
-            if (channel == null) return openForShare(page, files, duration, id)
-            activeDialog?.dismiss()
-            pause()
-            selectedRequest = null
-            val sheet = BrowserSheet(owner, palette, channel, privateTab, privateTab && !showPrivate(), web.title.orEmpty(), folderPicker,
-                onSource = { selectedRequest = playlists[it] }) { result ->
-                if (generation == id && current === this && !home && isShowing) {
-                    // Straw's own screen names the video when it could not be added.
-                    owner.window.blockCapture(privateTab && !showPrivate())
-                    leave(result)
-                }
-            }
-            // After a move inside the page the original address may be the previous video's.
-            if (web.url == landedUrl) sheet.asked = BrowserSource.lookupPage(web.originalUrl)
-            activeDialog = sheet
-            web.onResume()
-            when {
-                page != null && (pageFirst || files.isEmpty()) -> sheet.checkPage(page, files)
-                files.size == 1 -> sheet.checkSource(files.single(), duration, page, emptyList())
-                else -> sheet.choose(files, page)
-            }
-        }
-
-        /** The share sheet has its own picker, so the browser only returns the chosen address. */
-        private fun openForShare(page: String?, files: List<BrowserSource>, duration: Long?, id: Int) {
-            fun choose(url: String, seconds: Long?) {
-                if (current !== this || generation != id || home) return
-                selectedRequest = playlists[url]
-                // The share sheet now shows the video's name, like the page did.
-                owner.window.blockCapture(privateTab && !showPrivate())
-                leave(mapOf("url" to url, "duration" to seconds, "private" to privateTab))
-            }
-            if (page != null && files.isEmpty()) return choose(page, null)
-            val names = listOfNotNull(page?.let { "Video on this page" }) + BrowserSource.labels(files)
-            val urls = listOfNotNull(page) + files.map { it.url }
-            val box = AlertDialog.Builder(context).setTitle("Download video").setNegativeButton("Cancel", null)
-            if (privateTab) box.setCustomTitle(label("Downloads remain in the queue, Library and saved folder.", 15, mint)
-                .apply { setPadding(dp(20), dp(20), dp(20), dp(8)) })
-            dialog(box.setItems(names.toTypedArray()) { _, i ->
-                choose(urls[i], duration.takeIf { files.size == 1 && urls[i] == files.single().url })
-            })
-        }
+        if (page != null && files.isEmpty()) return choose(page, null)
+        val names = listOfNotNull(page?.let { "Video on this page" }) + BrowserSource.labels(files)
+        val urls = listOfNotNull(page) + files.map { it.url }
+        val box = AlertDialog.Builder(context).setTitle("Download video").setNegativeButton("Cancel", null)
+        if (tab.privateTab) box.setCustomTitle(label("Downloads remain in the queue, Library and saved folder.", 15, mint)
+            .apply { setPadding(dp(20), dp(20), dp(20), dp(8)) })
+        dialog(box.setItems(names.toTypedArray()) { _, i ->
+            choose(urls[i], offer.seconds.takeIf { files.size == 1 && urls[i] == files.single().url })
+        })
     }
 }

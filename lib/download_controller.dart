@@ -580,6 +580,7 @@ class DownloadController extends GetxController
           : await api.getBrowserInfo(
               browserUrl ?? url.toString(),
               playerSeconds,
+              private,
             );
       if (request != _request) return;
       if (media.hasDrm) {
@@ -597,7 +598,7 @@ class DownloadController extends GetxController
           media.audioOptions.isEmpty) {
         browserFallback.value = url.scheme.startsWith('http');
         error.value = 'No downloadable formats found.';
-        Diagnostics.record('Lookup', error.value);
+        if (!private) Diagnostics.record('Lookup', error.value);
         return;
       }
       if (browserSource != null &&
@@ -648,14 +649,16 @@ class DownloadController extends GetxController
       lastFailure = e is PlatformException ? e : null;
       if (lastFailure?.code == 'E12') {
         error.value = failureReason('E12');
-        Diagnostics.record('Lookup', 'E12: browser source mismatch');
+        if (!private) {
+          Diagnostics.record('Lookup', 'E12: browser source mismatch');
+        }
         return;
       }
       final category = Diagnostics.classify(e.toString());
       browserFallback.value =
           url.scheme.startsWith('http') &&
           (lastFailure?.code == 'E01' || category == 'Unsupported link');
-      Diagnostics.record('Lookup', e, stack);
+      if (!private) Diagnostics.record('Lookup', e, stack);
       // The engine's own verdict beats words found in its message.
       if (const {
         'E02', 'E03', 'E04', 'E06', 'E07', 'E08', 'E09', 'E11', //
@@ -706,7 +709,12 @@ class DownloadController extends GetxController
     final media = info.value!;
     busy.value = true;
     await guard(() async {
-      final page = await api.getEntries(media.sourceUrl, entries.length, 50);
+      final page = await api.getEntries(
+        media.sourceUrl,
+        entries.length,
+        50,
+        fromPrivate,
+      );
       if (media != info.value) return;
       entries.addAll(page.entries);
       if (!media.isChannel) {

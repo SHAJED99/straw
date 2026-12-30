@@ -1,0 +1,397 @@
+package io.github.shajed99.straw.browser
+
+import android.annotation.SuppressLint
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.os.Message
+import android.os.SystemClock
+import android.view.MotionEvent
+import android.view.View
+import android.view.ViewGroup
+import android.webkit.*
+import androidx.webkit.WebViewCompat
+import org.json.JSONArray
+import java.io.ByteArrayInputStream
+
+/** Tests answer page requests here, so they need no network. Always null in the app. */
+internal object BrowserFixture {
+    @Volatile var answer: ((String) -> WebResourceResponse?)? = null
+}
+
+/** A video the user asked to save: the [page] to look up, the [files] of the pressed or playing video, or both. */
+internal class Offer(val page: String?, val files: List<BrowserSource>, val seconds: Long?, val pageFirst: Boolean = false)
+
+/** What a tab needs from the window around it. */
+internal interface TabHost {
+    /** The browser is on screen, not behind Downloads. */
+    val visible: Boolean
+    /** The tab is on screen with its page, not with the start page. */
+    fun isShown(tab: BrowserTab): Boolean
+    fun isCurrent(tab: BrowserTab): Boolean
+    fun isOpen(tab: BrowserTab): Boolean
+    /** Something a screen may show has changed. */
+    fun changed(tab: BrowserTab)
+    /** Another document replaced the page, so a sheet about it must close. */
+    fun replaced(tab: BrowserTab)
+    fun visited(tab: BrowserTab, url: String)
+    fun message(text: String)
+    /** A new tab for a link the user tapped, or null when none may open. */
+    fun popup(from: BrowserTab): BrowserTab?
+    fun close(tab: BrowserTab)
+    fun offer(tab: BrowserTab, offer: Offer)
+    /** A media file the site wants to download by itself. */
+    fun canOffer(tab: BrowserTab): Boolean
+    fun enterFullScreen(tab: BrowserTab, view: View, callback: WebChromeClient.CustomViewCallback)
+    fun exitFullScreen(tab: BrowserTab)
+    fun touched(tab: BrowserTab)
+    fun scrolled(tab: BrowserTab, y: Int, before: Int)
+    /** A link was held. False leaves it to the page. */
+    fun held(tab: BrowserTab, link: String): Boolean = false
+}
+
+/** One page with its WebView, the media found on it and its request details. Lives as long as the tab. */
+@SuppressLint("SetJavaScriptEnabled", "ClickableViewAccessibility")
+internal class BrowserTab(context: Context, val privateTab: Boolean, profile: String?, private val host: TabHost) {
+    val id = nextId++
+    val web = WebView(context)
+    private val mobileUA: String
+    val sources = linkedMapOf<String, BrowserSource>()
+    private val playlists = mutableMapOf<String, PlaylistRequest>()
+    /** The last page of a normal tab that loaded; saved for the next start. */
+    var sessionUrl: String? = null
+    /** Restored but not contacted yet. Loaded when the tab is chosen. */
+    var deferredPage: String? = null
+    var desktop = false
+        private set
+    var home = true
+    var returnFromHome = false
+    var error: String? = null
+        private set
+    var loadFailed = false
+        private set
+    /** The tab whose link opened this one; it comes back when a pop-up closes itself. */
+    var opener: BrowserTab? = null
+    private var upgraded: String? = null
+    private var pageUrl: String? = null
+    /** Where the last full load ended, after redirects. */
+    private var landedUrl: String? = null
+    private val seenAt = mutableMapOf<String, Long>()
+    var preview: Bitmap? = null
+        private set
+    /** Counts documents: an answer for an earlier one is dropped. */
+    @Volatile var generation = 0
+        private set
+    /** Counts videos inside one document, for pages that change them without loading. */
+    private var part = 0
+    private var overVideo = false
+    private var lastTouch = 0L
+    private var x = 0f
+    private var y = 0f
+
+    val url: String? get() = deferredPage ?: web.url
+    val title: String? get() = web.title?.takeIf { it.isNotBlank() && deferredPage == null }
+    val loading get() = !home && web.progress < 100
+    /** How many videos the main button may announce. */
+    val mediaCount get() = if (BrowserSource.videoPage(web.url) != null) 1 else BrowserSource.choices(sources.values).size
+    /** The page's address before a redirect. After a move inside the page it may be the previous video's. */
+    val askedAddress get() = if (web.url == landedUrl) BrowserSource.lookupPage(web.originalUrl) else null
+    fun playlist(url: String) = playlists[url]
+
+    init {
+        if (privateTab) {
+            WebViewCompat.setProfile(web, requireNotNull(profile))
+            WebViewCompat.getProfile(web).cookieManager.setAcceptCookie(false)
+        } else {
+            CookieManager.getInstance().apply {
+                setAcceptCookie(true)
+                setAcceptThirdPartyCookies(web, false)
+            }
+        }
+        mobileUA = web.settings.userAgentString
+        web.settings.apply {
+            allowFileAccess = false
+            allowContentAccess = false
+            mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+            safeBrowsingEnabled = true
+            javaScriptCanOpenWindowsAutomatically = false
+            setSupportMultipleWindows(true)
+            mediaPlaybackRequiresUserGesture = true
+            cacheMode = if (privateTab) WebSettings.LOAD_NO_CACHE else WebSettings.LOAD_DEFAULT
+            domStorageEnabled = true
+            javaScriptEnabled = true
+            builtInZoomControls = true
+            displayZoomControls = false
+        }
+        web.importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
+        web.setOnScrollChangeListener { _, _, y, _, old -> if (host.isCurrent(this) && !home) host.scrolled(this, y, old) }
+        web.setOnTouchListener { _, event ->
+            if (event.actionMasked == MotionEvent.ACTION_DOWN) {
+                host.touched(this)
+                x = event.x
+                y = event.y
+                overVideo = false
+                val touch = event.downTime
+                lastTouch = touch
+                web.evaluateJavascript(mediaProbe(true, x / web.width.coerceAtLeast(1), y / web.height.coerceAtLeast(1))) { result ->
+                    if (lastTouch == touch) overVideo = result != null && result.startsWith("[") && !result.startsWith("[\"miss\"")
+                }
+            }
+            false
+        }
+        web.setOnLongClickListener {
+            val hit = web.hitTestResult
+            val file = hit.extra?.let { BrowserSource.detect(it) }
+            val link = hit.extra?.takeIf { hit.type == WebView.HitTestResult.SRC_ANCHOR_TYPE }
+            if (file != null) {
+                offer(null, listOf(file), null, generation)
+                true
+            } else if (overVideo && hit.type == WebView.HitTestResult.UNKNOWN_TYPE) {
+                scan(true, true)
+                true
+            } else link != null && host.held(this, link)
+        }
+        web.webChromeClient = Chrome()
+        web.webViewClient = Client()
+        web.setDownloadListener { url, _, _, _, _ ->
+            val file = BrowserSource.detect(url)
+            if (!host.isShown(this)) file?.let { add(generation, it) }
+            else if (file == null) host.message("Straw can't save this file. It saves videos and their sound.")
+            else {
+                add(generation, file)
+                if (host.canOffer(this)) offer(null, listOf(file), null, generation)
+            }
+        }
+    }
+
+    private inner class Chrome : WebChromeClient() {
+        override fun onCreateWindow(view: WebView, isDialog: Boolean, isUserGesture: Boolean, resultMsg: Message): Boolean {
+            // Only a user-initiated link may create a tab. Never launch an external app.
+            val target = (if (isUserGesture) host.popup(this@BrowserTab) else null) ?: return false
+            target.opener = this@BrowserTab
+            (resultMsg.obj as WebView.WebViewTransport).webView = target.web
+            resultMsg.sendToTarget()
+            return true
+        }
+        override fun onCloseWindow(window: WebView) {
+            // Not from inside its own callback: closing destroys the WebView.
+            main.post { host.close(this@BrowserTab) }
+        }
+        override fun onProgressChanged(view: WebView, value: Int) = host.changed(this@BrowserTab)
+        override fun onReceivedTitle(view: WebView, title: String?) = host.changed(this@BrowserTab)
+        override fun onShowCustomView(view: View, callback: CustomViewCallback) {
+            if (host.isShown(this@BrowserTab)) host.enterFullScreen(this@BrowserTab, view, callback)
+            else callback.onCustomViewHidden()
+        }
+        override fun onHideCustomView() = host.exitFullScreen(this@BrowserTab)
+    }
+
+    private inner class Client : WebViewClient() {
+        override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
+            val raw = request.url.toString()
+            val secure = BrowserSource.secure(raw)
+            // A site that sends https back to http would loop, so each redirect is upgraded once.
+            if (secure != null && request.isForMainFrame && !(request.isRedirect && secure == upgraded)) {
+                upgraded = secure
+                view.loadUrl(secure)
+                return true
+            }
+            val blocked = BrowserSource.page(raw) == null
+            if (blocked && request.isForMainFrame && request.hasGesture() && host.isCurrent(this@BrowserTab)) {
+                host.message("This link needs another app. Only HTTPS pages open here.")
+            }
+            return blocked
+        }
+
+        override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
+            pageUrl = url
+            landedUrl = url
+            resetPage()
+        }
+
+        override fun doUpdateVisitedHistory(view: WebView, url: String, isReload: Boolean) {
+            val before = pageUrl
+            pageUrl = url
+            if (before != null && !BrowserSource.sameVideoPage(before, url)) dropOldSources()
+        }
+
+        override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
+            val id = generation
+            val raw = request.url.toString()
+            if (BrowserSource.page(raw) == null) {
+                return WebResourceResponse("text/plain", "utf-8", ByteArrayInputStream(byteArrayOf()))
+            }
+            if (request.method == "GET" && request.requestHeaders.keys.none { it.equals("Authorization", true) }) {
+                BrowserSource.detect(raw)?.let { source ->
+                    val headers = request.requestHeaders
+                    main.post {
+                        add(id, source)
+                        if (id == generation && source.url in sources && host.isOpen(this@BrowserTab)) {
+                            val context = PlaylistRequest.observed(source, web.url, headers, privateTab, web.title)
+                            if (context == null) playlists.remove(source.url)
+                            else playlists[source.url] = context
+                        }
+                    }
+                }
+            }
+            return BrowserFixture.answer?.invoke(raw)
+        }
+
+        override fun onPageFinished(view: WebView, url: String) {
+            upgraded = null
+            if (error != null || url != web.url || !host.isOpen(this@BrowserTab)) return
+            if (!privateTab) sessionUrl = url.takeIf { BrowserSource.page(it) != null }
+            host.visited(this@BrowserTab, url)
+            scan()
+            val id = generation
+            web.postDelayed({ if (host.isCurrent(this@BrowserTab) && !home && id == generation) scan() }, 1500)
+        }
+
+        override fun onReceivedError(view: WebView, request: WebResourceRequest, err: WebResourceError) {
+            if (request.isForMainFrame) resetPage("Could not load page.", unreachable = true)
+        }
+        override fun onReceivedHttpError(view: WebView, request: WebResourceRequest, response: WebResourceResponse) {
+            if (request.isForMainFrame) resetPage("Page unavailable (HTTP ${response.statusCode}).")
+        }
+        override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
+            host.message("Page closed. Try opening it again.")
+            host.close(this@BrowserTab)
+            return true
+        }
+    }
+
+    private fun resetPage(problem: String? = null, unreachable: Boolean = false) {
+        generation++
+        sources.clear()
+        seenAt.clear()
+        playlists.clear()
+        error = problem
+        loadFailed = unreachable
+        host.replaced(this)
+    }
+
+    /**
+     * The page moved to another video without loading again. A stream seen just before the
+     * address changed usually belongs to the new video. An open save sheet keeps its own link.
+     */
+    private fun dropOldSources() {
+        part++
+        val limit = SystemClock.elapsedRealtime() - 2000
+        val old = sources.keys.filter { (seenAt[it] ?: 0L) < limit }
+        old.forEach { sources.remove(it); playlists.remove(it); seenAt.remove(it) }
+        host.changed(this)
+    }
+
+    fun pause() {
+        if (!home) web.evaluateJavascript("""
+            [document, ...Array.from(document.querySelectorAll('iframe')).slice(0,8)
+              .map(f=>f.contentDocument).filter(Boolean)].forEach(d=>
+                d.querySelectorAll('video,audio').forEach(v=>v.pause()))
+        """, null)
+        web.onPause()
+    }
+
+    fun destroy() {
+        generation++
+        (web.parent as? ViewGroup)?.removeView(web)
+        web.destroy()
+        preview = null
+    }
+
+    /** Loads the page of a restored tab; does nothing for the others. */
+    fun loadDeferred() {
+        deferredPage?.let { deferredPage = null; web.loadUrl(it) }
+    }
+
+    fun snapshot() {
+        if (privateTab || home || web.width <= 0 || web.height <= 0) return
+        val bitmap = Bitmap.createBitmap(PREVIEW_WIDTH, PREVIEW_HEIGHT, Bitmap.Config.RGB_565)
+        val scale = PREVIEW_WIDTH.toFloat() / web.width
+        web.draw(Canvas(bitmap).apply { scale(scale, scale); translate(-web.scrollX.toFloat(), -web.scrollY.toFloat()) })
+        preview = bitmap
+    }
+
+    fun setDesktop(value: Boolean) {
+        desktop = value
+        web.settings.apply {
+            userAgentString = if (value) mobileUA.replace(Regex("Linux; Android[^)]*"), "X11; Linux x86_64")
+                .replace(" Mobile", "") else mobileUA
+            useWideViewPort = value
+            loadWithOverviewMode = value
+        }
+        web.reload()
+    }
+
+    /** Sets the speed of the page's video. [done] says whether the player accepted it. */
+    fun setSpeed(rate: String, done: (Boolean) -> Unit) = web.evaluateJavascript("""
+        (() => {
+          const players = Array.from(document.querySelectorAll('video'));
+          const v = players.find(v=>!v.paused) || (players.length===1 && players[0]);
+          if (!v) return false;
+          v.playbackRate = ${rate.toDouble()};
+          return true;
+        })()
+    """) { done(it == "true") }
+
+    private fun add(id: Int, source: BrowserSource) {
+        if (!host.isOpen(this) || error != null || generation != id || sources.size >= 32) return
+        if (sources.putIfAbsent(source.url, source) == null) {
+            seenAt[source.url] = SystemClock.elapsedRealtime()
+            host.changed(this)
+        }
+    }
+
+    /** The main button: offers the page's video, or loads a failed page again. */
+    fun pick() {
+        if (error != null) web.reload() else scan(true)
+    }
+
+    private fun scan(choose: Boolean = false, pressed: Boolean = false) {
+        val id = generation
+        val video = part
+        val px = x / web.width.coerceAtLeast(1)
+        val py = y / web.height.coerceAtLeast(1)
+        web.evaluateJavascript(mediaProbe(pressed, px, py)) { json ->
+            if (!host.isOpen(this) || id != generation || video != part || error != null) return@evaluateJavascript
+            val data = runCatching { JSONArray(json) }.getOrNull() ?: JSONArray()
+            val scope = data.optString(0)
+            val found = (3 until minOf(35, data.length())).mapNotNull {
+                BrowserSource.detect(data.optString(it))
+            }.distinctBy { it.url }
+            found.forEach { add(id, it) }
+            if (!choose || !host.isShown(this) || scope == "miss") return@evaluateJavascript
+            if (scope == "protected") return@evaluateJavascript host.message("Protected video is unsupported.")
+            val duration = data.optLong(1).takeIf { it > 0 }
+            val page = BrowserSource.lookupPage(web.url)
+            // These sites play from pieces that mean nothing alone; the page address is the video.
+            val known = BrowserSource.videoPage(web.url) != null && found.isEmpty() && data.optInt(2) <= 1
+            val exact = when {
+                known -> emptyList()
+                scope == "target" -> BrowserSource.choices(found)
+                scope == "blob" && data.optInt(2) <= 1 ->
+                    BrowserSource.choices(sources.values.filter { it.format in setOf("HLS", "DASH") }).takeIf { it.size == 1 }.orEmpty()
+                else -> emptyList()
+            }
+            if (known) return@evaluateJavascript offer(page, emptyList(), null, id)
+            if (exact.isNotEmpty()) return@evaluateJavascript offer(page, exact, duration, id)
+            web.evaluateJavascript(PageSearch.SCRIPT) { more ->
+                if (!host.isShown(this) || id != generation || video != part || error != null) return@evaluateJavascript
+                val all = BrowserSource.choices(found + sources.values + PageSearch.read(more)).filter { it.url != page }
+                offer(page, all, null, id, pageFirst = true)
+            }
+        }
+    }
+
+    private fun offer(page: String?, files: List<BrowserSource>, seconds: Long?, id: Int, pageFirst: Boolean = false) {
+        if (!host.isShown(this) || generation != id) return
+        if (page == null && files.isEmpty()) return host.message("No video found that Straw can save.")
+        host.offer(this, Offer(page, files, seconds, pageFirst))
+    }
+
+    private companion object {
+        var nextId = 1
+        const val PREVIEW_WIDTH = 160
+        const val PREVIEW_HEIGHT = 180
+        val main = android.os.Handler(android.os.Looper.getMainLooper())
+    }
+}

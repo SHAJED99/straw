@@ -128,6 +128,35 @@ Switching from MP4 to MP3 changed the default folder from Movies to Music. Cance
 - Opened a private tab, closed it and returned to the normal tab. Instrumentation verified isolated local storage, clearing one profile without affecting another, and migration of an existing v1 queue row to v2.
 - 54 Flutter tests, 103 JVM tests and 37 Redmi instrumentation tests passed. The old preview was absent, so a v0.1.4 UI upgrade is still unverified. Adaptive transfers, alternate storage providers, other players and the full device matrix remain open.
 
+## Fixed site list
+
+Checked on the old and the new browser on the same day, before a step that changes finding or saving. Same result or better: the same choice is offered, the file is saved and it plays.
+
+| Site | Address | Choice to save |
+|---|---|---|
+| plain mp4 | <https://interactive-examples.mdn.mozilla.net/media/cc0-videos/flower.mp4> | Original · MP4 · 1.1 MB |
+| plain webm | <https://upload.wikimedia.org/wikipedia/commons/transcoded/c/c0/Big_Buck_Bunny_4K.webm/Big_Buck_Bunny_4K.webm.240p.vp9.webm> | MP3 |
+| mdn docs | <https://developer.mozilla.org/en-US/docs/Web/HTML/Reference/Elements/video> | Original · MP4 |
+| hls demo player | <https://hlsjs.video-dev.org/demo/> | 184p · H.264 · MP4 · 18.6 MB |
+| dash demo player | <https://reference.dashif.org/dash.js/latest/samples/getting-started/auto-load-single-video.html> | 180p · H.264 · MP4 · 43.5 MB |
+| PeerTube | <https://peertube2.cpy.re/w/122d093a-1ede-43bd-bd34-59d2931ffc5e> | Original · MP4 · 4.2 MB |
+| wikimedia.org | <https://commons.wikimedia.org/wiki/File:Die_Temperaturkurve_der_Erde_(ZDF,_Terra_X)_720p_HD_50FPS.webm> | 240p · VP9 · WebM · 1.4 MB |
+| dailymotion | <https://www.dailymotion.com/video/x5kesuj> | 288p · H.264 · MP4 · 10.3 MB |
+| khanacademy | <https://www.khanacademy.org/computing/computer-science/cryptography/crypt/v/one-time-pad> | 144p · H.264 · MP4 · 4.7 MB |
+| archive.org | <https://archive.org/details/Cops1922> | 480p · Original · MP4 · 156.5 MB |
+| 3sat | <https://www.3sat.de/film/ab-18/ab-18---mein-fremdes-ich-100.html> | 270p · H.264 · MP4 · 130.5 MB |
+| ted | <https://www.ted.com/talks/candace_parker_how_to_break_down_barriers_and_not_accept_limits> | 180p · H.264 · MP4 · 17.6 MB |
+
+Refused on purpose: a copy-protected page shows the reason and no other source, a live page says that it is live. `BrowserBehaviourTest` covers both without the network.
+
+## Numbers before the redesign, December 30
+
+| Measure | Value |
+|---|---|
+| Start of the debug build on the Android 15 emulator, five times | 2.5 to 3.1 s, median 2.6 s |
+| Test release, arm64-v8a | 40.0 MB |
+| Test release, armeabi-v7a | 37.4 MB |
+
 ## Acceptance checks
 
 - [ ] **B01 Launch routes.** Test first launch and upgrade, launcher during a transfer, progress and completion notifications, Quick download, external HTTPS, Android Share, Back and session restoration. Check that no private tabs return after process death.

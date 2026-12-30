@@ -39,6 +39,8 @@ internal class BrowserSheet(
     private var trackDialog: AlertDialog? = null
 
     override fun dismiss() {
+        // Android tells its dismiss listener later; an answer may arrive before that.
+        flow.close()
         trackDialog?.dismiss()
         trackDialog = null
         super.dismiss()
@@ -88,175 +90,92 @@ internal class BrowserSheet(
         scroll.scrollTo(0,0)
     }
 
-    /** One lookup counts at a time; the answer to an earlier one is ignored. */
-    private var turn = 0
     private var footer: android.view.View? = null
-    private var others = emptyList<BrowserSource>()
-    private val failedUrls = mutableSetOf<String>()
-    /** Why the page's own video cannot be saved ("live"), for when the files found on it fail vaguely. */
-    private var clearReason: String? = null
-    private var again: (() -> Unit)? = null
-    /** [again] leads to a list of separate videos, not to other files of the same page. */
-    private var listed = false
+    /** Counts what was shown, for the note that a lookup takes long. */
+    private var turn = 0
+    private val flow = DownloadFlow(lookup = { url, seconds, answer ->
+        channel.invokeMethod("lookup", mapOf("url" to url, "duration" to seconds, "private" to privateTab), object: MethodChannel.Result {
+            override fun success(result: Any?) = answer(result as? Map<*,*>)
+            override fun error(code: String, message: String?, details: Any?) = answer(null)
+            override fun notImplemented() = answer(null)
+        })
+    }, onSource, ::render)
 
-    private fun clear() {
-        turn++
+    fun start(offer: Offer, asked: String?) {
+        flow.asked = asked
+        setOnDismissListener { flow.close(); channel.invokeMethod("cancelLookup",null) }
+        val page = offer.page
+        when {
+            page != null && (offer.pageFirst || offer.files.isEmpty()) -> flow.checkPage(page, offer.files)
+            offer.files.size == 1 -> flow.checkSource(offer.files.single(), offer.seconds, page, emptyList())
+            else -> flow.choose(offer.files, page)
+        }
+    }
+
+    private fun addFound(files: List<BrowserSource>) {
+        BrowserSource.labels(files).forEachIndexed { i, label ->
+            body.addView(button(label) { flow.pick(files[i]) }.apply { textSize = 15f })
+        }
+    }
+
+    private fun render(state: DownloadFlow.State) {
+        val id = ++turn
         body.removeAllViews()
         footer?.let { shell.removeView(it) }
         footer = null
-    }
-
-    private fun open() {
-        if (isShowing) return
-        show()
-        setOnDismissListener { channel.invokeMethod("cancelLookup",null) }
-    }
-
-    /** The page's address before the site redirected it. The engine may know only that one. */
-    var asked: String? = null
-
-    /** Asks the engine about the page. Files already found can be picked while it looks. */
-    fun checkPage(page: String, found: List<BrowserSource>) {
-        others = found.filter { it.url != page }
-        onSource(page)
-        ask(page, null, "Looking for the video on this page…", true) { code, reason ->
-            failedUrls += page
-            if (code != null && code !in VAGUE && code != "E05") clearReason = reason?.takeIf { it.isNotBlank() }
-            asked?.takeIf { it !in failedUrls && code !in FINAL }?.let { return@ask checkPage(it, others) }
-            val only = others.filter { it.url !in failedUrls }.singleOrNull()
-            if (only != null && code !in FINAL) checkSource(only, null, null, others)
-            else nothing(code, reason, null)
-        }
-    }
-
-    /** Looks up one file. When it fails, the page is the next thing to try. */
-    fun checkSource(source: BrowserSource, seconds: Long?, page: String?, found: List<BrowserSource>) {
-        others = found
-        onSource(source.url)
-        ask(source.url, seconds, "Checking available formats…", false) { code, reason ->
-            failedUrls += source.url
-            if (code !in FINAL && page != null && page !in failedUrls) checkPage(page, others)
-            else nothing(code, reason, page)
-        }
-    }
-
-    /** Several files belong to the video that was pressed or is playing. */
-    fun choose(found: List<BrowserSource>, page: String?) {
-        others = found
-        clear()
-        body.addView(text("Choose what to save",17))
-        addFound(page)
-        if (page != null && page !in failedUrls) body.addView(button("Check the whole page instead") { checkPage(page, found) })
-        open()
-        resize()
-    }
-
-    private fun addFound(page: String?) {
-        val left = others.filter { it.url !in failedUrls }
-        BrowserSource.labels(left).forEachIndexed { i, label ->
-            body.addView(button(label) {
-                again = { choose(others, page) }
-                listed = false
-                checkSource(left[i], null, page, others)
-            }.apply { textSize = 15f })
-        }
-    }
-
-    private fun ask(url: String, seconds: Long?, waiting: String, showFound: Boolean, failed: (String?, String?) -> Unit) {
-        clear()
-        val id = turn
-        val status = text(waiting,15,muted)
-        body.addView(status)
-        body.addView(ProgressBar(context,null,android.R.attr.progressBarStyleHorizontal).apply { isIndeterminate = true })
-        if (showFound && others.any { it.url !in failedUrls }) {
-            body.addView(text("Or choose a file found on this page",14,muted))
-            addFound(url)
-        }
-        open()
-        resize()
-        status.postDelayed({
-            if (id == turn && isShowing) status.text = "Still looking. Some sites take up to a minute."
-        }, 9000)
-        channel.invokeMethod("lookup",mapOf("url" to url, "duration" to seconds, "private" to privateTab), object: MethodChannel.Result {
-            override fun success(result: Any?) {
-                if (!isShowing || id != turn) return
-                val data = result as? Map<*,*>
-                val entries = (data?.get("entries") as? List<*>)?.filterIsInstance<List<*>>().orEmpty()
-                val labels = (data?.get("labels") as? List<*>)?.filterIsInstance<String>().orEmpty()
-                when {
-                    data != null && entries.isNotEmpty() -> list(data, entries)
-                    data != null && labels.isNotEmpty() -> formats(url, data, labels)
-                    else -> failed(data?.get("code") as? String, data?.get("error") as? String)
+        when (state) {
+            is DownloadFlow.Looking -> {
+                val status = text(if (state.page) "Looking for the video on this page…" else "Checking available formats…",15,muted)
+                body.addView(status)
+                body.addView(ProgressBar(context,null,android.R.attr.progressBarStyleHorizontal).apply { isIndeterminate = true })
+                if (state.found.isNotEmpty()) {
+                    body.addView(text("Or choose a file found on this page",14,muted))
+                    addFound(state.found)
+                }
+                status.postDelayed({
+                    if (id == turn && isShowing) status.text = "Still looking. Some sites take up to a minute."
+                }, 9000)
+            }
+            is DownloadFlow.Files -> {
+                body.addView(text("Choose what to save",17))
+                addFound(state.files)
+                if (state.canCheckPage) body.addView(button("Check the whole page instead") { flow.checkPageInstead() })
+            }
+            is DownloadFlow.Videos -> {
+                body.addView(text(state.title ?: "Videos on this page",17).apply { maxLines=2; ellipsize=TextUtils.TruncateAt.END })
+                body.addView(text(if (state.more) "Choose a video. Only the first ${state.videos.size} are shown." else "Choose a video.",14,muted))
+                for (video in state.videos) {
+                    body.addView(button(video.title + (video.seconds?.let { "  ·  " + DownloadFlow.clock(it) } ?: "")) { flow.pick(video) }
+                        .apply { textSize = 15f; maxLines = 2; ellipsize = TextUtils.TruncateAt.END })
                 }
             }
-            override fun error(code: String, message: String?, details: Any?) {
-                if (isShowing && id == turn) failed(null, null)
+            is DownloadFlow.Failed -> {
+                val left = state.found.isNotEmpty()
+                body.addView(text(state.reason ?: if (left) "Straw could not read this page's video by itself." else "No video found that Straw can save.",17))
+                if (left) {
+                    body.addView(text("Try a file found on this page",14,muted))
+                    addFound(state.found)
+                } else if (state.reason == null) {
+                    body.addView(text("Play the video for a moment, then try again. Live, copy-protected and login-only videos can't be saved.",14,muted))
+                }
+                if (state.canGoBack) body.addView(button("Choose another video") { flow.goBack() })
+                body.addView(button("Back to page") { dismiss() })
             }
-            override fun notImplemented() = error("", null, null)
-        })
-    }
-
-    private fun formats(url: String, data: Map<*,*>, labels: List<String>) {
-        clear()
-        val name = data["title"] as? String ?: "Video"
-        val duration = (data["duration"] as? Number)?.toLong()
-        val videos = (data["videoCount"] as Number).toInt()
-        val selected = (data["selected"] as? List<*>)?.filterIsInstance<String>().orEmpty().toMutableSet()
-        body.addView(text(name,17).apply { maxLines=2; ellipsize=TextUtils.TruncateAt.END })
-        if (duration != null) body.addView(text(clock(duration),14,muted))
-        confirm(url, name, labels, videos, data, selected)
-    }
-
-    private fun clock(seconds: Long): String {
-        val rest = "${(seconds / 60 % 60).toString().padStart(if (seconds >= 3600) 2 else 1,'0')}:${(seconds % 60).toString().padStart(2,'0')}"
-        return if (seconds >= 3600) "${seconds / 3600}:$rest" else rest
-    }
-
-    /** The page has several videos. Each entry is [title, address, seconds]. */
-    private fun list(data: Map<*,*>, entries: List<List<*>>) {
-        fun open(entry: List<*>) {
-            val url = entry[1] as String
-            onSource(url)
-            ask(url, null, "Checking available formats…", false) { code, reason -> nothing(code, reason, null) }
+            is DownloadFlow.Formats -> {
+                body.addView(text(state.title,17).apply { maxLines=2; ellipsize=TextUtils.TruncateAt.END })
+                state.seconds?.let { body.addView(text(DownloadFlow.clock(it),14,muted)) }
+                confirm(state)
+            }
         }
-        if (entries.size == 1) return open(entries.single())
-        again = { list(data, entries) }
-        listed = true
-        clear()
-        body.addView(text(data["title"] as? String ?: "Videos on this page",17).apply { maxLines=2; ellipsize=TextUtils.TruncateAt.END })
-        body.addView(text(if (data["more"] == true) "Choose a video. Only the first ${entries.size} are shown." else "Choose a video.",14,muted))
-        for (entry in entries) {
-            val seconds = (entry[2] as? Number)?.toLong()
-            body.addView(button(entry[0].toString() + (seconds?.let { "  ·  " + clock(it) } ?: "")) { open(entry) }
-                .apply { textSize = 15f; maxLines = 2; ellipsize = TextUtils.TruncateAt.END })
-        }
+        if (!isShowing) show()
         resize()
     }
 
-    private fun nothing(code: String?, reason: String?, page: String?) {
-        if (!isShowing) return
-        clear()
-        val left = others.any { it.url !in failedUrls }
-        // "Unsupported" is about the engine; the user cares about the page.
-        // The page itself loaded, so "check your internet connection" alone would look wrong.
-        val known = if (code == "E05") "Straw's downloader could not reach this site. Check your internet connection, then try again."
-            else reason?.takeIf { it.isNotBlank() && code != null && code !in VAGUE } ?: clearReason
-        body.addView(text(known ?: if (left) "Straw could not read this page's video by itself." else "No video found that Straw can save.",17))
-        if (code !in FINAL && left) {
-            body.addView(text("Try a file found on this page",14,muted))
-            addFound(page)
-        } else if (known == null) {
-            body.addView(text("Play the video for a moment, then try again. Live, copy-protected and login-only videos can't be saved.",14,muted))
-        }
-        val more = code != PROTECTED && (left || page != null && page !in failedUrls)
-        if (listed || more) again?.let { body.addView(button("Choose another video") { it() }) }
-        body.addView(button("Back to page") { dismiss() })
-        resize()
-    }
-
-    private fun confirm(url: String, title: String, labels: List<String>, videos: Int,
-                        data: Map<*,*>, selected: MutableSet<String>) {
-        (data["notice"] as? String)?.let { body.addView(text(it,14,muted)) }
+    private fun confirm(state: DownloadFlow.Formats) {
+        val videos = state.videoCount
+        val labels = state.labels
+        val selected = state.selected.toMutableSet()
+        state.notice?.let { body.addView(text(it,14,muted)) }
         val formats = RadioGroup(context)
         labels.forEachIndexed { i, label ->
             if (i == 0 || i == videos) formats.addView(text(if(i < videos) "Video quality" else "Audio only",14,muted))
@@ -273,10 +192,9 @@ internal class BrowserSheet(
         }
         body.addView(formats)
         var index = 0
-        val invalid = Regex("""[\x00-\x1f\\/:*?"<>|]""")
         val name = EditText(context).apply {
             hint = "File name"
-            setText(BrowserSource.fileName(title, pageTitle).replace(invalid,"").trim())
+            setText(DownloadFlow.suggestName(state.title, pageTitle))
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
             imeOptions = android.view.inputmethod.EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
             importantForAutofill = android.view.View.IMPORTANT_FOR_AUTOFILL_NO
@@ -287,7 +205,7 @@ internal class BrowserSheet(
         val note = errorNote(context, palette, name)
         body.addView(note)
         var folder: String? = null
-        fun destination() = data[if(index < videos) "videoFolder" else "audioFolder"].toString()
+        fun destination() = if(index < videos) state.videoFolder else state.audioFolder
         lateinit var pick: TextView
         pick = button("Save to   ${destination()}") {
             pick.isEnabled = false
@@ -300,15 +218,15 @@ internal class BrowserSheet(
             }
         }
         body.addView(pick)
-        val tracks = (data["subtitles"] as? List<*>)?.filterIsInstance<List<*>>().orEmpty()
+        val tracks = state.subtitles
         var subtitleButton: TextView? = null
         if (videos > 0 && tracks.isNotEmpty()) {
             lateinit var subs: TextView
             subs = button("Subtitles (${selected.size})") {
-                val ids = tracks.map { it[0].toString() }
+                val ids = tracks.map { it.first }
                 val choices = BooleanArray(ids.size) { ids[it] in selected }
                 val dialog = AlertDialog.Builder(context).setTitle("Subtitles")
-                    .setMultiChoiceItems(tracks.map { it[1].toString() }.toTypedArray(), choices) { _,i,checked -> choices[i]=checked }
+                    .setMultiChoiceItems(tracks.map { it.second }.toTypedArray(), choices) { _,i,checked -> choices[i]=checked }
                     .setPositiveButton("Done") { _,_ ->
                         selected.clear()
                         ids.filterIndexedTo(selected) { i,_ -> choices[i] }
@@ -327,33 +245,20 @@ internal class BrowserSheet(
             if (folder == null) pick.text = "Save to   ${destination()}"
             subtitleButton?.visibility = if (index < videos) android.view.View.VISIBLE else android.view.View.GONE
         }
-        val back = again ?: if (others.any { it.url != url && it.url !in failedUrls }) ({ choose(others.filter { it.url != url }, url) }) else null
-        if (back != null) body.addView(button("Not this one? Choose another") { back() })
+        if (state.canGoBack) body.addView(button("Not this one? Choose another") { flow.goBack() })
         // Outside the scrolling list, so it stays visible with many qualities or the keyboard open.
         val save = button("Download") {
-            val value = name.text.toString().trim()
-            if (value.all { it == '.' } || invalid.containsMatchIn(value)) {
+            if (!DownloadFlow.validName(name.text.toString())) {
                 name.requestFocus()
                 note.show("Enter a valid file name.")
             }
-            else if (isShowing && pick.isEnabled) {
+            else if (isShowing && pick.isEnabled) flow.confirm(index, name.text.toString(), folder, selected)?.let { result ->
                 setOnDismissListener(null)
                 dismiss()
-                submit(mapOf("url" to url,"choice" to index,"name" to value,"folder" to folder,
-                    "selected" to if(index < videos) selected.toList() else emptyList<String>()))
+                submit(result)
             }
         }.apply { gravity=Gravity.CENTER; background=panel(mint); setTextColor(palette.onAccent); foreground=palette.ripple(28,palette.onAccent) }
         footer = save
         shell.addView(save, LinearLayout.LayoutParams(-1,-2).apply { topMargin = dp(8) })
-        resize()
-    }
-
-    private companion object {
-        /** Copy-protected. No other source of the page is offered then. */
-        const val PROTECTED = "E03"
-        /** Another address of the same video must not be tried after these. */
-        val FINAL = setOf(PROTECTED, "QUEUED")
-        /** These say little about the video itself. */
-        private val VAGUE = setOf("E01", "E12", "E99")
     }
 }

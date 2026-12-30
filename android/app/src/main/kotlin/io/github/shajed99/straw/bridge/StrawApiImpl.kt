@@ -50,9 +50,9 @@ class StrawApiImpl(activity: BridgeActivity, messenger: BinaryMessenger) : Andro
     private val selectedPlaylist = activity::selectedPlaylist
     private val inPrivateTab = activity::inPrivateTab
 
-    override fun getBrowserInfo(url: String, durationSec: Long?, callback: (Result<MediaInfo>) -> Unit) {
+    override fun getBrowserInfo(url: String, durationSec: Long?, isPrivate: Boolean, callback: (Result<MediaInfo>) -> Unit) {
         val playlist = selectedPlaylist()
-        val secret = inPrivateTab()
+        val secret = isPrivate || inPrivateTab()
         io(callback) {
             require(io.github.shajed99.straw.browser.BrowserSource.page(url) != null)
             val (info, token) = onlyLatest {
@@ -71,8 +71,8 @@ class StrawApiImpl(activity: BridgeActivity, messenger: BinaryMessenger) : Andro
         info.media(url, token, sl.muxerSupport.mp4Accepts("av01"))
     }
 
-    override fun getEntries(url: String, offset: Long, limit: Long, callback: (Result<EntryPage>) -> Unit) {
-        val secret = inPrivateTab()
+    override fun getEntries(url: String, offset: Long, limit: Long, isPrivate: Boolean, callback: (Result<EntryPage>) -> Unit) {
+        val secret = isPrivate || inPrivateTab()
         io(callback) {
             require(isWebUrl(url) && offset in 0L..(Int.MAX_VALUE - 50).toLong() && limit in 1L..50L)
             val (entries, more) = sl.info.fetchEntries(url, offset.toInt(), limit.toInt(), secret)

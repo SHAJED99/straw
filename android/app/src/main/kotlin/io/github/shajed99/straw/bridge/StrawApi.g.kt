@@ -1410,9 +1410,9 @@ val StrawApiPigeonMethodCodec = StandardMethodCodec(StrawApiPigeonCodec())
 
 /** Generated interface from Pigeon that represents a handler of messages from Flutter. */
 interface StrawHostApi {
-  fun getBrowserInfo(url: String, durationSec: Long?, callback: (Result<MediaInfo>) -> Unit)
+  fun getBrowserInfo(url: String, durationSec: Long?, isPrivate: Boolean, callback: (Result<MediaInfo>) -> Unit)
   fun getInfo(url: String, callback: (Result<MediaInfo>) -> Unit)
-  fun getEntries(url: String, offset: Long, limit: Long, callback: (Result<EntryPage>) -> Unit)
+  fun getEntries(url: String, offset: Long, limit: Long, isPrivate: Boolean, callback: (Result<EntryPage>) -> Unit)
   fun enqueue(requests: List<EnqueueRequest>, callback: (Result<List<Long>>) -> Unit)
   fun pause(taskId: Long, callback: (Result<Unit>) -> Unit)
   fun resume(taskId: Long, callback: (Result<Unit>) -> Unit)
@@ -1463,7 +1463,8 @@ interface StrawHostApi {
             val args = message as List<Any?>
             val urlArg = args[0] as String
             val durationSecArg = args[1] as Long?
-            api.getBrowserInfo(urlArg, durationSecArg) { result: Result<MediaInfo> ->
+            val isPrivateArg = args[2] as Boolean
+            api.getBrowserInfo(urlArg, durationSecArg, isPrivateArg) { result: Result<MediaInfo> ->
               val error = result.exceptionOrNull()
               if (error != null) {
                 reply.reply(StrawApiPigeonUtils.wrapError(error))
@@ -1505,7 +1506,8 @@ interface StrawHostApi {
             val urlArg = args[0] as String
             val offsetArg = args[1] as Long
             val limitArg = args[2] as Long
-            api.getEntries(urlArg, offsetArg, limitArg) { result: Result<EntryPage> ->
+            val isPrivateArg = args[3] as Boolean
+            api.getEntries(urlArg, offsetArg, limitArg, isPrivateArg) { result: Result<EntryPage> ->
               val error = result.exceptionOrNull()
               if (error != null) {
                 reply.reply(StrawApiPigeonUtils.wrapError(error))

@@ -1,0 +1,197 @@
+package io.github.shajed99.straw.browser
+
+import android.content.Context
+import androidx.webkit.ProfileStore
+import androidx.webkit.WebStorageCompat
+import androidx.webkit.WebViewFeature
+import java.util.UUID
+
+/**
+ * The open tabs, which one is shown and the profile private tabs share. The window shows what this
+ * says; it never adds or removes a tab itself.
+ */
+internal class BrowserSession(
+    private val context: Context,
+    val store: BrowserStore,
+    private val host: TabHost,
+    /** Only the app's own browser remembers its tabs, not the one opened from the share sheet. */
+    private val keeps: Boolean,
+    private val message: (String) -> Unit,
+    /** Another tab, or another side of it, must be shown. */
+    private val show: (BrowserTab) -> Unit,
+    /** The tab on screen is about to go, so full screen and a sheet about its page must end. */
+    private val leave: (BrowserTab) -> Unit,
+) {
+    private val open = mutableListOf<BrowserTab>()
+    val tabs: List<BrowserTab> get() = open
+    var current: BrowserTab? = null
+        private set
+    private var privateProfile: String? = null
+
+    /** Private tabs need a WebView with separate profiles that can be erased. */
+    val canBePrivate by lazy {
+        WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE) &&
+            WebViewFeature.isFeatureSupported(WebViewFeature.DELETE_BROWSING_DATA)
+    }
+
+    init {
+        // Left over when Android closed the app with private tabs open.
+        if (canBePrivate) ProfileStore.getInstance().run {
+            allProfileNames.filter { it.startsWith(PREFIX) }.forEach { runCatching { deleteProfile(it) } }
+        }
+    }
+
+    private fun tab(secret: Boolean) = BrowserTab(context, secret,
+        if (secret) privateProfile ?: (PREFIX + UUID.randomUUID()).also { privateProfile = it } else null, host)
+
+    /** Opens [page], or the tab that was shown before, or a new one. */
+    fun start(page: String?) {
+        // Do not contact restored sites until the user actually selects a tab.
+        if (open.isEmpty() && keeps) store.session.take(MAX_TABS).forEach { url ->
+            open += tab(false).apply { sessionUrl = url; deferredPage = url; home = false }
+        }
+        if (current == null && open.size == MAX_TABS) {
+            open.first().returnFromHome = true
+            select(open.first(), true)
+        }
+        if (current == null || page != null) add(false, page)
+    }
+
+    /** The app was opened again from its icon: a start page, without losing a tab. */
+    fun startPage() {
+        val start = open.firstOrNull { !it.privateTab && it.home }
+        when {
+            start != null -> select(start)
+            open.size < MAX_TABS -> add(false)
+            else -> current?.let { goHome(it) }
+        }
+    }
+
+    fun add(secret: Boolean, page: String? = null): BrowserTab? {
+        if (secret && !canBePrivate) {
+            message("Private tabs need a newer Android System WebView. Update it in your app store.")
+            return null
+        }
+        if (open.size >= MAX_TABS) {
+            message("Close a tab before opening another.")
+            return null
+        }
+        val tab = tab(secret)
+        open += tab
+        select(tab, page == null)
+        if (page != null) navigate(page)
+        return tab
+    }
+
+    fun select(tab: BrowserTab, home: Boolean = tab.home) {
+        current?.let { old ->
+            leave(old)
+            // While the page is still on screen: a detached WebView draws nothing.
+            old.snapshot()
+            old.pause()
+        }
+        current = tab
+        tab.home = home
+        if (!home) tab.returnFromHome = false
+        show(tab)
+        resume()
+        host.changed(tab)
+    }
+
+    /** Lets the shown page run. Nothing loads or plays while the browser is behind another screen. */
+    fun resume() {
+        val tab = current?.takeIf { !it.home && host.visible } ?: return
+        tab.web.onResume()
+        tab.loadDeferred()
+    }
+
+    fun goHome(tab: BrowserTab) {
+        tab.returnFromHome = true
+        select(tab, true)
+    }
+
+    /** [url] must be a public https page. */
+    fun navigate(url: String) {
+        if (BrowserSource.page(url) == null) return message("Only public HTTPS pages are supported.")
+        val tab = current ?: return
+        if (tab.home) {
+            tab.deferredPage = null
+            select(tab, false)
+        }
+        tab.web.loadUrl(url)
+    }
+
+    /** The tab beside the shown one in its group: +1 for the next, -1 for the one before. */
+    fun beside(step: Int): BrowserTab? {
+        val group = open.filter { it.privateTab == current?.privateTab }
+        return group.getOrNull(group.indexOf(current) + step)
+    }
+
+    fun close(tab: BrowserTab) {
+        val next = tab.opener?.takeIf { it in open }
+        if (drop(listOf(tab))) select(current ?: next ?: open.last())
+    }
+
+    /** Closes a group without opening its other tabs on the way: restored pages must not load. */
+    fun closeAll(group: List<BrowserTab>) {
+        if (!drop(group.toList())) return
+        current?.let { return select(it) }
+        val next = open.last()
+        if (!next.home) next.returnFromHome = true
+        select(next, true)
+    }
+
+    /** True when tabs remain to show; otherwise a new one is already open. */
+    private fun drop(group: List<BrowserTab>): Boolean {
+        val gone = group.filter { open.remove(it) }
+        if (gone.isEmpty()) return false
+        current?.takeIf { it in gone }?.let { leave(it); current = null }
+        open.forEach { if (it.opener in gone) it.opener = null }
+        gone.forEach { it.destroy() }
+        save()
+        if (open.none { it.privateTab }) clearPrivate()
+        if (open.isEmpty()) {
+            add(false)
+            return false
+        }
+        return true
+    }
+
+    /** Remembers the page for the next start and, when the user saw it, in the history. */
+    fun visited(tab: BrowserTab, url: String) {
+        if (tab.privateTab) return
+        save()
+        if (current === tab) store.visited(url, tab.title)
+    }
+
+    fun save() {
+        if (keeps) store.saveSession(open.filterNot { it.privateTab }.mapNotNull { it.sessionUrl })
+    }
+
+    /** Clears history, also the way back in the open tabs. */
+    fun clearHistory() {
+        store.clearHistory()
+        open.forEach { it.sessionUrl = null; it.web.clearHistory() }
+    }
+
+    fun dispose() {
+        open.forEach { it.destroy() }
+        open.clear()
+        current = null
+        clearPrivate()
+    }
+
+    private fun clearPrivate() {
+        val name = privateProfile ?: return
+        privateProfile = null
+        val profiles = ProfileStore.getInstance()
+        val storage = profiles.getOrCreateProfile(name).webStorage
+        // The data goes now. The empty profile stays in use by this process, so the next start removes it.
+        WebStorageCompat.deleteBrowsingData(storage) { runCatching { profiles.deleteProfile(name) } }
+    }
+
+    companion object {
+        const val MAX_TABS = 12
+        private const val PREFIX = "straw-private-"
+    }
+}
