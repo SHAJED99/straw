@@ -59,6 +59,7 @@ class FileNamerTest {
         assertEquals(null, FileNamer.cleanTreeUri(" "))
         val tree = "content://com.android.externalstorage.documents/tree/primary%3AMovies"
         assertEquals(tree, FileNamer.cleanTreeUri(" $tree "))
+        assertEquals(FileNamer.STANDARD_FOLDER, FileNamer.cleanTreeUri("standard"))
     }
 
     @Test(expected = IllegalArgumentException::class)

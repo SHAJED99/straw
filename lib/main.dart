@@ -40,10 +40,145 @@ class AppBinding extends Bindings {
 }
 
 /// The native browser copies these colours in res/values/browser_theme.xml.
-ThemeData strawTheme(Brightness brightness) => ThemeData(
-  brightness: brightness,
-  colorSchemeSeed: const Color(0xff22c69b),
-  useMaterial3: true,
+ThemeData strawTheme(Brightness brightness) {
+  final colors = brightness == Brightness.light ? _light : _dark;
+  // The same letters and flat surfaces as the native browser (BrowserTheme.kt).
+  const plain = TextStyle(letterSpacing: 0);
+  const text = TextTheme(
+    titleLarge: plain,
+    titleMedium: plain,
+    titleSmall: plain,
+    bodyLarge: plain,
+    bodyMedium: plain,
+    bodySmall: plain,
+    labelLarge: plain,
+    labelMedium: plain,
+    labelSmall: plain,
+  );
+  RoundedRectangleBorder round(double radius) =>
+      RoundedRectangleBorder(borderRadius: BorderRadius.circular(radius));
+  OutlineInputBorder field(BorderSide side) => OutlineInputBorder(
+    borderRadius: BorderRadius.circular(16),
+    borderSide: side,
+  );
+  return ThemeData(
+    colorScheme: colors,
+    useMaterial3: true,
+    textTheme: text,
+    appBarTheme: AppBarTheme(
+      backgroundColor: colors.surface,
+      scrolledUnderElevation: 0,
+      centerTitle: false,
+      titleTextStyle: TextStyle(
+        color: colors.onSurface,
+        fontSize: 22,
+        fontWeight: FontWeight.w600,
+      ),
+    ),
+    cardTheme: CardThemeData(
+      elevation: 0,
+      color: colors.surfaceContainer,
+      margin: const EdgeInsets.symmetric(vertical: 6),
+      shape: round(20),
+    ),
+    inputDecorationTheme: InputDecorationTheme(
+      filled: true,
+      fillColor: colors.surfaceContainer,
+      border: field(BorderSide.none),
+      enabledBorder: field(BorderSide.none),
+      focusedBorder: field(BorderSide(color: colors.secondary, width: 2)),
+      errorBorder: field(BorderSide(color: colors.error)),
+      focusedErrorBorder: field(BorderSide(color: colors.error, width: 2)),
+    ),
+    switchTheme: SwitchThemeData(
+      trackColor: WidgetStateProperty.resolveWith(
+        (states) =>
+            states.contains(WidgetState.selected) &&
+                !states.contains(WidgetState.disabled)
+            ? colors.tertiary
+            : null,
+      ),
+      thumbColor: WidgetStateProperty.resolveWith(
+        (states) =>
+            states.contains(WidgetState.selected) &&
+                !states.contains(WidgetState.disabled)
+            ? colors.onTertiary
+            : null,
+      ),
+    ),
+    textButtonTheme: TextButtonThemeData(
+      style: TextButton.styleFrom(foregroundColor: colors.secondary),
+    ),
+    progressIndicatorTheme: ProgressIndicatorThemeData(color: colors.tertiary),
+  );
+}
+
+/// The logo's teal and mint, docs/BROWSER-DESIGN.md "Colours".
+const _light = ColorScheme(
+  brightness: Brightness.light,
+  primary: Color(0xff0f3d3e),
+  onPrimary: Color(0xffffffff),
+  primaryContainer: Color(0xffbff3e3),
+  onPrimaryContainer: Color(0xff0f3d3e),
+  secondary: Color(0xff0b7a64),
+  onSecondary: Color(0xffffffff),
+  secondaryContainer: Color(0xffbff3e3),
+  onSecondaryContainer: Color(0xff0f3d3e),
+  tertiary: Color(0xff14ae90),
+  onTertiary: Color(0xffffffff),
+  tertiaryContainer: Color(0xffd5e3f7),
+  onTertiaryContainer: Color(0xff0e2526),
+  error: Color(0xffba1a1a),
+  onError: Color(0xffffffff),
+  errorContainer: Color(0xffffdad6),
+  onErrorContainer: Color(0xff410002),
+  surface: Color(0xfff4fbf9),
+  onSurface: Color(0xff0e2526),
+  onSurfaceVariant: Color(0xff3f4f4e),
+  surfaceContainerLowest: Color(0xffffffff),
+  surfaceContainerLow: Color(0xffffffff),
+  surfaceContainer: Color(0xffe6f2ef),
+  surfaceContainerHigh: Color(0xffffffff),
+  surfaceContainerHighest: Color(0xffdcebe7),
+  outline: Color(0xff6b7f7c),
+  outlineVariant: Color(0xffdcebe7),
+  inverseSurface: Color(0xff0e2526),
+  onInverseSurface: Color(0xfff4fbf9),
+  inversePrimary: Color(0xffbff3e3),
+  surfaceTint: Color(0x00000000),
+);
+const _dark = ColorScheme(
+  brightness: Brightness.dark,
+  primary: Color(0xff2dd4a7),
+  onPrimary: Color(0xff062b2c),
+  primaryContainer: Color(0xff173b3c),
+  onPrimaryContainer: Color(0xffddebe8),
+  secondary: Color(0xff2dd4a7),
+  onSecondary: Color(0xff062b2c),
+  secondaryContainer: Color(0xff173b3c),
+  onSecondaryContainer: Color(0xffddebe8),
+  tertiary: Color(0xff2dd4a7),
+  onTertiary: Color(0xff062b2c),
+  tertiaryContainer: Color(0xff22335c),
+  onTertiaryContainer: Color(0xffddebe8),
+  error: Color(0xffffb4ab),
+  onError: Color(0xff690005),
+  errorContainer: Color(0xff4a1512),
+  onErrorContainer: Color(0xffffdad6),
+  surface: Color(0xff0a1f20),
+  onSurface: Color(0xffddebe8),
+  onSurfaceVariant: Color(0xffa9c2be),
+  surfaceContainerLowest: Color(0xff123233),
+  surfaceContainerLow: Color(0xff123233),
+  surfaceContainer: Color(0xff123233),
+  surfaceContainerHigh: Color(0xff173b3c),
+  surfaceContainerHighest: Color(0xff1f4a4b),
+  outline: Color(0xff7f9995),
+  outlineVariant: Color(0xff1f4a4b),
+  inverseSurface: Color(0xffddebe8),
+  onInverseSurface: Color(0xff0a1f20),
+  inversePrimary: Color(0xff062b2c),
+  surfaceTint: Color(0x00000000),
 );
 
 class StrawApp extends GetView<DownloadController> {
@@ -184,6 +319,8 @@ class Home extends GetView<DownloadController> {
                   ? () => c.guard(c.refreshLibrary)
                   : c.refreshTasks,
               child: ListView(
+                // Each list keeps its own place.
+                key: PageStorageKey('list ${c.tab.value}'),
                 physics: const AlwaysScrollableScrollPhysics(),
                 padding: const EdgeInsets.fromLTRB(18, 8, 18, 30),
                 children: [
@@ -206,15 +343,15 @@ class Home extends GetView<DownloadController> {
                             ? 'No downloads yet'
                             : 'No active downloads',
                         'Tap Add link or hold a video in the browser.',
+                        action: c.browsing.value || c.busy.value
+                            ? null
+                            : ('Open browser', () => c.openBrowser(home: true)),
                       ),
                     for (final task in c.tasks) TaskCard(task),
                   ] else if (c.tab.value == 1)
                     const LibraryView()
                   else ...[
                     const Preferences(),
-                    const QueueSettings(),
-                    const EnginePanel(),
-                    UpdatePanel(c.updates, settings: true),
                     const AboutSection(),
                   ],
                 ],
@@ -274,7 +411,6 @@ class Composer extends GetView<DownloadController> {
                 labelText: 'Video link',
                 hintText: 'https://…',
                 prefixIcon: const Icon(Icons.link),
-                border: const OutlineInputBorder(),
                 suffixIcon: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [

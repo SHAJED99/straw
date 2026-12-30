@@ -32,7 +32,10 @@ void main() {
         'on_primary': s.onPrimary,
         'secondary_container': s.secondaryContainer,
         'on_secondary_container': s.onSecondaryContainer,
+        'secondary': s.secondary,
+        'tertiary': s.tertiary,
         'tertiary_container': s.tertiaryContainer,
+        'outline': s.outline,
         'error': s.error,
       };
       expect(
@@ -50,15 +53,23 @@ void main() {
 
     test('browser text is readable in the $name theme', () {
       Color c(String role) => native['straw_${name}_$role']!;
-      void check(String front, String back) {
-        final a = c(front).computeLuminance() + .05;
-        final b = c(back).computeLuminance() + .05;
+      void compare(Color one, Color two, String reason) {
+        final a = one.computeLuminance() + .05;
+        final b = two.computeLuminance() + .05;
         expect(
           a > b ? a / b : b / a,
           greaterThanOrEqualTo(4.5),
-          reason: '$front on $back',
+          reason: reason,
         );
       }
+
+      void check(String front, String back) =>
+          compare(c(front), c(back), '$front on $back');
+      void checkPrivate(String front, String back) => compare(
+        native['straw_private_$front']!,
+        native['straw_private_$back']!,
+        'private $front on $back',
+      );
 
       // The first frame uses the same background.
       expect(
@@ -82,6 +93,16 @@ void main() {
       check('on_primary', 'primary');
       check('error', 'surface_container_high');
       check('error', 'surface_container_low');
+      // Links.
+      check('secondary', 'surface');
+      check('secondary', 'surface_container');
+      check('secondary', 'surface_container_high');
+      for (final back in ['page', 'bar', 'raised']) {
+        for (final front in ['text', 'muted', 'accent', 'error']) {
+          checkPrivate(front, back);
+        }
+      }
+      checkPrivate('on_accent', 'accent');
     });
   }
 }

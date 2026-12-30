@@ -34,9 +34,13 @@ object FileNamer {
     /** A per-task name from EnqueueRequest: trimmed, null when blank. */
     fun cleanCustomName(value: String?): String? = value?.trim()?.takeIf { it.isNotEmpty() }
 
-    /** A per-task SAF tree URI from EnqueueRequest: null when blank; anything but a content:// URI is refused. */
+    /** Instead of a folder: Movies/Straw or Music/Straw, whatever Settings say later. */
+    const val STANDARD_FOLDER = "standard"
+
+    /** A per-task folder from EnqueueRequest: null when blank, [STANDARD_FOLDER] or a content:// tree URI. */
     fun cleanTreeUri(value: String?): String? {
         val v = value?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+        if (v == STANDARD_FOLDER) return v
         require(v.startsWith("content://")) { "outputTreeUri must be a content:// tree URI" }
         return v
     }

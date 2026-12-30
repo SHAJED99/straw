@@ -2,6 +2,7 @@ import 'core/diagnostics.dart';
 import 'dart:async';
 import 'package:drift/drift.dart'
     show Value, InsertMode, OrderingTerm, BooleanExpressionOperators;
+import 'package:flutter/foundation.dart' show mapEquals;
 import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 import 'package:get/get.dart' hide Value;
@@ -40,7 +41,7 @@ class DownloadController extends GetxController
   static const browserChannel = MethodChannel('straw/browser');
   final adding = false.obs;
   final linkFocus = FocusNode();
-  int _activeCount = 0;
+  Map<String, Object?> _running = const {'count': 0};
   String? _pendingLaunch;
   bool fromBrowser = false;
 
@@ -302,19 +303,10 @@ class DownloadController extends GetxController
           });
         }
         tasks.assignAll(rows.where((t) => t.status != TaskStatus.completed));
-        final count = tasks
-            .where(
-              (t) => const {
-                TaskStatus.queued,
-                TaskStatus.downloading,
-                TaskStatus.processing,
-                TaskStatus.waitingForNetwork,
-              }.contains(t.status),
-            )
-            .length;
-        if (count != _activeCount) {
-          _activeCount = count;
-          await browserChannel.invokeMethod<void>('count', count);
+        final running = runningSummary(tasks);
+        if (!mapEquals(running, _running)) {
+          _running = running;
+          await browserChannel.invokeMethod<void>('count', running);
         }
       } while (_again && !isClosed);
     } catch (e, stack) {
@@ -378,6 +370,32 @@ class DownloadController extends GetxController
           clearLookup();
           return null;
         }
+        switch (call.method) {
+          case 'confirm':
+            final reply = await confirmFromBrowser(call.arguments as Map);
+            if (reply['status'] == 'added') {
+              pending = false;
+              info.value = null;
+            }
+            return reply;
+          case 'openSaved':
+            final args = call.arguments as Map;
+            final media = info.value;
+            if (media == null || media.sourceUrl != args['url']) return null;
+            final file = await _savedFile(
+              UrlNormaliser.normalise(Uri.parse(media.sourceUrl)),
+              browserFormats(media)[args['choice'] as int].$2,
+            );
+            if (file != null) {
+              await api.openFile(file.contentUri, file.mimeType);
+            }
+            return null;
+          case 'copyLog':
+            await Clipboard.setData(ClipboardData(text: await errorLog()));
+            return null;
+          case 'updateEngine':
+            return _updateEngineForBrowser();
+        }
         if (call.method != 'lookup') throw MissingPluginException();
         final args = call.arguments as Map;
         final uri = Uri.tryParse(args['url'] as String);
@@ -407,6 +425,9 @@ class DownloadController extends GetxController
           return {
             'error': error.isNotEmpty ? error.value : notice.value,
             'code': code,
+            'engineUpdate':
+                engine.value?.latestKnown != null &&
+                ErrorCode.fromCode(code).suggestsEngineUpdate,
           };
         }
         if (media.kind == InfoKind.multi) {
@@ -426,6 +447,12 @@ class DownloadController extends GetxController
           'videoCount': media.videoOptions.length,
           if (media.videoUnavailable ?? false) 'notice': onlySoundNotice,
           'labels': browserFormats(media).map((e) => e.$1).toList(),
+          'rows': browserRows(media),
+          'video': preferredRows(media, settings.value!).video,
+          'audio': preferredRows(media, settings.value!).audio,
+          'sound': settings.value!.defaultKind == MediaKind.audio,
+          // Never fetched for a private tab, whatever the browser does with it.
+          'thumbnail': fromPrivate ? null : media.thumbnailUrl,
           'videoFolder':
               settings.value?.videoFolder?.displayName ?? 'Movies/Straw',
           'audioFolder':
@@ -510,6 +537,111 @@ class DownloadController extends GetxController
       clearLookup();
       if (!isClosed) browsing.value = false;
       if (resume && !isClosed) unawaited(openBrowser(home: true));
+    }
+  }
+
+  Future<SavedFileRow?> _savedFile(String url, FormatChoice choice) async {
+    final previous =
+        await (db.select(db.savedFiles)
+              ..where(
+                (f) =>
+                    f.normalisedUrl.equals(url) &
+                    f.choiceKey.equals(choice.key),
+              )
+              ..orderBy([(t) => OrderingTerm.desc(t.createdAtMs)])
+              ..limit(1))
+            .getSingleOrNull();
+    if (previous == null) return null;
+    return (await api.filesExist([previous.contentUri])).single
+        ? previous
+        : null;
+  }
+
+  /// Queues what the browser's sheet confirmed. The sheet stays open with its choices
+  /// until the reply says 'added'.
+  Future<Map<String, Object?>> confirmFromBrowser(Map args) async {
+    Map<String, Object?> failed(String reason) => {
+      'status': 'failed',
+      'error': reason,
+    };
+    final media = info.value;
+    final options = media == null ? null : browserFormats(media);
+    final index = args['choice'] as int;
+    if (media == null ||
+        busy.value ||
+        args['url'] != media.sourceUrl ||
+        index < 0 ||
+        index >= options!.length) {
+      return failed('This video is no longer open. Look it up again.');
+    }
+    busy.value = true;
+    try {
+      final choice = options[index].$2;
+      final prefs = settings.value!;
+      final url = UrlNormaliser.normalise(Uri.parse(media.sourceUrl));
+      if (args['again'] != true) {
+        final previous = await _savedFile(url, choice);
+        if (previous != null) {
+          return {'status': 'exists', 'name': previous.displayName};
+        }
+      }
+      if (!await api.requestLegacyStoragePermission()) {
+        return {
+          'status': 'storage',
+          'error': 'Storage access is needed to save files.',
+        };
+      }
+      if (!await api.notificationsAllowed()) {
+        await api.requestNotificationPermission();
+      }
+      final standard = choice.kind == MediaKind.video
+          ? prefs.videoFolder
+          : prefs.audioFolder;
+      await api.enqueue([
+        EnqueueRequest(
+          url: media.sourceUrl,
+          normalisedUrl: url,
+          choice: choice,
+          title: media.title,
+          thumbnailUrl: media.thumbnailUrl,
+          durationSec: media.durationSec,
+          infoToken: media.infoToken,
+          outputName: args['name'] as String,
+          // Fixed now: a later change in Settings must not move this download.
+          outputTreeUri:
+              args['folder'] as String? ?? standard?.treeUri ?? standardFolder,
+          subtitleLangs: (args['selected'] as List).cast<String>(),
+        ),
+      ]);
+      await refreshTasks();
+      return {'status': 'added'};
+    } on PlatformException catch (e, stack) {
+      if (e.code == 'ALREADY_QUEUED') return {'status': 'queued'};
+      if (e.code == 'FOLDER') return {'status': 'folder', 'error': e.message};
+      if (!fromPrivate) Diagnostics.record('App', e, stack);
+      return failed('Could not add this download.');
+    } catch (e, stack) {
+      if (!fromPrivate) Diagnostics.record('App', e, stack);
+      return failed('Could not add this download.');
+    } finally {
+      busy.value = false;
+    }
+  }
+
+  /// Whether the engine changed, so that trying again makes sense.
+  Future<Map<String, Object?>> _updateEngineForBrowser() async {
+    if (engineBusy.value) return {'error': 'The engine is being updated.'};
+    engineBusy.value = true;
+    try {
+      final before = (await api.engineState()).version;
+      final now = await api.updateEngine();
+      engine.value = now;
+      return {'changed': now.version != before};
+    } catch (e, stack) {
+      Diagnostics.record('Engine update', e, stack);
+      return {'error': 'Could not update the engine. Try again later.'};
+    } finally {
+      engineBusy.value = false;
     }
   }
 
@@ -775,18 +907,11 @@ class DownloadController extends GetxController
         return;
       }
       if (requests.length == 1) {
-        final previous =
-            await (db.select(db.savedFiles)
-                  ..where(
-                    (f) =>
-                        f.normalisedUrl.equals(requests.single.normalisedUrl) &
-                        f.choiceKey.equals(choice.key),
-                  )
-                  ..orderBy([(t) => OrderingTerm.desc(t.createdAtMs)])
-                  ..limit(1))
-                .getSingleOrNull();
-        if (previous != null &&
-            (await api.filesExist([previous.contentUri])).single) {
+        final previous = await _savedFile(
+          requests.single.normalisedUrl,
+          choice,
+        );
+        if (previous != null) {
           final context = Get.key.currentContext;
           if (context == null || !context.mounted) return;
           final action = await showDialog<String>(
@@ -925,6 +1050,9 @@ class DownloadController extends GetxController
 }
 
 const alreadyQueued = 'Already in downloads';
+
+/// The task's own folder is Movies/Straw or Music/Straw, whatever Settings say later.
+const standardFolder = 'standard';
 
 Future<void> importFiles(
   AppDatabase db,

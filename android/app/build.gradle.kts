@@ -3,6 +3,7 @@ plugins {
     id("kotlin-android")
     id("com.google.devtools.ksp")
     id("org.jetbrains.kotlin.plugin.serialization")
+    id("org.jetbrains.kotlin.plugin.compose")
     // The Flutter Gradle Plugin must be applied after the Android and Kotlin Gradle plugins.
     id("dev.flutter.flutter-gradle-plugin")
 }
@@ -37,6 +38,7 @@ android {
 
     buildFeatures {
         buildConfig = true
+        compose = true
     }
 
     packaging {
@@ -112,6 +114,11 @@ ksp {
 
 dependencies {
     implementation("androidx.webkit:webkit:1.14.0")
+    // The browser's screens (docs/BROWSER-DESIGN.md). All Apache-2.0. The last version for compileSdk 36.
+    implementation(platform("androidx.compose:compose-bom:2026.06.01"))
+    implementation("androidx.compose.ui:ui")
+    implementation("androidx.compose.material3:material3")
+    implementation("androidx.activity:activity-compose:1.13.1")
     val ytdl = "0.18.1"
     val room = "2.8.4"
     implementation("io.github.junkfood02.youtubedl-android:library:$ytdl")

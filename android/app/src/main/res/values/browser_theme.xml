@@ -1,32 +1,47 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- The Material 3 scheme that Flutter makes from the seed in lib/main.dart. test/browser_theme_test.dart compares them. -->
-    <color name="straw_light_surface">#F5FBF6</color>
-    <color name="straw_light_surface_container_low">#EFF5F0</color>
-    <color name="straw_light_surface_container">#E9EFEA</color>
-    <color name="straw_light_surface_container_high">#E4EAE5</color>
-    <color name="straw_light_surface_container_highest">#DEE4DF</color>
-    <color name="straw_light_on_surface">#171D1A</color>
-    <color name="straw_light_on_surface_variant">#404944</color>
-    <color name="straw_light_primary">#176B53</color>
+    <!-- Straw's colours from docs/BROWSER-DESIGN.md, the same as strawTheme in lib/main.dart. test/browser_theme_test.dart compares them. -->
+    <color name="straw_light_surface">#F4FBF9</color>
+    <color name="straw_light_surface_container_low">#FFFFFF</color>
+    <color name="straw_light_surface_container">#E6F2EF</color>
+    <color name="straw_light_surface_container_high">#FFFFFF</color>
+    <color name="straw_light_surface_container_highest">#DCEBE7</color>
+    <color name="straw_light_on_surface">#0E2526</color>
+    <color name="straw_light_on_surface_variant">#3F4F4E</color>
+    <color name="straw_light_primary">#0F3D3E</color>
     <color name="straw_light_on_primary">#FFFFFF</color>
-    <color name="straw_light_secondary_container">#CEE9DC</color>
-    <color name="straw_light_on_secondary_container">#344C42</color>
-    <color name="straw_light_tertiary_container">#C3E8FE</color>
+    <color name="straw_light_secondary">#0B7A64</color>
+    <color name="straw_light_secondary_container">#BFF3E3</color>
+    <color name="straw_light_on_secondary_container">#0F3D3E</color>
+    <color name="straw_light_tertiary">#14AE90</color>
+    <color name="straw_light_tertiary_container">#D5E3F7</color>
+    <color name="straw_light_outline">#6B7F7C</color>
     <color name="straw_light_error">#BA1A1A</color>
-    <color name="straw_dark_surface">#0F1512</color>
-    <color name="straw_dark_surface_container_low">#171D1A</color>
-    <color name="straw_dark_surface_container">#1B211E</color>
-    <color name="straw_dark_surface_container_high">#252B28</color>
-    <color name="straw_dark_surface_container_highest">#303633</color>
-    <color name="straw_dark_on_surface">#DEE4DF</color>
-    <color name="straw_dark_on_surface_variant">#BFC9C3</color>
-    <color name="straw_dark_primary">#89D6B9</color>
-    <color name="straw_dark_on_primary">#003829</color>
-    <color name="straw_dark_secondary_container">#344C42</color>
-    <color name="straw_dark_on_secondary_container">#CEE9DC</color>
-    <color name="straw_dark_tertiary_container">#264B5D</color>
+    <color name="straw_dark_surface">#0A1F20</color>
+    <color name="straw_dark_surface_container_low">#123233</color>
+    <color name="straw_dark_surface_container">#123233</color>
+    <color name="straw_dark_surface_container_high">#173B3C</color>
+    <color name="straw_dark_surface_container_highest">#1F4A4B</color>
+    <color name="straw_dark_on_surface">#DDEBE8</color>
+    <color name="straw_dark_on_surface_variant">#A9C2BE</color>
+    <color name="straw_dark_primary">#2DD4A7</color>
+    <color name="straw_dark_on_primary">#062B2C</color>
+    <color name="straw_dark_secondary">#2DD4A7</color>
+    <color name="straw_dark_secondary_container">#173B3C</color>
+    <color name="straw_dark_on_secondary_container">#DDEBE8</color>
+    <color name="straw_dark_tertiary">#2DD4A7</color>
+    <color name="straw_dark_tertiary_container">#22335C</color>
+    <color name="straw_dark_outline">#7F9995</color>
     <color name="straw_dark_error">#FFB4AB</color>
+    <!-- Private pages look the same in both themes. -->
+    <color name="straw_private_page">#0E182E</color>
+    <color name="straw_private_bar">#14213D</color>
+    <color name="straw_private_raised">#22335C</color>
+    <color name="straw_private_text">#E6ECF8</color>
+    <color name="straw_private_muted">#B4C0D9</color>
+    <color name="straw_private_accent">#2DD4A7</color>
+    <color name="straw_private_on_accent">#062B2C</color>
+    <color name="straw_private_error">#FFB4AB</color>
     <!-- Behind the first frame, see styles.xml. values-night has the dark one. -->
     <color name="straw_start">@color/straw_light_surface</color>
 

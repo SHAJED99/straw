@@ -134,7 +134,8 @@ class OutputTargetFactory(private val ctx: Context, private val config: ConfigSt
     fun forgetSubtitles(video: String) { captions.edit().remove(video).apply() }
 
     /** The task's own folder while its permission holds, else the folder from settings for [kind]. */
-    private fun treeFor(kind: MediaKind, customTreeUri: String?): String? {
+    internal fun treeFor(kind: MediaKind, customTreeUri: String?): String? {
+        if (customTreeUri == FileNamer.STANDARD_FOLDER) return null
         if (customTreeUri != null) {
             if (hasPermission(customTreeUri)) return customTreeUri
             throw SecurityException("Access to the selected download folder was lost")

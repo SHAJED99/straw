@@ -122,12 +122,13 @@ Failures replace the content of the sheet and keep any other files selectable:
 | E09 too many requests | The app's current text | Try again |
 | E07 no longer available | The app's current text | Back to page, Update engine when a newer one exists |
 | E12 another video | The app's current text | Back to page. It is not reloaded, because a feed could lose the video |
-| E01, E99 engine cannot read the site | The app's current text | Try again, Update engine when a newer one exists, Copy log. E99 also has Report a problem |
+| E01 engine finds nothing it knows | "No video found on this page. Start playing it, then try again." | Try again, Update engine when a newer one exists, Copy log |
+| E99 engine cannot read the site | The app's current text | Try again, Update engine when a newer one exists, Copy log. Report a problem stays in Settings, because it opens a Flutter dialog behind the browser |
 | E06 storage full | The app's current text | Try again |
 | The site blocked the request | "The site blocked this request. Try a different public link." | Back to page |
 | Already in the queue | "Already in downloads" | View |
 
-Every failure with a code also offers Copy log. A private tab offers neither Copy log nor Report a problem, because the raw error can name the video.
+Every failure with a code also offers Copy log. A private tab does not offer Copy log, because the raw error can name the video.
 
 Technical rules:
 
@@ -160,9 +161,11 @@ Technical rules:
 
 **Private pages.** The bar uses the private colour, the shield and the word Private on every page, not only on private Home. While the address pill is hidden or replaced by Find in page, the shield moves to the action row. If the phone's WebView is too old, the Private button explains that Android System WebView must be updated and never opens a normal tab instead.
 
+**Page process died.** Normal tabs stay in the list and load again when the user goes back to them, because all tabs share one process. Private tabs close.
+
 **Page could not load.** The site's name, the reason in plain words, Retry and Home. Android's own error page is never shown.
 
-**Site requests.** Choosing a file to upload opens the system file picker. Camera, microphone and location are refused, with one short message naming the site and the request.
+**Site requests.** Choosing a file to upload opens the system file picker. Camera, microphone and location are refused, with one short message naming the site and the request. Messages and questions of a page (`alert`, `confirm`, `prompt`) show the site's name above them, and from the third one the user can stop them.
 
 **Empty lists.** Tabs, History, Bookmarks, Downloads and a search without results each say what is empty and offer the next step.
 
@@ -176,7 +179,7 @@ Technical rules:
 |---|---|---|
 | History | One versioned list: address, title, last visit. 100 entries | Never stored |
 | Bookmarks | Address and title | Not available |
-| Site icons | From `onReceivedIcon` only, at most 200 small files, removed with site data. A letter until a site was visited | Never stored |
+| Site icons | From `onReceivedIcon` only, at most 200 small files, removed with site data. Clear history removes those of sites that are neither a favourite nor a bookmark. A letter until a site was visited | Never stored |
 | Tab previews | Memory only | None |
 | Normal tabs | Addresses only | Never stored |
 

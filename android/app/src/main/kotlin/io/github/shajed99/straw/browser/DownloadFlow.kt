@@ -21,9 +21,16 @@ internal class DownloadFlow(
         val notice: String?, val videoFolder: String, val audioFolder: String,
         /** Language code and name. */
         val subtitles: List<Pair<String, String>>, val selected: Set<String>, val canGoBack: Boolean,
+        val rows: List<Row> = emptyList(),
+        /** The positions that match Settings best, and whether Settings prefer sound. */
+        val video: Int? = null, val audio: Int? = null, val sound: Boolean = false,
+        val thumbnail: String? = null,
     ) : State
-    /** [reason] is null when nothing is known beyond "not found". */
-    data class Failed(val code: String?, val reason: String?, val found: List<BrowserSource>, val canGoBack: Boolean) : State
+    /** [reason] is null when nothing is known beyond "not found"; [said] is the app's text for the code. */
+    data class Failed(val code: String?, val reason: String?, val found: List<BrowserSource>, val canGoBack: Boolean,
+        val said: String? = null, val canUpdate: Boolean = false) : State
+    /** One quality. [position] is its place in the combined list that Flutter knows. */
+    data class Row(val position: Int, val audio: Boolean, val name: String, val detail: String, val size: String?, val silent: Boolean)
 
     data class Video(val title: String, val url: String, val seconds: Long?)
 
@@ -46,6 +53,33 @@ internal class DownloadFlow(
     private var fallback: String? = null
 
     private val left get() = others.filter { it.url !in failedUrls }
+
+    private var begin: () -> Unit = {}
+    /** A newer engine exists that may read this site. */
+    private var canUpdate = false
+    private var said: String? = null
+
+    fun start(offer: Offer, asked: String?) {
+        this.asked = asked
+        begin = {
+            val page = offer.page
+            when {
+                page != null && (offer.pageFirst || offer.files.isEmpty()) -> checkPage(page, offer.files)
+                offer.files.size == 1 -> checkSource(offer.files.single(), offer.seconds, page, emptyList())
+                else -> choose(offer.files, page)
+            }
+        }
+        begin()
+    }
+
+    /** From the beginning, also for what failed before. */
+    fun retry() {
+        failedUrls.clear()
+        clearReason = null
+        again = null
+        listed = false
+        begin()
+    }
 
     private fun show(next: State) {
         if (closed) return
@@ -71,7 +105,11 @@ internal class DownloadFlow(
             when {
                 data != null && entries.isNotEmpty() -> videos(data, entries)
                 data != null && labels.isNotEmpty() -> formats(url, data, labels)
-                else -> failed(data?.get("code") as? String, data?.get("error") as? String)
+                else -> {
+                    canUpdate = data?.get("engineUpdate") == true
+                    said = data?.get("error") as? String
+                    failed(data?.get("code") as? String, said)
+                }
             }
         }
     }
@@ -145,7 +183,11 @@ internal class DownloadFlow(
             (data["videoCount"] as Number).toInt(), data["notice"] as? String,
             data["videoFolder"].toString(), data["audioFolder"].toString(),
             (data["subtitles"] as? List<*>)?.filterIsInstance<List<*>>().orEmpty().filter { it.size >= 2 }.map { it[0].toString() to it[1].toString() },
-            (data["selected"] as? List<*>)?.filterIsInstance<String>().orEmpty().toSet(), back != null))
+            (data["selected"] as? List<*>)?.filterIsInstance<String>().orEmpty().toSet(), back != null,
+            (data["rows"] as? List<*>)?.filterIsInstance<Map<*, *>>().orEmpty().mapIndexed { i, r ->
+                Row(i, r["audio"] == true, r["name"].toString(), r["detail"] as? String ?: "", r["size"] as? String, r["silent"] == true)
+            },
+            (data["video"] as? Number)?.toInt(), (data["audio"] as? Number)?.toInt(), data["sound"] == true, data["thumbnail"] as? String))
     }
     /** Where "Not this one? Choose another" leads from the formats. */
     private var back: (() -> Unit)? = null
@@ -163,7 +205,7 @@ internal class DownloadFlow(
         val known = if (code == "E05") "Straw's downloader could not reach this site. Check your internet connection, then try again."
             else reason?.takeIf { it.isNotBlank() && code != null && code !in VAGUE } ?: clearReason
         val more = code != PROTECTED && (left.isNotEmpty() || page != null && page !in failedUrls)
-        show(Failed(code, known, if (code in FINAL) emptyList() else left, (listed || more) && again != null))
+        show(Failed(code, known, if (code in FINAL) emptyList() else left, (listed || more) && again != null, said?.takeIf { code != null && it.isNotBlank() }, canUpdate))
     }
 
     /** The answer for Flutter, or null while the name cannot be used. */

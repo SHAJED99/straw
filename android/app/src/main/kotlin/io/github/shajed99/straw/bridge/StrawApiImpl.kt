@@ -84,8 +84,11 @@ class StrawApiImpl(activity: BridgeActivity, messenger: BinaryMessenger) : Andro
         require(requests.isNotEmpty() && requests.all { isWebUrl(it.url) })
         for (request in requests) {
             val tree = io.github.shajed99.straw.storage.FileNamer.cleanTreeUri(request.outputTreeUri) ?: continue
-            require(android.provider.DocumentsContract.isTreeUri(android.net.Uri.parse(tree)) &&
-                folders.persistedUriPermissions.any { it.uri.toString() == tree && it.isWritePermission })
+            if (tree == io.github.shajed99.straw.storage.FileNamer.STANDARD_FOLDER) continue
+            if (!android.provider.DocumentsContract.isTreeUri(android.net.Uri.parse(tree)) ||
+                folders.persistedUriPermissions.none { it.uri.toString() == tree && it.isWritePermission }) {
+                throw FlutterError("FOLDER", "Straw can no longer save in this folder. Choose it again.")
+            }
         }
         enqueueLock.withLock {
             val unique = requests.distinctBy { it.normalisedUrl }

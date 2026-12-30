@@ -11,22 +11,81 @@ import 'core/format_labels.dart';
 export 'core/format_labels.dart';
 
 class EmptyState extends StatelessWidget {
-  const EmptyState(this.icon, this.title, this.detail, {super.key});
+  const EmptyState(
+    this.icon,
+    this.title,
+    this.detail, {
+    super.key,
+    this.action,
+  });
   final IconData icon;
   final String title, detail;
+
+  /// The next step, when there is one.
+  final (String, VoidCallback)? action;
   @override
-  Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.symmetric(vertical: 40, horizontal: 18),
-    child: Column(
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 40, horizontal: 18),
+      child: Column(
+        children: [
+          Icon(icon, color: theme.colorScheme.onSurfaceVariant, size: 46),
+          const SizedBox(height: 14),
+          Text(
+            title,
+            textAlign: TextAlign.center,
+            style: theme.textTheme.titleMedium,
+          ),
+          const SizedBox(height: 5),
+          Text(
+            detail,
+            textAlign: TextAlign.center,
+            style: theme.textTheme.bodyMedium?.copyWith(
+              color: theme.colorScheme.onSurfaceVariant,
+            ),
+          ),
+          if (action case (final label, final run)?) ...[
+            const SizedBox(height: 16),
+            OutlinedButton(onPressed: run, child: Text(label)),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+/// Rows that belong together: a heading and one flat surface.
+class Section extends StatelessWidget {
+  const Section(this.title, this.children, {super.key});
+  final String? title;
+  final List<Widget> children;
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Icon(icon, color: Theme.of(context).colorScheme.primary, size: 46),
-        const SizedBox(height: 14),
-        Text(title, style: Theme.of(context).textTheme.titleMedium),
-        const SizedBox(height: 5),
-        Text(detail, textAlign: TextAlign.center),
+        if (title != null)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(4, 20, 4, 8),
+            child: Semantics(
+              header: true,
+              child: Text(title!, style: theme.textTheme.titleSmall),
+            ),
+          ),
+        Material(
+          color: theme.colorScheme.surfaceContainer,
+          borderRadius: BorderRadius.circular(20),
+          clipBehavior: Clip.antiAlias,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: children,
+          ),
+        ),
       ],
-    ),
-  );
+    );
+  }
 }
 
 class ErrorNotice extends GetView<DownloadController> {
@@ -59,6 +118,7 @@ class ErrorNotice extends GetView<DownloadController> {
   );
 }
 
+/// Where and how files are saved; part of the Downloads group in Settings.
 class QueueSettings extends GetView<DownloadController> {
   const QueueSettings({super.key});
   @override
@@ -75,15 +135,17 @@ class QueueSettings extends GetView<DownloadController> {
         ),
         ListTile(
           title: const Text('Parallel downloads'),
-          trailing: DropdownButton<int>(
-            value: s.parallelDownloads,
-            items: [
-              for (var i = 1; i <= 5; i++)
-                DropdownMenuItem(value: i, child: Text('$i')),
-            ],
-            onChanged: (n) {
-              if (n != null) c.saveSettings(s.copyWith(parallelDownloads: n));
-            },
+          trailing: DropdownButtonHideUnderline(
+            child: DropdownButton<int>(
+              value: s.parallelDownloads,
+              items: [
+                for (var i = 1; i <= 5; i++)
+                  DropdownMenuItem(value: i, child: Text('$i')),
+              ],
+              onChanged: (n) {
+                if (n != null) c.saveSettings(s.copyWith(parallelDownloads: n));
+              },
+            ),
           ),
         ),
         for (final video in [true, false])
@@ -94,9 +156,8 @@ class QueueSettings extends GetView<DownloadController> {
                   ? s.videoFolder?.displayName ?? 'Movies/Straw'
                   : s.audioFolder?.displayName ?? 'Music/Straw',
             ),
-            leading: const Icon(Icons.folder_outlined),
             trailing: (video ? s.videoFolder : s.audioFolder) == null
-                ? null
+                ? const Icon(Icons.chevron_right)
                 : IconButton(
                     tooltip: 'Reset folder',
                     onPressed: () => c.chooseFolder(video, reset: true),
@@ -104,12 +165,6 @@ class QueueSettings extends GetView<DownloadController> {
                   ),
             onTap: () => c.chooseFolder(video),
           ),
-        SwitchListTile(
-          title: const Text('Check for engine updates'),
-          subtitle: const Text('On unmetered networks'),
-          value: s.engineAutoCheck,
-          onChanged: (v) => c.saveSettings(s.copyWith(engineAutoCheck: v)),
-        ),
       ],
     );
   });
@@ -123,34 +178,32 @@ class EnginePanel extends GetView<DownloadController> {
     return Obx(() {
       final engine = c.engine.value;
       final latest = engine?.latestKnown;
-      return Card(
-        child: Padding(
-          padding: const EdgeInsets.all(16),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
+      return Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              'Download engine',
+              style: Theme.of(context).textTheme.titleMedium,
+            ),
+            Text('yt-dlp ${engine?.version ?? '…'}'),
+            if (latest != null)
               Text(
-                'Download engine',
-                style: Theme.of(context).textTheme.titleMedium,
+                'Version $latest is available. Updating can fix failed downloads.',
               ),
-              Text('yt-dlp ${engine?.version ?? '…'}'),
-              if (latest != null)
-                Text(
-                  'Version $latest is available. Updating can fix failed downloads.',
+            const SizedBox(height: 10),
+            if (c.engineBusy.value)
+              const LinearProgressIndicator()
+            else
+              OutlinedButton.icon(
+                onPressed: () => c.updateEngine(install: latest != null),
+                icon: const Icon(Icons.refresh),
+                label: Text(
+                  latest == null ? 'Check for updates' : 'Update engine',
                 ),
-              const SizedBox(height: 10),
-              if (c.engineBusy.value)
-                const LinearProgressIndicator()
-              else
-                OutlinedButton.icon(
-                  onPressed: () => c.updateEngine(install: latest != null),
-                  icon: const Icon(Icons.refresh),
-                  label: Text(
-                    latest == null ? 'Check for updates' : 'Update engine',
-                  ),
-                ),
-            ],
-          ),
+              ),
+          ],
         ),
       );
     });
@@ -610,50 +663,51 @@ class TaskCard extends GetView<DownloadController> {
     final status = task.status;
     final percent = task.percent;
     final rejected = task.rawError?.contains('HTTP Error 403') == true;
-    Widget action(
-      IconData icon,
-      String label,
-      Future<void> Function(int) command,
-    ) => IconButton(
-      icon: Icon(icon),
-      tooltip: label,
-      onPressed: () => c.guard(() async {
-        await command(task.id);
-        await c.refreshTasks();
-      }),
+    final theme = Theme.of(context);
+    final quiet = theme.textTheme.bodyMedium?.copyWith(
+      color: theme.colorScheme.onSurfaceVariant,
     );
+    VoidCallback run(Future<void> Function(int) command) =>
+        () => c.guard(() async {
+          await command(task.id);
+          await c.refreshTasks();
+        });
     return Card(
       child: Padding(
-        padding: const EdgeInsets.all(14),
+        padding: const EdgeInsets.fromLTRB(16, 8, 8, 12),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text(
-              task.title,
-              maxLines: 2,
-              overflow: TextOverflow.ellipsis,
-              style: Theme.of(context).textTheme.titleMedium,
-            ),
             Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Expanded(
-                  child: Text(
-                    status == TaskStatus.failed
-                        ? 'Failed · ${task.errorCode ?? 'E99'}'
-                        : status == TaskStatus.waitingForNetwork
-                        ? 'Waiting for network'
-                        : '${statusLabel(status, task.stage)}${percent == null ? '' : ' · ${percent.round()}%'}${size(task.downloadedBytes)}',
+                  child: Padding(
+                    padding: const EdgeInsets.only(top: 10),
+                    child: Text(
+                      task.title,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.titleMedium,
+                    ),
                   ),
                 ),
-                if (status == TaskStatus.paused)
-                  action(Icons.play_arrow, 'Resume', api.resume),
-                if (status == TaskStatus.failed)
-                  action(Icons.refresh, 'Retry', api.retry),
-                if (status == TaskStatus.queued ||
-                    status == TaskStatus.downloading)
-                  action(Icons.pause, 'Pause', api.pause),
-                action(Icons.close, 'Cancel download', api.cancel),
+                IconButton(
+                  icon: const Icon(Icons.close),
+                  tooltip: 'Cancel download',
+                  onPressed: run(c.api.cancel),
+                ),
               ],
+            ),
+            Text(
+              status == TaskStatus.failed
+                  ? 'Failed · ${task.errorCode ?? 'E99'}'
+                  : status == TaskStatus.waitingForNetwork
+                  ? 'Waiting for network'
+                  : '${statusLabel(status, task.stage)}${percent == null ? '' : ' · ${percent.round()}%'}${size(task.downloadedBytes)}',
+              style: status == TaskStatus.failed
+                  ? quiet?.copyWith(color: theme.colorScheme.error)
+                  : quiet,
             ),
             if (status == TaskStatus.failed) ...[
               Text(
@@ -661,8 +715,16 @@ class TaskCard extends GetView<DownloadController> {
                     ? 'The site refused the download. Update the engine, or retry with fresh links.'
                     : failureReason(task.errorCode),
               ),
+              const SizedBox(height: 4),
               Wrap(
+                spacing: 4,
+                crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
+                  FilledButton.tonalIcon(
+                    onPressed: run(api.retry),
+                    icon: const Icon(Icons.refresh),
+                    label: const Text('Retry'),
+                  ),
                   TextButton(
                     onPressed: () => copyLog(c, task),
                     child: const Text('Copy error log'),
@@ -694,12 +756,31 @@ class TaskCard extends GetView<DownloadController> {
             ],
             if (status == TaskStatus.downloading && task.speedBps != null)
               Text(
-                '${(task.speedBps! / 1024).round()} KB/s${task.etaSec == null ? '' : ' · ${timeLeft(task.etaSec!)}'}',
+                '${speedLabel(task.speedBps!)}${task.etaSec == null ? '' : ' · ${timeLeft(task.etaSec!)}'}',
+                style: quiet,
               ),
             if (status == TaskStatus.downloading ||
                 status == TaskStatus.processing)
-              LinearProgressIndicator(
-                value: percent == null ? null : percent / 100,
+              Padding(
+                padding: const EdgeInsets.only(top: 10, right: 8),
+                child: LinearProgressIndicator(
+                  value: percent == null ? null : percent / 100,
+                  minHeight: 6,
+                  borderRadius: BorderRadius.circular(3),
+                ),
+              ),
+            // A word, so Resume is not mistaken for Play.
+            if (status == TaskStatus.paused)
+              FilledButton.tonalIcon(
+                onPressed: run(api.resume),
+                icon: const Icon(Icons.download_rounded),
+                label: const Text('Resume'),
+              ),
+            if (status == TaskStatus.queued || status == TaskStatus.downloading)
+              TextButton.icon(
+                onPressed: run(api.pause),
+                icon: const Icon(Icons.pause),
+                label: const Text('Pause'),
               ),
           ],
         ),

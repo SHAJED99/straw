@@ -8,6 +8,7 @@ import 'core/url_normaliser.dart';
 import 'data/models/app_settings.dart';
 import 'data/native/straw_api.g.dart';
 import 'download_controller.dart';
+import 'download_views.dart';
 
 class Notice extends GetView<DownloadController> {
   const Notice({super.key});
@@ -113,122 +114,143 @@ class Preferences extends GetView<DownloadController> {
       AppSettings Function(T) apply,
     ) => ListTile(
       title: Text(title),
-      trailing: DropdownButton<T>(
-        value: value,
-        items: [
-          for (final item in values)
-            DropdownMenuItem(value: item, child: Text(label(item))),
-        ],
-        onChanged: (v) {
-          if (v != null) c.saveSettings(apply(v));
-        },
+      trailing: DropdownButtonHideUnderline(
+        child: DropdownButton<T>(
+          value: value,
+          items: [
+            for (final item in values)
+              DropdownMenuItem(value: item, child: Text(label(item))),
+          ],
+          onChanged: (v) {
+            if (v != null) c.saveSettings(apply(v));
+          },
+        ),
       ),
     );
     return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        select(
-          'Theme',
-          s.theme,
-          ThemeChoice.values,
-          (v) => v.name.capitalizeFirst!,
-          (v) => s.copyWith(theme: v),
-        ),
-        select(
-          'Default format',
-          s.defaultKind,
-          MediaKind.values,
-          (v) => v.name.capitalizeFirst!,
-          (v) => s.copyWith(defaultKind: v),
-        ),
-        if (s.defaultKind == MediaKind.video)
+        Section('Appearance', [
           select(
-            'Video quality',
-            s.defaultMaxHeight ?? 0,
-            {
-              0,
-              2160,
-              1440,
-              1080,
-              720,
-              480,
-              360,
+            'Theme',
+            s.theme,
+            ThemeChoice.values,
+            (v) => v.name.capitalizeFirst!,
+            (v) => s.copyWith(theme: v),
+          ),
+        ]),
+        Section('Downloads', [
+          select(
+            'Default format',
+            s.defaultKind,
+            MediaKind.values,
+            (v) => v.name.capitalizeFirst!,
+            (v) => s.copyWith(defaultKind: v),
+          ),
+          if (s.defaultKind == MediaKind.video)
+            select(
+              'Video quality',
               s.defaultMaxHeight ?? 0,
-            }.toList(),
-            (v) => v == 0 ? 'Best' : '${v}p',
-            (v) => s.copyWith(defaultMaxHeight: v == 0 ? null : v),
-          )
-        else
-          select(
-            'Audio format',
-            s.defaultAudioFormat,
-            AudioFormat.values,
-            (v) => v.name.toUpperCase(),
-            (v) => s.copyWith(defaultAudioFormat: v),
+              {
+                0,
+                2160,
+                1440,
+                1080,
+                720,
+                480,
+                360,
+                s.defaultMaxHeight ?? 0,
+              }.toList(),
+              (v) => v == 0 ? 'Best' : '${v}p',
+              (v) => s.copyWith(defaultMaxHeight: v == 0 ? null : v),
+            )
+          else
+            select(
+              'Audio format',
+              s.defaultAudioFormat,
+              AudioFormat.values,
+              (v) => v.name.toUpperCase(),
+              (v) => s.copyWith(defaultAudioFormat: v),
+            ),
+          SwitchListTile(
+            title: const Text('Quick download'),
+            subtitle: const Text(
+              'Skip the picker for pasted single links when possible',
+            ),
+            value: s.quickDownload,
+            onChanged: (v) => c.saveSettings(s.copyWith(quickDownload: v)),
           ),
-        SwitchListTile(
-          title: const Text('Quick download'),
-          subtitle: const Text(
-            'Skip the picker for pasted single links when possible',
-          ),
-          value: s.quickDownload,
-          onChanged: (v) => c.saveSettings(s.copyWith(quickDownload: v)),
-        ),
-        ListTile(
-          title: const Text('Preferred subtitles'),
-          subtitle: Text(s.subtitleLang ?? 'None'),
-          onTap: () async {
-            var lang = s.subtitleLang ?? '';
-            final result = await showDialog<String>(
-              context: context,
-              builder: (ctx) => AlertDialog(
-                title: const Text('Subtitle language'),
-                content: TextFormField(
-                  initialValue: lang,
-                  autofocus: true,
-                  decoration: const InputDecoration(
-                    hintText: 'en, bn or another language code',
+          ListTile(
+            title: const Text('Preferred subtitles'),
+            subtitle: Text(s.subtitleLang ?? 'None'),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: () async {
+              var lang = s.subtitleLang ?? '';
+              final result = await showDialog<String>(
+                context: context,
+                builder: (ctx) => AlertDialog(
+                  title: const Text('Subtitle language'),
+                  content: TextFormField(
+                    initialValue: lang,
+                    autofocus: true,
+                    decoration: const InputDecoration(
+                      hintText: 'en, bn or another language code',
+                    ),
+                    onChanged: (v) => lang = v.trim(),
                   ),
-                  onChanged: (v) => lang = v.trim(),
+                  actions: [
+                    TextButton(
+                      onPressed: () => Navigator.pop(ctx, ''),
+                      child: const Text('None'),
+                    ),
+                    FilledButton(
+                      onPressed: () => Navigator.pop(ctx, lang),
+                      child: const Text('Save'),
+                    ),
+                  ],
                 ),
-                actions: [
-                  TextButton(
-                    onPressed: () => Navigator.pop(ctx, ''),
-                    child: const Text('None'),
-                  ),
-                  FilledButton(
-                    onPressed: () => Navigator.pop(ctx, lang),
-                    child: const Text('Save'),
-                  ),
-                ],
-              ),
-            );
-            if (result != null) {
-              await c.saveSettings(
-                s.copyWith(subtitleLang: result.isEmpty ? null : result),
               );
-            }
-          },
-        ),
-        SwitchListTile(
-          title: const Text('Detect copied links'),
-          subtitle: const Text('Read the clipboard when Straw opens'),
-          value: s.clipboardDetection,
-          onChanged: (v) => c.saveSettings(s.copyWith(clipboardDetection: v)),
-        ),
-        SwitchListTile(
-          title: const Text('Show private tabs in screenshots'),
-          subtitle: const Text(
-            'Also in screen recording and mirroring. Other apps that capture the screen can see them too.',
+              if (result != null) {
+                await c.saveSettings(
+                  s.copyWith(subtitleLang: result.isEmpty ? null : result),
+                );
+              }
+            },
           ),
-          value: s.showPrivateTabs,
-          onChanged: (v) => c.saveSettings(s.copyWith(showPrivateTabs: v)),
-        ),
-        SwitchListTile(
-          title: const Text('Check for app updates'),
-          subtitle: const Text('Once a day on GitHub'),
-          value: s.appUpdateAutoCheck,
-          onChanged: (v) => c.saveSettings(s.copyWith(appUpdateAutoCheck: v)),
-        ),
+          const QueueSettings(),
+        ]),
+        Section('Privacy', [
+          SwitchListTile(
+            title: const Text('Detect copied links'),
+            subtitle: const Text('Read the clipboard when Straw opens'),
+            value: s.clipboardDetection,
+            onChanged: (v) => c.saveSettings(s.copyWith(clipboardDetection: v)),
+          ),
+          SwitchListTile(
+            title: const Text('Show private tabs in screenshots'),
+            subtitle: const Text(
+              'Also in screen recording and mirroring. Other apps that capture the screen can see them too.',
+            ),
+            value: s.showPrivateTabs,
+            onChanged: (v) => c.saveSettings(s.copyWith(showPrivateTabs: v)),
+          ),
+        ]),
+        Section('Updates', [
+          UpdatePanel(c.updates, settings: true),
+          SwitchListTile(
+            title: const Text('Check for app updates'),
+            subtitle: const Text('Once a day on GitHub'),
+            value: s.appUpdateAutoCheck,
+            onChanged: (v) => c.saveSettings(s.copyWith(appUpdateAutoCheck: v)),
+          ),
+          const EnginePanel(),
+          SwitchListTile(
+            title: const Text('Check for engine updates'),
+            subtitle: const Text('On unmetered networks'),
+            value: s.engineAutoCheck,
+            onChanged: (v) => c.saveSettings(s.copyWith(engineAutoCheck: v)),
+          ),
+        ]),
       ],
     );
   });
@@ -331,49 +353,47 @@ Future<void> reportIssue(
 class AboutSection extends GetView<DownloadController> {
   const AboutSection({super.key});
   @override
-  Widget build(BuildContext context) => Column(
-    children: [
-      ListTile(
-        title: const Text('Share Straw'),
-        subtitle: const Text('Share the Android download page'),
-        leading: const Icon(Icons.share_outlined),
-        onTap: () => controller.guard(
-          () => Diagnostics.channel.invokeMethod<void>(
-            'shareApp',
-            'Save videos to your gallery with Straw for Android. No ads.\n'
-                'https://shajed99.github.io/straw/',
+  Widget build(BuildContext context) => Section('About', [
+    ListTile(
+      title: const Text('Share Straw'),
+      subtitle: const Text('Share the Android download page'),
+      leading: const Icon(Icons.share_outlined),
+      onTap: () => controller.guard(
+        () => Diagnostics.channel.invokeMethod<void>(
+          'shareApp',
+          'Save videos to your gallery with Straw for Android. No ads.\n'
+              'https://shajed99.github.io/straw/',
+        ),
+      ),
+    ),
+    ListTile(
+      title: const Text('About Straw'),
+      subtitle: const Text('GPL-3.0-or-later'),
+      leading: const Icon(Icons.info_outline),
+      onTap: () => showAboutDialog(
+        context: context,
+        applicationName: 'Straw',
+        applicationVersion: controller.updates.installed.value,
+        applicationLegalese: 'GPL-3.0-or-later',
+        children: [
+          Text('Engine yt-dlp ${controller.engine.value?.version}'),
+          const Text(
+            'Native components\nyoutubedl-android · GPL-3.0\nyt-dlp · Unlicense\nPython · PSF\naria2c · GPL-2.0 or later\nLAME · LGPL-2.0 or later\nOpus · BSD-3-Clause',
           ),
-        ),
+        ],
       ),
-      ListTile(
-        title: const Text('About Straw'),
-        subtitle: const Text('GPL-3.0-or-later'),
-        leading: const Icon(Icons.info_outline),
-        onTap: () => showAboutDialog(
-          context: context,
-          applicationName: 'Straw',
-          applicationVersion: controller.updates.installed.value,
-          applicationLegalese: 'GPL-3.0-or-later',
-          children: [
-            Text('Engine yt-dlp ${controller.engine.value?.version}'),
-            const Text(
-              'Native components\nyoutubedl-android · GPL-3.0\nyt-dlp · Unlicense\nPython · PSF\naria2c · GPL-2.0 or later\nLAME · LGPL-2.0 or later\nOpus · BSD-3-Clause',
-            ),
-          ],
-        ),
-      ),
-      ListTile(
-        title: const Text('Source code'),
-        leading: const Icon(Icons.code),
-        onTap: () =>
-            launchUrl(Uri.parse(website), mode: LaunchMode.externalApplication),
-      ),
-      ListTile(
-        title: const Text('Report a problem'),
-        subtitle: const Text('Review, share or clear recent errors'),
-        leading: const Icon(Icons.bug_report_outlined),
-        onTap: () => reportIssue(controller),
-      ),
-    ],
-  );
+    ),
+    ListTile(
+      title: const Text('Source code'),
+      leading: const Icon(Icons.code),
+      onTap: () =>
+          launchUrl(Uri.parse(website), mode: LaunchMode.externalApplication),
+    ),
+    ListTile(
+      title: const Text('Report a problem'),
+      subtitle: const Text('Review, share or clear recent errors'),
+      leading: const Icon(Icons.bug_report_outlined),
+      onTap: () => reportIssue(controller),
+    ),
+  ]);
 }

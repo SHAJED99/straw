@@ -102,14 +102,8 @@ internal class BrowserSheet(
     }, onSource, ::render)
 
     fun start(offer: Offer, asked: String?) {
-        flow.asked = asked
         setOnDismissListener { flow.close(); channel.invokeMethod("cancelLookup",null) }
-        val page = offer.page
-        when {
-            page != null && (offer.pageFirst || offer.files.isEmpty()) -> flow.checkPage(page, offer.files)
-            offer.files.size == 1 -> flow.checkSource(offer.files.single(), offer.seconds, page, emptyList())
-            else -> flow.choose(offer.files, page)
-        }
+        flow.start(offer, asked)
     }
 
     private fun addFound(files: List<BrowserSource>) {

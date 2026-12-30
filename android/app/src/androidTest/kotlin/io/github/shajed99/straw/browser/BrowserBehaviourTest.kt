@@ -1,5 +1,6 @@
 package io.github.shajed99.straw.browser
 
+import android.app.Activity
 import android.app.Dialog
 import android.content.Intent
 import android.graphics.Point
@@ -26,6 +27,7 @@ import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.regex.Pattern
+import kotlin.math.abs
 import org.json.JSONArray
 import org.junit.After
 import org.junit.Assert.*
@@ -38,33 +40,44 @@ import org.junit.runner.RunWith
  * that must survive"). Pages come from [pages], never from the network. Buttons are found by the words
  * a screen reader says.
  */
-@RunWith(AndroidJUnit4::class)
-class BrowserBehaviourTest {
-    private val runner = InstrumentationRegistry.getInstrumentation()
-    private val device = UiDevice.getInstance(runner)
-    private lateinit var activity: BrowserTestActivity
-    private lateinit var browser: StrawBrowser
-    private val results = CopyOnWriteArrayList<Any?>()
-    private val requests = CopyOnWriteArrayList<String>()
-    private val pages = java.util.concurrent.ConcurrentHashMap<String, String>()
-    private val lookups = CopyOnWriteArrayList<Map<*, *>>()
-    private val cancelled = java.util.concurrent.atomic.AtomicInteger()
-    @Volatile private var answer: (Map<*, *>) -> Any? = { formats() }
-    /** Answers the last lookup that got none. */
-    @Volatile private var late: ((Any?) -> Unit)? = null
+abstract class BrowserBehaviour {
+    /** The new sheet waits for the queue and the browser stays on the page. */
+    protected open val staysOpen = false
+    internal abstract fun make(activity: Activity, dark: () -> Boolean, channel: MethodChannel?): Browser
 
-    private val site = "https://site.example.org"
-    private fun formats(title: String = "Harbour ferries") = mapOf("title" to title, "duration" to 61, "videoCount" to 2,
-        "labels" to listOf("1080p", "720p", "M4A"), "videoFolder" to "Movies/Straw", "audioFolder" to "Music/Straw",
+    internal val runner = InstrumentationRegistry.getInstrumentation()
+    internal val device = UiDevice.getInstance(runner)
+    internal lateinit var activity: BrowserTestActivity
+    internal lateinit var browser: Browser
+    internal val results = CopyOnWriteArrayList<Any?>()
+    internal val requests = CopyOnWriteArrayList<String>()
+    internal val pages = java.util.concurrent.ConcurrentHashMap<String, String>()
+    internal val lookups = CopyOnWriteArrayList<Map<*, *>>()
+    internal val cancelled = java.util.concurrent.atomic.AtomicInteger()
+    @Volatile internal var answer: (Map<*, *>) -> Any? = { formats() }
+    /** What the new sheet sent to the queue, and the queue's answer. */
+    internal val confirmed = CopyOnWriteArrayList<Map<*, *>>()
+    @Volatile internal var queue: (Map<*, *>) -> Any? = { mapOf("status" to "added") }
+    /** Answers the last lookup that got none. */
+    @Volatile internal var late: ((Any?) -> Unit)? = null
+
+    internal val site = "https://site.example.org"
+    internal fun formats(title: String = "Harbour ferries") = mapOf("title" to title, "duration" to 61, "videoCount" to 2,
+        "labels" to listOf("1080p", "720p", "M4A"), "video" to 0, "audio" to 2,
+        "rows" to listOf("1080p", "720p", "M4A").mapIndexed { i, n -> mapOf("name" to n, "audio" to (i == 2), "detail" to "MP4", "size" to null) }, "videoFolder" to "Movies/Straw", "audioFolder" to "Music/Straw",
         "subtitles" to emptyList<Any>(), "selected" to emptyList<String>())
 
     /** Stands in for the Flutter side of the browser channel. */
-    private val flutter = object : BinaryMessenger {
+    internal val flutter = object : BinaryMessenger {
         override fun send(channel: String, message: ByteBuffer?) = send(channel, message, null)
         override fun send(channel: String, message: ByteBuffer?, callback: BinaryMessenger.BinaryReply?) {
             message!!.flip()
             val call: MethodCall = StandardMethodCodec.INSTANCE.decodeMethodCall(message)
             if (call.method == "cancelLookup") cancelled.incrementAndGet()
+            if (call.method == "confirm") {
+                confirmed += call.arguments as Map<*, *>
+                return callback?.reply(StandardMethodCodec.INSTANCE.encodeSuccessEnvelope(queue(call.arguments as Map<*, *>)).apply { flip() }) ?: Unit
+            }
             if (call.method != "lookup") return callback?.reply(null) ?: Unit
             val args = call.arguments as Map<*, *>
             lookups += args
@@ -98,29 +111,29 @@ class BrowserBehaviourTest {
         device.unfreezeRotation()
     }
 
-    private fun create(share: Boolean = false, dark: () -> Boolean = { false }) = main {
-        browser = StrawBrowser(activity, dark, { false }, if (share) null else MethodChannel(flutter, "test"))
+    internal fun create(share: Boolean = false, dark: () -> Boolean = { false }) = main {
+        browser = make(activity, dark, if (share) null else MethodChannel(flutter, "test"))
     }
-    private fun page(path: String, body: String) {
+    internal fun page(path: String, body: String) {
         pages[site + path] = "<html><head><title>Title $path</title><meta name=viewport content='width=device-width'></head>" +
             "<body style='margin:0;font-size:20px'>$body</body></html>"
     }
-    private fun <T> main(block: () -> T): T {
+    internal fun <T> main(block: () -> T): T {
         var value: Result<T>? = null
         runner.runOnMainSync { value = runCatching(block) }
         return value!!.getOrThrow()
     }
-    private fun open(path: String? = "/one") = main { browser.open(path?.let { site + it }) { results += it } }
+    internal fun open(path: String? = "/one") = main { browser.open(path?.let { site + it }) { results += it } }
         .also { if (path != null) waitFor("page $path") { url() == site + path && loaded() } }
 
-    private fun waitFor(what: String, millis: Long = 8000, check: () -> Boolean) {
+    internal fun waitFor(what: String, millis: Long = 8000, check: () -> Boolean) {
         val end = SystemClock.uptimeMillis() + millis
         while (!check()) {
             if (SystemClock.uptimeMillis() > end) fail("Timed out: $what. Shown: ${url()}; lookups $lookups; results $results")
             SystemClock.sleep(60)
         }
     }
-    private fun web(): WebView? {
+    internal fun web(): WebView? {
         fun search(view: View): WebView? = when {
             view.visibility != View.VISIBLE -> null
             view is WebView -> view
@@ -129,9 +142,9 @@ class BrowserBehaviourTest {
         }
         return (browser as Dialog).window?.decorView?.let { search(it) }
     }
-    private fun url() = main { web()?.url }
-    private fun loaded() = main { web()?.progress == 100 }
-    private fun js(code: String): String {
+    internal fun url() = main { web()?.url }
+    internal fun loaded() = main { web()?.progress == 100 }
+    internal fun js(code: String): String {
         val done = CountDownLatch(1)
         var value = "no page"
         main { web()?.evaluateJavascript(code) { value = it; done.countDown() } ?: done.countDown() }
@@ -139,7 +152,7 @@ class BrowserBehaviourTest {
         return value
     }
     /** The middle of an element of the page, on the screen. */
-    private fun spot(selector: String): Point {
+    internal fun spot(selector: String): Point {
         val box = JSONArray(js("(()=>{const r=document.querySelector('$selector').getBoundingClientRect();" +
             "return [(r.left+r.width/2)/innerWidth,(r.top+r.height/2)/innerWidth]})()"))
         return main {
@@ -147,21 +160,22 @@ class BrowserBehaviourTest {
             Point((at[0] + box.getDouble(0) * view.width).toInt(), (at[1] + box.getDouble(1) * view.width).toInt())
         }
     }
-    private fun tapPage(selector: String) = spot(selector).let { device.click(it.x, it.y) }
-    private fun hold(p: Point) = device.swipe(p.x, p.y, p.x, p.y, 200)
+    internal fun tapPage(selector: String) = spot(selector).let { device.click(it.x, it.y) }
+    internal fun hold(p: Point) = device.swipe(p.x, p.y, p.x, p.y, 200)
 
-    private fun said(words: String): BySelector = By.desc(Pattern.compile(words, Pattern.DOTALL))
-    private fun written(words: String): BySelector = By.text(Pattern.compile(words, Pattern.DOTALL))
-    private fun find(by: BySelector): UiObject2 =
+    internal fun said(words: String): BySelector = By.desc(Pattern.compile(words, Pattern.DOTALL))
+    internal fun written(words: String): BySelector = By.text(Pattern.compile(words, Pattern.DOTALL))
+    internal fun find(by: BySelector): UiObject2 =
         device.wait(Until.findObject(by), 8000) ?: throw AssertionError("Not on the screen: $by")
-    private fun shown(by: BySelector) = device.wait(Until.hasObject(by), 8000) == true
-    private fun gone(by: BySelector) = device.wait(Until.gone(by), 8000) == true
-    private fun tabs(count: Int) = assertTrue("$count tabs", shown(said("$count tabs?")))
+    internal fun shown(by: BySelector) = device.wait(Until.hasObject(by), 8000) == true
+    internal fun gone(by: BySelector) = device.wait(Until.gone(by), 8000) == true
+    internal fun tabs(count: Int) = assertTrue("$count tabs", shown(said("$count tabs?")))
 
-    private val download = said("Download|Media \\(\\d+\\)|Download, .*")
-    private val findVideo = said("Find video.*")
-    private val confirm = By.text("Download").clickable(true)
-    private val video = "<video src='https://media.example.org/%s.mp4' style='width:100vw;height:50vw;background:#000'></video>"
+    internal val download = said("Download|Media \\(\\d+\\)|Download, .*")
+    internal val findVideo = said("Find video.*")
+    /** The new button also says what will be saved. */
+    internal val confirm get() = if (staysOpen) said("Download 1080p.*|Download 720p.*") else By.text("Download").clickable(true)
+    internal val video = "<video src='https://media.example.org/%s.mp4' style='width:100vw;height:50vw;background:#000'></video>"
 
     // Tabs and navigation
 
@@ -257,7 +271,7 @@ class BrowserBehaviourTest {
         find(written("Downloads")).click()
         waitFor("result") { results.isNotEmpty() }
         assertEquals(listOf<Any?>("downloads"), results.toList())
-        assertFalse(main { browser.isShowing })
+        assertFalse(main { browser.isShowing() })
         main { browser.open(null) { results += it } }
         waitFor("same page") { url() == "$site/one" }
         assertEquals("\"changed\"", js("document.title"))
@@ -315,15 +329,17 @@ class BrowserBehaviourTest {
         find(written("720p.*")).click()
         val button = find(confirm).visibleCenter
         device.click(button.x, button.y); device.click(button.x, button.y)
-        waitFor("result") { results.isNotEmpty() }
+        val sent = { if (staysOpen) confirmed else results }
+        waitFor("result") { sent().isNotEmpty() }
         SystemClock.sleep(300)
-        assertEquals(1, results.size)
-        val result = results.single() as Map<*, *>
+        assertEquals(1, sent().size)
+        val result = sent().single() as Map<*, *>
         assertEquals("https://media.example.org/second.mp4", result["url"])
         assertEquals(1, result["choice"])
         assertEquals("Harbour ferries", result["name"])
         assertTrue(result.containsKey("folder"))
-        assertFalse(main { browser.isShowing })
+        assertEquals(staysOpen, main { browser.isShowing() })
+        if (staysOpen) assertTrue(shown(written("Added to downloads")))
     }
 
     @Test fun aPageWithSeveralVideosIsLookedUpAndClosingCancels() {
@@ -380,7 +396,7 @@ class BrowserBehaviourTest {
         open("/one")
         find(findVideo).click()
         waitFor("the lookup") { late != null }
-        main { (browser as StrawBrowser).onBackPressed(); late!!(formats()) }
+        main { (browser as Dialog).onBackPressed(); late!!(formats()) }
         SystemClock.sleep(800)
         assertFalse(device.hasObject(confirm))
         assertEquals("$site/one", url())
@@ -408,7 +424,7 @@ class BrowserBehaviourTest {
         open("/two")
         tabs(2)
         // A page may close itself, or its process may end, while Downloads is open.
-        main { browser.route("downloads"); browser.close(browser.current!!) }
+        main { browser.route("downloads"); (browser as TabHost).close(browser.current!!) }
         SystemClock.sleep(700)
         assertFalse("loaded behind Downloads", "$site/one" in requests)
         main { browser.open(null) { results += it } }
@@ -431,10 +447,11 @@ class BrowserBehaviourTest {
         page("/one", video.format("first"))
         open("/one")
         hold(spot("video"))
-        find(written("Harbour ferries").clazz("android.widget.EditText")).text = "a/b"
+        if (staysOpen) find(written("File name")).click()
+        find(By.clazz("android.widget.EditText").text("Harbour ferries")).text = "a/b"
         find(confirm).click()
         assertTrue(shown(written("Enter a valid file name\\.")))
-        assertTrue(results.isEmpty())
+        assertTrue(results.isEmpty() && confirmed.isEmpty())
     }
 
     // What is remembered
@@ -449,7 +466,9 @@ class BrowserBehaviourTest {
         find(said("Menu.*")).click()
         find(written("History")).click()
         find(written("Clear")).click()
-        find(By.text("Clear").clazz("android.widget.Button")).click()
+        assertTrue(shown(written("Clear all history\\?")))
+        // The list behind the question has a Clear of its own.
+        device.findObjects(written("Clear")).minBy { abs(it.visibleCenter.y - device.displayHeight * 6 / 10) }.click()
         waitFor("cleared") { !prefs.getString("history", "[]")!!.contains("site") }
     }
 
@@ -462,7 +481,7 @@ class BrowserBehaviourTest {
         // An old WebView refuses private tabs and must not open a normal one instead.
         if (!secret) return tabs(2)
         val secure = android.view.WindowManager.LayoutParams.FLAG_SECURE
-        assertTrue(main { browser.window!!.attributes.flags and secure != 0 })
+        assertTrue(main { (browser as Dialog).window!!.attributes.flags and secure != 0 })
         find(written("Search or enter address")).click()
         find(By.focused(true).clazz("android.widget.EditText")).text = "site.example.org/two"
         device.pressEnter()
@@ -472,5 +491,101 @@ class BrowserBehaviourTest {
         find(findVideo).click()
         waitFor("lookup") { lookups.isNotEmpty() }
         assertEquals(true, lookups.single()["private"])
+    }
+}
+
+@RunWith(AndroidJUnit4::class)
+class OldBrowserTest : BrowserBehaviour() {
+    override fun make(activity: Activity, dark: () -> Boolean, channel: MethodChannel?): Browser =
+        StrawBrowser(activity, dark, { false }, channel)
+}
+
+@RunWith(AndroidJUnit4::class)
+class NewBrowserTest : BrowserBehaviour() {
+    override val staysOpen = true
+    override fun make(activity: Activity, dark: () -> Boolean, channel: MethodChannel?): Browser =
+        BrowserWindow(activity, dark, { false }, channel)
+
+    @Test fun aClosedTabComesBackAsItWas() {
+        open("/one")
+        main { web()!!.loadUrl("$site/two") }
+        waitFor("second page") { url() == "$site/two" && loaded() }
+        find(said("1 tab.*")).click()
+        find(said("Close.*Title /two.*")).click()
+        assertTrue(shown(written("Tab closed")))
+        waitFor("no page") { web() == null }
+        find(written("Undo")).click()
+        assertTrue(shown(said("Close.*Title /two.*")))
+        find(written("Title /two")).click()
+        waitFor("page is back") { url() == "$site/two" }
+        assertEquals("no reload", 1, requests.count { it == "$site/two" })
+        device.pressBack()
+        waitFor("with its way back") { url() == "$site/one" }
+    }
+
+    @Test fun theBarsKeepTheirColoursAfterDownloads() {
+        fun dark() = main { androidx.core.view.WindowCompat.getInsetsController((browser as Dialog).window!!, (browser as Dialog).window!!.decorView).isAppearanceLightStatusBars }
+        open("/one")
+        waitFor("dark icons") { dark() }
+        main { browser.route("downloads") }
+        waitFor("Downloads") { !main { browser.isShowing() } }
+        open(null)
+        SystemClock.sleep(300)
+        assertTrue("dark icons on the light page", dark())
+        find(said("1 tab.*")).click()
+        waitFor("a picture of the open page") { main { browser.current!!.preview != null } }
+    }
+
+    @Test fun aCrashedPageWaitsForForward() {
+        open("/one")
+        main { web()!!.loadUrl("chrome://crash") }
+        assertTrue(device.wait(Until.hasObject(written("Search or enter address")), 25000) == true)
+        find(said("Forward")).click()
+        waitFor("loaded again") { url() == "$site/one" && loaded() }
+        tabs(1)
+    }
+
+    @Test fun aHeldLinkOpensInANewTab() {
+        page("/one", "<a id=a href='$site/two' style='display:block;padding:40px'>Open</a>")
+        open("/one")
+        spot("#a").let { device.swipe(it.x, it.y, it.x, it.y, 200) }
+        assertTrue(shown(written("$site/two")))
+        assertTrue(shown(written("Copy link")) && shown(written("Open in private tab")))
+        find(written("Open in new tab")).click()
+        waitFor("second page") { url() == "$site/two" }
+        tabs(2)
+    }
+
+    @Test fun aPageCanAskButNotForever() {
+        page("/one", "<p id=b onclick='document.title=confirm(\"Sure?\")' style='padding:40px'>Ask</p>" +
+            "<p id=c onclick='for(let i=0;i<9;i++)alert(\"Hello \"+i);document.title=\"over\"' style='padding:40px'>Nag</p>")
+        open("/one")
+        tapPage("#b")
+        assertTrue(shown(written("site\\.example\\.org says")))
+        find(written("OK")).click()
+        waitFor("yes") { main { web()!!.title } == "true" }
+        tapPage("#c")
+        for (i in 0..1) { assertTrue(shown(written("Hello $i"))); find(written("OK")).click(); gone(written("Hello $i")) }
+        find(written("Stop messages from this page")).click()
+        waitFor("no more") { main { web()!!.title } == "over" }
+    }
+
+    @Test fun cameraAndPlaceAreRefusedWithAReason() {
+        page("/one", "<p id=b onclick='navigator.geolocation.getCurrentPosition(()=>{},()=>document.title=\"no\")' style='padding:40px'>Where</p>")
+        open("/one")
+        tapPage("#b")
+        assertTrue(shown(written("site\\.example\\.org asked for your location.*")))
+        waitFor("refused") { main { web()!!.title } == "no" }
+    }
+
+    @Test fun aRefusedDownloadKeepsTheSheet() {
+        page("/one", video.format("first"))
+        queue = { if (it["again"] == true) mapOf("status" to "added") else mapOf("status" to "exists", "name" to "Harbour ferries.mp4") }
+        open("/one")
+        hold(spot("video"))
+        find(confirm).click()
+        find(written("Download again")).click()
+        assertTrue(shown(written("Added to downloads")))
+        assertEquals(listOf(false, true), confirmed.map { it["again"] })
     }
 }

@@ -4,6 +4,8 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.net.Uri
+import android.net.http.SslError
 import android.os.Message
 import android.os.SystemClock
 import android.view.MotionEvent
@@ -21,6 +23,18 @@ internal object BrowserFixture {
 
 /** A video the user asked to save: the [page] to look up, the [files] of the pressed or playing video, or both. */
 internal class Offer(val page: String?, val files: List<BrowserSource>, val seconds: Long?, val pageFirst: Boolean = false)
+
+/** alert(), confirm(), prompt() or "leave this page?" of a page. Exactly one of the answers must be given. */
+internal class PageQuestion(
+    val text: String, val kind: Kind, val initial: String, private val result: JsResult,
+    /** Ends all further messages of this page. Offered when it keeps asking. */
+    val silence: (() -> Unit)?,
+) {
+    enum class Kind { Alert, Confirm, Prompt, Leave }
+    private var open = true
+    fun yes(text: String = "") { if (open) { open = false; (result as? JsPromptResult)?.confirm(text) ?: result.confirm() } }
+    fun no() { if (open) { open = false; result.cancel() } }
+}
 
 /** What a tab needs from the window around it. */
 internal interface TabHost {
@@ -45,9 +59,18 @@ internal interface TabHost {
     fun enterFullScreen(tab: BrowserTab, view: View, callback: WebChromeClient.CustomViewCallback)
     fun exitFullScreen(tab: BrowserTab)
     fun touched(tab: BrowserTab)
+    /** The last finger left the page. */
+    fun released(tab: BrowserTab) {}
     fun scrolled(tab: BrowserTab, y: Int, before: Int)
     /** A link was held. False leaves it to the page. */
     fun held(tab: BrowserTab, link: String): Boolean = false
+    /** The page's process died. */
+    fun lost(tab: BrowserTab)
+    /** The page asks for files to upload. False when nothing can be chosen here. */
+    fun chooseFiles(tab: BrowserTab, params: WebChromeClient.FileChooserParams, done: (Array<Uri>?) -> Unit): Boolean = false
+    /** The page shows a message, asks a question or for a text. False leaves it to Android. */
+    fun asks(tab: BrowserTab, question: PageQuestion): Boolean = false
+    fun icon(tab: BrowserTab, picture: Bitmap) {}
 }
 
 /** One page with its WebView, the media found on it and its request details. Lives as long as the tab. */
@@ -64,6 +87,9 @@ internal class BrowserTab(context: Context, val privateTab: Boolean, profile: St
     var deferredPage: String? = null
     var desktop = false
         private set
+    /** The playback speed the page accepted. A new page starts at the normal one. */
+    var speed: String? = null
+        private set
     var home = true
     var returnFromHome = false
     var error: String? = null
@@ -74,6 +100,12 @@ internal class BrowserTab(context: Context, val privateTab: Boolean, profile: St
     var opener: BrowserTab? = null
     private var upgraded: String? = null
     private var pageUrl: String? = null
+    /** The address the page itself was asked from last. */
+    @Volatile private var asked: String? = null
+    private var refused = 0
+    private var questionsOf = 0
+    /** How often this page asked something; negative when the user wants no more. */
+    private var questions = 0
     /** Where the last full load ended, after redirects. */
     private var landedUrl: String? = null
     private val seenAt = mutableMapOf<String, Long>()
@@ -126,6 +158,7 @@ internal class BrowserTab(context: Context, val privateTab: Boolean, profile: St
         web.importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
         web.setOnScrollChangeListener { _, _, y, _, old -> if (host.isCurrent(this) && !home) host.scrolled(this, y, old) }
         web.setOnTouchListener { _, event ->
+            if (event.actionMasked == MotionEvent.ACTION_UP || event.actionMasked == MotionEvent.ACTION_CANCEL) host.released(this)
             if (event.actionMasked == MotionEvent.ACTION_DOWN) {
                 host.touched(this)
                 x = event.x
@@ -148,6 +181,14 @@ internal class BrowserTab(context: Context, val privateTab: Boolean, profile: St
                 true
             } else if (overVideo && hit.type == WebView.HitTestResult.UNKNOWN_TYPE) {
                 scan(true, true)
+                true
+            } else if (hit.type == WebView.HitTestResult.SRC_IMAGE_ANCHOR_TYPE) {
+                // For a picture inside a link the result names the picture; the link comes later.
+                val id = generation
+                web.requestFocusNodeHref(android.os.Handler(android.os.Looper.getMainLooper()) { m ->
+                    m.data.getString("url")?.let { if (id == generation && host.isShown(this)) host.held(this, it) }
+                    true
+                }.obtainMessage())
                 true
             } else link != null && host.held(this, link)
         }
@@ -183,6 +224,42 @@ internal class BrowserTab(context: Context, val privateTab: Boolean, profile: St
             if (host.isShown(this@BrowserTab)) host.enterFullScreen(this@BrowserTab, view, callback)
             else callback.onCustomViewHidden()
         }
+        override fun onReceivedIcon(view: WebView, icon: Bitmap?) {
+            if (icon != null && !privateTab && host.isOpen(this@BrowserTab)) host.icon(this@BrowserTab, icon)
+        }
+
+        override fun onShowFileChooser(view: WebView, done: ValueCallback<Array<Uri>>, params: FileChooserParams) =
+            host.isShown(this@BrowserTab) && host.chooseFiles(this@BrowserTab, params) { done.onReceiveValue(it) }
+
+        override fun onPermissionRequest(request: PermissionRequest) {
+            request.deny()
+            val wants = request.resources.mapNotNull {
+                when (it) {
+                    PermissionRequest.RESOURCE_VIDEO_CAPTURE -> "the camera"
+                    PermissionRequest.RESOURCE_AUDIO_CAPTURE -> "the microphone"
+                    else -> null
+                }
+            }
+            if (wants.isNotEmpty()) refuse(request.origin?.host, wants.joinToString(" and "))
+        }
+        override fun onGeolocationPermissionsShowPrompt(origin: String, callback: GeolocationPermissions.Callback) {
+            callback.invoke(origin, false, false)
+            refuse(Uri.parse(origin).host, "your location")
+        }
+
+        private fun ask(text: String?, kind: PageQuestion.Kind, result: JsResult, initial: String? = null): Boolean {
+            if (questionsOf != generation) { questionsOf = generation; questions = 0 }
+            if (!host.isShown(this@BrowserTab) || questions < 0) { result.cancel(); return true }
+            val id = generation
+            val silence = if (++questions > 2) ({ if (id == generation) questions = -1 }) else null
+            return host.asks(this@BrowserTab, PageQuestion(text.orEmpty().take(2000), kind, initial.orEmpty(), result, silence))
+        }
+        override fun onJsAlert(view: WebView, url: String?, text: String?, result: JsResult) = ask(text, PageQuestion.Kind.Alert, result)
+        override fun onJsConfirm(view: WebView, url: String?, text: String?, result: JsResult) = ask(text, PageQuestion.Kind.Confirm, result)
+        override fun onJsPrompt(view: WebView, url: String?, text: String?, initial: String?, result: JsPromptResult) =
+            ask(text, PageQuestion.Kind.Prompt, result, initial)
+        override fun onJsBeforeUnload(view: WebView, url: String?, text: String?, result: JsResult) =
+            ask("What you entered on this page may be lost.", PageQuestion.Kind.Leave, result)
         override fun onHideCustomView() = host.exitFullScreen(this@BrowserTab)
     }
 
@@ -218,6 +295,7 @@ internal class BrowserTab(context: Context, val privateTab: Boolean, profile: St
         override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
             val id = generation
             val raw = request.url.toString()
+            if (request.isForMainFrame) asked = raw
             if (BrowserSource.page(raw) == null) {
                 return WebResourceResponse("text/plain", "utf-8", ByteArrayInputStream(byteArrayOf()))
             }
@@ -250,12 +328,15 @@ internal class BrowserTab(context: Context, val privateTab: Boolean, profile: St
         override fun onReceivedError(view: WebView, request: WebResourceRequest, err: WebResourceError) {
             if (request.isForMainFrame) resetPage("Could not load page.", unreachable = true)
         }
+        override fun onReceivedSslError(view: WebView, handler: SslErrorHandler, err: SslError) {
+            handler.cancel()
+            if (err.url == asked) resetPage("This site's security certificate is not valid, so the page was not opened.", unreachable = true)
+        }
         override fun onReceivedHttpError(view: WebView, request: WebResourceRequest, response: WebResourceResponse) {
             if (request.isForMainFrame) resetPage("Page unavailable (HTTP ${response.statusCode}).")
         }
         override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
-            host.message("Page closed. Try opening it again.")
-            host.close(this@BrowserTab)
+            host.lost(this@BrowserTab)
             return true
         }
     }
@@ -266,6 +347,7 @@ internal class BrowserTab(context: Context, val privateTab: Boolean, profile: St
         seenAt.clear()
         playlists.clear()
         error = problem
+        speed = null
         loadFailed = unreachable
         host.replaced(this)
     }
@@ -280,6 +362,13 @@ internal class BrowserTab(context: Context, val privateTab: Boolean, profile: St
         val old = sources.keys.filter { (seenAt[it] ?: 0L) < limit }
         old.forEach { sources.remove(it); playlists.remove(it); seenAt.remove(it) }
         host.changed(this)
+    }
+
+    /** Says once per page that a request was refused. */
+    private fun refuse(site: String?, what: String) {
+        if (!host.isShown(this) || refused == generation) return
+        refused = generation
+        host.message("${site ?: "This site"} asked for $what. Straw does not share it.")
     }
 
     fun pause() {
@@ -331,7 +420,10 @@ internal class BrowserTab(context: Context, val privateTab: Boolean, profile: St
           v.playbackRate = ${rate.toDouble()};
           return true;
         })()
-    """) { done(it == "true") }
+    """) {
+        if (it == "true") speed = rate
+        done(it == "true")
+    }
 
     private fun add(id: Int, source: BrowserSource) {
         if (!host.isOpen(this) || error != null || generation != id || sources.size >= 32) return

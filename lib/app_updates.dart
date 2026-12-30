@@ -332,48 +332,48 @@ class UpdatePanel extends StatelessWidget {
     final u = updates;
     final offer = u.offer.value;
     if (offer == null && !settings) return const SizedBox.shrink();
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              offer == null
-                  ? 'Straw ${u.installed.value}'
-                  : 'Straw ${offer.version} available',
-              style: Theme.of(context).textTheme.titleMedium,
+    final content = Padding(
+      padding: const EdgeInsets.all(16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            offer == null
+                ? 'Straw ${u.installed.value}'
+                : 'Straw ${offer.version} available',
+            style: Theme.of(context).textTheme.titleMedium,
+          ),
+          if (offer != null && offer.releaseNotes.isNotEmpty)
+            ExpansionTile(
+              title: const Text("What's new"),
+              children: [Text(offer.releaseNotes)],
             ),
-            if (offer != null && offer.releaseNotes.isNotEmpty)
-              ExpansionTile(
-                title: const Text("What's new"),
-                children: [Text(offer.releaseNotes)],
-              ),
-            if (u.message.isNotEmpty) Text(u.message.value),
-            if (u.busy.value)
-              const LinearProgressIndicator()
-            else
-              Wrap(
-                children: [
-                  if (offer != null) ...[
-                    FilledButton(
-                      onPressed: () => u.install(context),
-                      child: Text(
-                        offer.apkUrl == null ? 'Open release page' : 'Update',
-                      ),
+          if (u.message.isNotEmpty) Text(u.message.value),
+          if (u.busy.value)
+            const LinearProgressIndicator()
+          else
+            Wrap(
+              children: [
+                if (offer != null) ...[
+                  FilledButton(
+                    onPressed: () => u.install(context),
+                    child: Text(
+                      offer.apkUrl == null ? 'Open release page' : 'Update',
                     ),
-                    TextButton(onPressed: u.later, child: const Text('Later')),
-                  ],
-                  if (settings)
-                    TextButton(
-                      onPressed: () => u.check(manual: true),
-                      child: const Text('Check now'),
-                    ),
+                  ),
+                  TextButton(onPressed: u.later, child: const Text('Later')),
                 ],
-              ),
-          ],
-        ),
+                if (settings)
+                  TextButton(
+                    onPressed: () => u.check(manual: true),
+                    child: const Text('Check now'),
+                  ),
+              ],
+            ),
+        ],
       ),
     );
+    // In Settings it is part of a group.
+    return settings ? content : Card(child: content);
   });
 }

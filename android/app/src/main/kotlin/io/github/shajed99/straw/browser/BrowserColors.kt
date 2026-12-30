@@ -7,7 +7,7 @@ import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.RippleDrawable
 import io.github.shajed99.straw.R
 
-/** Straw's Material 3 colours for the browser window and its sheets, from res/values/browser_theme.xml. */
+/** Straw's colours for the browser window and its sheets, from res/values/browser_theme.xml. */
 internal class BrowserColors(private val context: Context, val dark: Boolean) {
     private fun pick(light: Int, night: Int) = context.getColor(if (dark) night else light)
 
@@ -20,10 +20,22 @@ internal class BrowserColors(private val context: Context, val dark: Boolean) {
     val muted = pick(R.color.straw_light_on_surface_variant, R.color.straw_dark_on_surface_variant)
     val accent = pick(R.color.straw_light_primary, R.color.straw_dark_primary)
     val onAccent = pick(R.color.straw_light_on_primary, R.color.straw_dark_on_primary)
+    val link = pick(R.color.straw_light_secondary, R.color.straw_dark_secondary)
+    val progress = pick(R.color.straw_light_tertiary, R.color.straw_dark_tertiary)
+    val outline = pick(R.color.straw_light_outline, R.color.straw_dark_outline)
     val chosen = pick(R.color.straw_light_secondary_container, R.color.straw_dark_secondary_container)
     val onChosen = pick(R.color.straw_light_on_secondary_container, R.color.straw_dark_on_secondary_container)
     val error = pick(R.color.straw_light_error, R.color.straw_dark_error)
     val secret = pick(R.color.straw_light_tertiary_container, R.color.straw_dark_tertiary_container)
+
+    val privatePage = context.getColor(R.color.straw_private_page)
+    val privateBar = context.getColor(R.color.straw_private_bar)
+    val privateRaised = context.getColor(R.color.straw_private_raised)
+    val privateText = context.getColor(R.color.straw_private_text)
+    val privateMuted = context.getColor(R.color.straw_private_muted)
+    val privateAccent = context.getColor(R.color.straw_private_accent)
+    val privateOnAccent = context.getColor(R.color.straw_private_on_accent)
+    val privateError = context.getColor(R.color.straw_private_error)
 
     /** Touch feedback inside a rounded shape; null for a circle around an icon. */
     fun ripple(corner: Int?, tint: Int = text): RippleDrawable {

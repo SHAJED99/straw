@@ -36,11 +36,11 @@ Last updated: 2026-12-30
   - [x] Step 1: 23 behaviour tests, the fixed site list and the numbers before the redesign in [BROWSER-QA.md](BROWSER-QA.md).
   - [x] Step 2: move tabs, storage and the download logic out of the window.
   - [ ] Codex checks the fixes made after its review of step 2 (its usage limit was reached).
-  - [ ] Step 3: new colours, Compose window, bottom bar.
-  - [ ] Step 4: Home, private Home, address typing, page error.
-  - [ ] Step 5: download sheet, full screen, long press.
-  - [ ] Step 6: tabs, menu, find, history, bookmarks.
-  - [ ] Step 7: restyle the Flutter screens.
+  - [x] Build steps 3 to 6: new colours, Compose window and bottom bar, Home, address typing, page error, download sheet, full screen, long press, tabs with Undo, menu, find, history, bookmarks. Debug builds use the new browser.
+  - [x] Build step 7: Downloads, Completed and Settings have the same flat groups, colours and letters.
+  - [ ] Codex reviews the new browser and the restyled screens.
+  - [ ] Private tabs of the new browser on the Redmi. The emulator's WebView is too old for them.
+  - [ ] The fixed site list, the start within 2 seconds and the release size with the new browser.
   - [ ] Step 8: landscape, tablet, large text, TalkBack, all Android versions; remove the old browser.
 - [ ] Next download fixes: update the engine by itself, and tell the user when pieces of a stream are missing.
 - [ ] Install this build on the Redmi and repeat a few downloads there.
@@ -199,6 +199,7 @@ Legend: `[x]` done · `[ ]` outstanding · *(Should)* may slip to v1.1
 
 | Date | What changed |
 | --- | --- |
+| 2026-12-30 | Browser redesign steps 3 to 7. The browser's screens are new and use the logo's colours; Downloads, Completed and Settings match them. New: Undo after closing a tab, a menu on links, file uploads, questions of a page under its site's name, site icons, a progress card on Home, and "Already downloaded" inside the sheet. A crash of one page no longer closes the other normal tabs. 69 Flutter and 189 JVM tests pass, and on the Android 15 emulator 30 tests of the new browser and 23 of the old one. Not yet reviewed by Codex. SDD 0.20. |
 | 2026-12-30 | Browser redesign steps 1 and 2. The tabs, storage and save-sheet logic are separate parts with their own tests; the browser looks the same. The Codex review found two new faults, a sheet that could reopen while closing and a hidden browser that could load a page, and older ones, all fixed: a sheet that stayed after its tab closed itself, a probe answer for the previous video, and private lookups that relied on the open tab. 66 Flutter and 180 JVM tests pass. On the Android 15 emulator 84 device tests pass and 1 is skipped. SDD 0.19. |
 | 2026-12-30 | Planned a new browser in [BROWSER-DESIGN.md](BROWSER-DESIGN.md) with pictures in Stitch. The review also found faults in today's app, now fixed: lookups were written to disk before the user confirmed, also from private tabs, and a failed download could continue with parts of another video. 66 Flutter, 163 JVM and 56 device tests passed; one device test needs a newer WebView than the emulator has. SDD 0.18. |
 | 2026-12-30 | Page lookup in the browser and downloads tested on 156 websites: 115 saved, 8 still transferring long programmes, 9 rightly refused, 24 not possible. Fixed a queue that stalled after Straw was closed, podcasts, redirected pages, surround sound, and sites that refuse their plain files. 65 Flutter, 154 JVM and 57 device tests passed. |

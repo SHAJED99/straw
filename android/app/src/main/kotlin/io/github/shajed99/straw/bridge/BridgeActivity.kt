@@ -1,6 +1,9 @@
 package io.github.shajed99.straw.bridge
 
 import io.github.shajed99.straw.browser.BrowserSource
+import io.github.shajed99.straw.browser.Browser
+import io.github.shajed99.straw.browser.BrowserWindow
+import io.github.shajed99.straw.browser.Running
 import io.github.shajed99.straw.browser.StrawBrowser
 import io.github.shajed99.straw.browser.blockCapture
 import io.flutter.plugin.common.MethodChannel
@@ -17,8 +20,9 @@ import io.flutter.embedding.engine.dart.DartExecutor
 
 abstract class BridgeActivity : FlutterActivity() {
     private var activeDownloads = 0
+    private var running: Running? = null
     private var browser: MethodChannel? = null
-    private var viewer: StrawBrowser? = null
+    private var viewer: Browser? = null
     /** Straw's Theme setting: light, dark or system. */
     private var theme = "system"
     private var themeSent = false
@@ -42,6 +46,24 @@ abstract class BridgeActivity : FlutterActivity() {
     internal fun selectedPlaylist() = viewer?.selectedRequest
     /** The page the user is on, or chose a video from, is in a private tab. */
     internal fun inPrivateTab() = viewer?.inPrivateTab == true
+    private var filesPicked: ((Int, Intent?) -> Unit)? = null
+    /** For a page that wants to upload something. */
+    private fun pickFiles(intent: Intent, done: (Int, Intent?) -> Unit): Boolean {
+        filesPicked?.invoke(RESULT_CANCELED, null)
+        filesPicked = done
+        return try {
+            startActivityForResult(intent, FILES)
+            true
+        } catch (_: android.content.ActivityNotFoundException) {
+            filesPicked = null
+            false
+        }
+    }
+    private fun createBrowser(channel: MethodChannel?): Browser {
+        val folder = { callback: (Result<FolderPick?>) -> Unit -> requireNotNull(api).pickFolder(callback) }
+        return if (oldBrowser) StrawBrowser(this, ::dark, { showPrivate }, channel, folder)
+            else BrowserWindow(this, ::dark, { showPrivate }, channel, folder, ::pickFiles)
+    }
     private var diagnostics: io.flutter.plugin.common.MethodChannel? = null
     private var api: StrawApiImpl? = null
     open val share = false
@@ -89,8 +111,9 @@ abstract class BridgeActivity : FlutterActivity() {
                 val page = call.arguments as? String
                 when {
                     call.method == "count" -> {
-                        activeDownloads = call.arguments as Int
-                        viewer?.showCount(activeDownloads)
+                        activeDownloads = call.argument<Int>("count") ?: 0
+                        running = call.argument<String>("title")?.let { Running(it, call.argument<String>("detail").orEmpty(), call.argument<Int>("percent")) }
+                        viewer?.showCount(activeDownloads, running)
                         result.success(null)
                     }
                     call.method == "settings" -> {
@@ -109,14 +132,12 @@ abstract class BridgeActivity : FlutterActivity() {
                     call.method !in listOf("open", "home") -> result.notImplemented()
                     call.method == "open" && BrowserSource.page(page) == null ->
                         result.error("invalid", "Use a public HTTPS page.", null)
-                    viewer?.isShowing == true -> result.error("busy", "Browser already open.", null)
+                    viewer?.isShowing() == true -> result.error("busy", "Browser already open.", null)
                     else -> try {
-                        val dialog = viewer ?: StrawBrowser(this@BridgeActivity, ::dark, { showPrivate }, if (share) null else this) { callback ->
-                            requireNotNull(api).pickFolder(callback)
-                        }.also { viewer = it }
+                        val dialog = viewer ?: createBrowser(if (share) null else this).also { viewer = it }
                         // Left over from a private video that could not be added.
                         if (!share) window.blockCapture(false)
-                        dialog.showCount(activeDownloads)
+                        dialog.showCount(activeDownloads, running)
                         dialog.open(if (call.method == "open") page else null) { result.success(it) }
                         if (call.method == "home" && call.arguments == true) dialog.route("browser")
                     } catch (_: Exception) {
@@ -164,7 +185,7 @@ abstract class BridgeActivity : FlutterActivity() {
         receive(intent)
         val dialog = viewer
         val route = launchUri
-        if (dialog != null && dialog.isShowing && route != null) {
+        if (dialog != null && dialog.isShowing() && route != null) {
             launchUri = null
             dialog.route(route)
             return
@@ -181,13 +202,20 @@ abstract class BridgeActivity : FlutterActivity() {
     @Deprecated("Used by FlutterActivity")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         if (requestCode == FOLDER) api?.folderResult(if (resultCode == RESULT_OK) data?.data else null)
+        else if (requestCode == FILES) filesPicked.also { filesPicked = null }?.invoke(resultCode, data)
         else super.onActivityResult(requestCode, resultCode, data)
     }
 
     companion object {
+        /** Debug builds show the new browser: `adb shell setprop debug.straw.browser old` brings the old one back. */
+        private val oldBrowser by lazy {
+            !io.github.shajed99.straw.BuildConfig.DEBUG ||
+                Runtime.getRuntime().exec(arrayOf("getprop", "debug.straw.browser")).inputStream.bufferedReader().readText().trim() == "old"
+        }
         private var engines: FlutterEngineGroup? = null
         const val PERMISSION = 5401
         const val FOLDER = 5402
+        const val FILES = 5403
     }
 }
 

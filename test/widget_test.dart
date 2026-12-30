@@ -53,6 +53,7 @@ class FakeApi extends StrawHostApi {
 
   List<TaskSnapshot> shown = [];
   bool duplicate = false;
+  bool lostFolder = false;
   int? active;
   String version = '1', newest = '1';
   final retried = <int>[];
@@ -99,6 +100,9 @@ class FakeApi extends StrawHostApi {
   @override
   Future<List<int>> enqueue(List<EnqueueRequest> requests) async {
     if (duplicate) throw PlatformException(code: 'ALREADY_QUEUED');
+    if (lostFolder) {
+      throw PlatformException(code: 'FOLDER', message: 'Choose it again.');
+    }
     queued.addAll(requests);
     return [1];
   }
@@ -209,6 +213,163 @@ void main() {
       await tester.pumpAndSettle();
     },
   );
+  testWidgets('the new browser sheet adds a download without closing', (
+    tester,
+  ) async {
+    const channel = DownloadController.browserChannel;
+    final messenger = tester.binding.defaultBinaryMessenger;
+    final api = FakeApi();
+    final c = Get.put(
+      DownloadController(
+        api,
+        AppDatabase(NativeDatabase.memory()),
+        const Stream.empty(),
+      ),
+    );
+    const url = 'https://example.org/story';
+    Future<Object?> send(String method, [Object? args]) async {
+      Object? reply;
+      await messenger.handlePlatformMessage(
+        channel.name,
+        channel.codec.encodeMethodCall(MethodCall(method, args)),
+        (data) => reply = channel.codec.decodeEnvelope(data!),
+      );
+      return reply;
+    }
+
+    Map confirm({bool again = false, String? folder}) => {
+      'url': url,
+      'choice': 0,
+      'name': 'Mine',
+      'folder': folder,
+      'selected': <String>['en'],
+      'again': again,
+    };
+    var opens = 0;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      if (call.method != 'home' || ++opens > 1) return null;
+      final reply = await send('lookup', {'url': url}) as Map;
+      final rows = reply['rows'] as List;
+      expect(rows.length, (reply['labels'] as List).length);
+      expect((rows.first as Map)['name'], '720p');
+      expect(reply['video'], 0);
+
+      api.duplicate = true;
+      expect(await send('confirm', confirm()), {'status': 'queued'});
+      api
+        ..duplicate = false
+        ..lostFolder = true;
+      expect(await send('confirm', confirm(folder: 'content://gone')), {
+        'status': 'folder',
+        'error': 'Choose it again.',
+      });
+      api.lostFolder = false;
+      expect(
+        (await send('confirm', {...confirm(), 'url': 'https://other.org/'})
+            as Map)['status'],
+        'failed',
+      );
+      expect(api.queued, isEmpty);
+      expect(c.info.value, isNotNull, reason: 'the sheet can try again');
+
+      expect(await send('confirm', confirm()), {'status': 'added'});
+      expect(c.info.value, isNull);
+      expect(c.browsing.value, isTrue);
+      final task = api.queued.single;
+      expect(task.outputName, 'Mine');
+      expect(task.subtitleLangs, ['en']);
+      expect(task.outputTreeUri, standardFolder);
+      expect(
+        (await send('confirm', confirm()) as Map)['status'],
+        'failed',
+        reason: 'one confirmation, one task',
+      );
+      return null;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    await tester.pumpWidget(const StrawApp());
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('I agree'));
+    await tester.pumpAndSettle();
+    expect(api.queued, hasLength(1));
+    expect(c.error.value, isEmpty);
+    await tester.pumpWidget(const SizedBox());
+    Get.delete<DownloadController>();
+    await tester.pumpAndSettle();
+  });
+  test('the start page names the download that is furthest on', () {
+    TaskSnapshot task(String title, TaskStatus status, {int? speed}) =>
+        TaskSnapshot(
+          id: 1,
+          sourceUrl: 'https://example.org/$title',
+          normalisedUrl: 'https://example.org/$title',
+          title: title,
+          choice: FormatChoice(kind: MediaKind.video),
+          status: status,
+          percent: speed == null ? null : 42.4,
+          speedBps: speed,
+          etaSec: speed == null ? null : 75,
+          downloadedBytes: 0,
+          createdAtMs: 0,
+        );
+    expect(runningSummary([task('a', TaskStatus.failed)]), {'count': 0});
+    expect(
+      runningSummary([
+        task('a', TaskStatus.queued),
+        task('b', TaskStatus.downloading, speed: 3250586),
+        task('c', TaskStatus.paused),
+      ]),
+      {
+        'count': 2,
+        'title': 'b',
+        'percent': 42,
+        'detail': 'Downloading · 42% · 3.1 MB/s · 1m 15s left',
+      },
+    );
+  });
+  test('the quality from Settings is preselected', () {
+    VideoOption v(int height) => VideoOption(
+      height: height,
+      codecLabel: 'H.264',
+      container: 'MP4',
+      needsProcessing: false,
+      mayNotPlayOnOldPhones: false,
+    );
+    MediaInfo media(List<int> heights) => MediaInfo(
+      kind: InfoKind.single,
+      sourceUrl: 'https://example.org/v',
+      id: 'id',
+      extractorKey: 'Generic',
+      title: 'Clip',
+      isLive: false,
+      hasDrm: false,
+      videoOptions: heights.map(v).toList(),
+      audioOptions: [
+        AudioOption(format: AudioFormat.m4a, needsConversion: false),
+        AudioOption(format: AudioFormat.mp3, needsConversion: true),
+      ],
+      subtitles: [],
+      entries: [],
+      hasMoreEntries: false,
+      isChannel: false,
+    );
+    int? video(List<int> heights, int? limit) => preferredRows(
+      media(heights),
+      AppSettings(defaultMaxHeight: limit),
+    ).video;
+    expect(video([2160, 1080, 720], 1080), 1);
+    expect(video([2160, 1440, 720], 1080), 2);
+    expect(video([2160, 1440], 1080), 1, reason: 'the lowest offered');
+    expect(video([1080, 720], null), 0);
+    expect(video([], 1080), isNull);
+    expect(
+      preferredRows(
+        media([720]),
+        const AppSettings(defaultAudioFormat: AudioFormat.mp3),
+      ).audio,
+      2,
+    );
+  });
   testWidgets('browser sheet gets a list, or the reason nothing can be saved', (
     tester,
   ) async {

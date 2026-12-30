@@ -121,46 +121,56 @@ class LibraryView extends GetView<DownloadController> {
       }
 
       return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          TextFormField(
-            initialValue: c.query.value,
-            onChanged: (v) => c.query.value = v,
-            decoration: const InputDecoration(
-              labelText: 'Search library',
-              prefixIcon: Icon(Icons.search),
+          if (c.files.isNotEmpty) ...[
+            TextFormField(
+              initialValue: c.query.value,
+              onChanged: (v) => c.query.value = v,
+              decoration: const InputDecoration(
+                hintText: 'Search library',
+                prefixIcon: Icon(Icons.search),
+              ),
             ),
-          ),
-          Wrap(
-            spacing: 14,
-            children: [
-              DropdownButton<LibraryFilter>(
-                value: c.filter.value,
-                items: [
-                  for (final f in LibraryFilter.values)
-                    DropdownMenuItem(
-                      value: f,
-                      child: Text(f.name.capitalizeFirst!),
+            const SizedBox(height: 8),
+            Wrap(
+              // As wide as the list, so the order stands at its end.
+              alignment: WrapAlignment.spaceBetween,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                Wrap(
+                  spacing: 8,
+                  children: [
+                    for (final f in LibraryFilter.values)
+                      ChoiceChip(
+                        label: Text(f.name.capitalizeFirst!),
+                        selected: c.filter.value == f,
+                        onSelected: (_) => c.filter.value = f,
+                      ),
+                  ],
+                ),
+                Semantics(
+                  label: 'Sort',
+                  child: DropdownButtonHideUnderline(
+                    child: DropdownButton<LibrarySort>(
+                      value: c.sort.value,
+                      items: [
+                        for (final f in LibrarySort.values)
+                          DropdownMenuItem(
+                            value: f,
+                            child: Text(f.name.capitalizeFirst!),
+                          ),
+                      ],
+                      onChanged: (v) {
+                        if (v != null) c.sort.value = v;
+                      },
                     ),
-                ],
-                onChanged: (v) {
-                  if (v != null) c.filter.value = v;
-                },
-              ),
-              DropdownButton<LibrarySort>(
-                value: c.sort.value,
-                items: [
-                  for (final f in LibrarySort.values)
-                    DropdownMenuItem(
-                      value: f,
-                      child: Text(f.name.capitalizeFirst!),
-                    ),
-                ],
-                onChanged: (v) {
-                  if (v != null) c.sort.value = v;
-                },
-              ),
-            ],
-          ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+          ],
           if (selection.isNotEmpty)
             Row(
               children: [
@@ -187,82 +197,142 @@ class LibraryView extends GetView<DownloadController> {
                 ),
               ],
             ),
-          if (files.isEmpty)
-            const EmptyState(
+          if (c.files.isEmpty)
+            EmptyState(
               Icons.video_library_outlined,
+              'No completed downloads',
+              'Finished downloads appear here.',
+              action: c.browsing.value || c.busy.value
+                  ? null
+                  : ('Open browser', () => c.openBrowser(home: true)),
+            )
+          else if (files.isEmpty)
+            const EmptyState(
+              Icons.search_off,
               'No matching files',
-              'Completed downloads appear here.',
-            ),
-          for (final f in files)
-            ListTile(
-              contentPadding: EdgeInsets.zero,
-              selected: c.chosen.contains(f.id),
-              leading: selection.isNotEmpty
-                  ? Checkbox(
-                      value: c.chosen.contains(f.id),
-                      onChanged: (_) => toggle(f),
-                    )
-                  : f.thumbnailPath != null
-                  ? Image.file(
-                      File(f.thumbnailPath!),
-                      width: 58,
-                      height: 46,
-                      fit: BoxFit.cover,
-                      errorBuilder: (_, _, _) =>
-                          const Icon(Icons.movie_outlined),
-                    )
-                  : Icon(
-                      f.kind == MediaKind.video
-                          ? Icons.movie_outlined
-                          : Icons.music_note,
-                    ),
-              title: Text(
-                fileLabel(f.displayName),
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
-              ),
-              subtitle: Text('${f.formatLabel}${size(f.sizeBytes)}'),
-              onLongPress: () => toggle(f),
-              onTap: () {
-                if (selection.isNotEmpty) {
-                  toggle(f);
-                  return;
-                }
-                Navigator.push(
-                  context,
-                  MaterialPageRoute<void>(
-                    builder: (_) => PlayerScreen(f, c.api, c.db),
+              'Try another name or choose All.',
+            )
+          else
+            Section(null, [
+              for (final f in files)
+                ListTile(
+                  contentPadding: const EdgeInsets.only(left: 12),
+                  selectedTileColor: Theme.of(
+                    context,
+                  ).colorScheme.secondaryContainer,
+                  selected: c.chosen.contains(f.id),
+                  leading: selection.isNotEmpty
+                      ? Checkbox(
+                          value: c.chosen.contains(f.id),
+                          onChanged: (_) => toggle(f),
+                        )
+                      : _Cover(f),
+                  title: Text(
+                    fileLabel(f.displayName),
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
                   ),
-                );
-              },
-              trailing: PopupMenuButton<String>(
-                itemBuilder: (_) => const [
-                  PopupMenuItem(value: 'info', child: Text('File info')),
-                  PopupMenuItem(value: 'external', child: Text('Open with…')),
-                  PopupMenuItem(value: 'share', child: Text('Share')),
-                  PopupMenuItem(value: 'select', child: Text('Select')),
-                  PopupMenuItem(value: 'delete', child: Text('Delete file')),
-                ],
-                onSelected: (v) {
-                  switch (v) {
-                    case 'info':
-                      detail(context, f);
-                    case 'external':
-                      c.guard(() => c.api.openFile(f.contentUri, f.mimeType));
-                    case 'share':
-                      c.guard(
-                        () => c.api.shareFiles([f.contentUri], f.mimeType),
-                      );
-                    case 'select':
+                  subtitle: Text('${f.formatLabel}${size(f.sizeBytes)}'),
+                  onLongPress: () => toggle(f),
+                  onTap: () {
+                    if (selection.isNotEmpty) {
                       toggle(f);
-                    case 'delete':
-                      remove(context, [f]);
-                  }
-                },
-              ),
-            ),
+                      return;
+                    }
+                    Navigator.push(
+                      context,
+                      MaterialPageRoute<void>(
+                        builder: (_) => PlayerScreen(f, c.api, c.db),
+                      ),
+                    );
+                  },
+                  trailing: PopupMenuButton<String>(
+                    itemBuilder: (_) => const [
+                      PopupMenuItem(value: 'info', child: Text('File info')),
+                      PopupMenuItem(
+                        value: 'external',
+                        child: Text('Open with…'),
+                      ),
+                      PopupMenuItem(value: 'share', child: Text('Share')),
+                      PopupMenuItem(value: 'select', child: Text('Select')),
+                      PopupMenuItem(
+                        value: 'delete',
+                        child: Text('Delete file'),
+                      ),
+                    ],
+                    onSelected: (v) {
+                      switch (v) {
+                        case 'info':
+                          detail(context, f);
+                        case 'external':
+                          c.guard(
+                            () => c.api.openFile(f.contentUri, f.mimeType),
+                          );
+                        case 'share':
+                          c.guard(
+                            () => c.api.shareFiles([f.contentUri], f.mimeType),
+                          );
+                        case 'select':
+                          toggle(f);
+                        case 'delete':
+                          remove(context, [f]);
+                      }
+                    },
+                  ),
+                ),
+            ]),
         ],
       );
     });
+  }
+}
+
+/// The file's picture with a play mark: a tap on the row plays it.
+class _Cover extends StatelessWidget {
+  const _Cover(this.file);
+  final SavedFileRow file;
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    final plain = Icon(
+      file.kind == MediaKind.video
+          ? Icons.play_arrow_rounded
+          : Icons.music_note,
+      color: colors.onSecondaryContainer,
+    );
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(10),
+      child: Container(
+        width: 72,
+        height: 48,
+        color: colors.secondaryContainer,
+        child: file.thumbnailPath == null
+            ? plain
+            : Stack(
+                fit: StackFit.expand,
+                children: [
+                  Image.file(
+                    File(file.thumbnailPath!),
+                    fit: BoxFit.cover,
+                    cacheWidth: 216,
+                    errorBuilder: (_, _, _) => plain,
+                  ),
+                  const Center(
+                    child: DecoratedBox(
+                      decoration: BoxDecoration(
+                        color: Color(0x99000000),
+                        shape: BoxShape.circle,
+                      ),
+                      child: Icon(
+                        Icons.play_arrow_rounded,
+                        color: Colors.white,
+                        size: 22,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+      ),
+    );
   }
 }

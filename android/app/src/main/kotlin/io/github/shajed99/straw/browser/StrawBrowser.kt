@@ -28,7 +28,7 @@ internal class StrawBrowser(private val owner: Activity,
     private val channel: io.flutter.plugin.common.MethodChannel? = null,
     private val folderPicker: ((Result<io.github.shajed99.straw.bridge.FolderPick?>) -> Unit) -> Unit = { it(Result.success(null)) },
 ) :
-    Dialog(owner, BrowserColors.window(dark())), TabHost {
+    Dialog(owner, BrowserColors.window(dark())), TabHost, Browser {
     private var palette = BrowserColors(owner, dark())
     private val ink get() = palette.page
     private val surface get() = palette.surface
@@ -39,7 +39,7 @@ internal class StrawBrowser(private val owner: Activity,
         BrowserSession(context, store, this, channel != null, ::message, ::display) { exitFull(); if (!it.home) activeDialog?.dismiss() }
     }
     private val tabs get() = session.tabs
-    val current get() = session.current
+    override val current get() = session.current
     private var complete: ((Any?) -> Unit)? = null
     private var activeDialog: Dialog? = null
     private var fullscreen: WebChromeClient.CustomViewCallback? = null
@@ -117,7 +117,7 @@ internal class StrawBrowser(private val owner: Activity,
         visibility = View.GONE
     }
     private val menuButton = icon("menu", "Menu") { menu() }
-    fun showCount(count: Int) {
+    override fun showCount(count: Int, first: Running?) {
         badge.visibility = if (count > 0) View.VISIBLE else View.GONE
         badge.text = if (count > 99) "99+" else count.toString()
         menuButton.contentDescription = if (count > 0) "Menu, $count active downloads" else "Menu"
@@ -171,7 +171,7 @@ internal class StrawBrowser(private val owner: Activity,
     }
 
     /** Follows a new theme without reloading a page. An open sheet keeps its colours until it closes. */
-    fun restyle() {
+    override fun restyle() {
         val night = dark()
         if (night == palette.dark) return
         palette = BrowserColors(owner, night)
@@ -198,7 +198,7 @@ internal class StrawBrowser(private val owner: Activity,
         refresh()
     }
     /** Applies the capture rule to the shown tab, also after the setting changes. */
-    fun protect() {
+    override fun protect() {
         val secret = current?.privateTab == true
         window?.blockCapture(secret && !showPrivate())
         // Android saves a picture for the recent apps list. Private pages never belong there.
@@ -273,10 +273,10 @@ internal class StrawBrowser(private val owner: Activity,
         session
     }
 
-    var selectedRequest: PlaylistRequest? = null
+    override var selectedRequest: PlaylistRequest? = null
         private set
 
-    fun open(page: String?, result: (Any?) -> Unit) {
+    override fun open(page: String?, result: (Any?) -> Unit) {
         selectedRequest = null
         show()
         window?.setLayout(-1, -1)
@@ -285,7 +285,7 @@ internal class StrawBrowser(private val owner: Activity,
         resumePage()
     }
 
-    fun route(destination: String) {
+    override fun route(destination: String) {
         when {
             destination == "browser" -> {
                 activeDialog?.dismiss()
@@ -311,16 +311,16 @@ internal class StrawBrowser(private val owner: Activity,
     }
 
     /** Once the browser is left, the tab it was left from counts: that tab may close meanwhile. */
-    val inPrivateTab get() = if (isShowing) current?.privateTab == true else leftPrivate
+    override val inPrivateTab get() = if (isShowing) current?.privateTab == true else leftPrivate
     private var leftPrivate = false
 
-    fun pausePage() {
+    override fun pausePage() {
         current?.pause()
     }
-    fun resumePage() {
+    override fun resumePage() {
         session.resume()
     }
-    fun dispose() {
+    override fun dispose() {
         leave(null)
         stage.removeAllViews()
         session.dispose()
@@ -852,6 +852,10 @@ internal class StrawBrowser(private val owner: Activity,
     }
     override fun visited(tab: BrowserTab, url: String) = session.visited(tab, url)
     override fun close(tab: BrowserTab) = session.close(tab)
+    override fun lost(tab: BrowserTab) {
+        if (current === tab) message("Page closed. Try opening it again.")
+        session.lost(tab)
+    }
     override fun popup(from: BrowserTab): BrowserTab? {
         if (current !== from || !isShowing || activeDialog?.isShowing == true || tabs.size >= BrowserSession.MAX_TABS) return null
         return session.add(from.privateTab)?.also { session.select(it, false) }
