@@ -555,6 +555,84 @@ class NewBrowserTest : BrowserBehaviour() {
         assertTrue(main { browser.isShowing() })
     }
 
+    // The words are on the icon; the button around it is the one that can be off.
+    private fun arrows() = find(said("Back")).parent.isEnabled to find(said("Forward")).parent.isEnabled
+    private fun arrowsBecome(back: Boolean, forward: Boolean) = waitFor("Back $back, Forward $forward") { arrows() == back to forward }
+    private fun go(path: String) {
+        main { (browser as BrowserWindow).go(site + path) }
+        waitFor("page $path") { url() == site + path && loaded() }
+    }
+
+    @Test fun theArrowsNeverLeaveTheApp() {
+        open(null)
+        arrowsBecome(back = false, forward = false)
+        go("/one")
+        arrowsBecome(back = true, forward = false)
+        find(said("Back")).click()
+        arrowsBecome(back = false, forward = true)
+        main { repeat(3) { (browser as BrowserWindow).backArrow() } }
+        SystemClock.sleep(500)
+        assertTrue("still in front", activity.hasWindowFocus() || main { (browser as Dialog).window!!.decorView.hasWindowFocus() })
+        find(said("Forward")).click()
+        waitFor("the page again") { url() == "$site/one" }
+        assertEquals("no reload", 1, requests.count { it == "$site/one" })
+    }
+
+    @Test fun homeKeepsThePageBehindIt() {
+        open("/one")
+        go("/two")
+        main { (browser as BrowserWindow).run { home(); home() } }
+        arrowsBecome(back = true, forward = false)
+        find(said("Back")).click()
+        waitFor("second page") { url() == "$site/two" }
+        find(said("Back")).click()
+        waitFor("first page") { url() == "$site/one" }
+        arrowsBecome(back = true, forward = true)
+        find(said("Forward")).click()
+        waitFor("second page again") { url() == "$site/two" }
+        arrowsBecome(back = true, forward = false)
+    }
+
+    @Test fun aNewAddressFromTheStartPageReplacesWhatWasAhead() {
+        open("/one")
+        find(said("Back")).click()
+        arrowsBecome(back = false, forward = true)
+        go("/two")
+        arrowsBecome(back = true, forward = false)
+        SystemClock.sleep(300)
+        find(said("Back")).click()
+        arrowsBecome(back = false, forward = true)
+        find(said("Forward")).click()
+        waitFor("the new page") { url() == "$site/two" }
+        arrowsBecome(back = true, forward = false)
+    }
+
+    @Test fun theArrowsFollowAPageThatChangesItsAddress() {
+        open("/one")
+        tapPage("p")
+        js("history.pushState(1,'','/one?part=2')")
+        waitFor("new address") { url() == "$site/one?part=2" }
+        find(said("Back")).click()
+        waitFor("old address") { url() == "$site/one" }
+        arrowsBecome(back = true, forward = true)
+        find(said("Forward")).click()
+        waitFor("new address again") { url() == "$site/one?part=2" }
+        assertEquals("no reload", 1, requests.count { it == "$site/one" })
+    }
+
+    @Test fun backInALinksTabReturnsToThePageItCameFrom() {
+        page("/one", "<a id=a target=_blank href='$site/two' style='display:block;padding:40px'>Open</a>")
+        open("/one")
+        tapPage("#a")
+        waitFor("new tab") { url() == "$site/two" }
+        find(said("Back")).click()
+        waitFor("the page with the link") { url() == "$site/one" }
+        tabs(1)
+        find(written("Undo")).click()
+        waitFor("the closed tab") { url() == "$site/two" }
+        tabs(2)
+    }
+
     @Test fun aLinkNeverReplacesATabThatStillHasToLoad() {
         val saved = (1..12).map { "$site/two?$it" }
         activity.getSharedPreferences("browser", 0).edit().putString("session", JSONArray(saved).toString()).commit()

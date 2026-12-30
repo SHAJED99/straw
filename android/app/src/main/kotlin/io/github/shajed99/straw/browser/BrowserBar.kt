@@ -171,7 +171,7 @@ private fun Buttons(w: BrowserWindow, wide: Boolean) {
         SideEffect { w.forwardInMenu = !forward }
         Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween) {
-            IconButton(onClick = w::back, Modifier.size(48.dp)) { Glyph("back", "Back") }
+            IconButton(onClick = w::backArrow, Modifier.size(48.dp), enabled = bar.canBack) { Glyph("back", "Back") }
             if (forward) IconButton(onClick = w::forward, Modifier.size(48.dp), enabled = bar.canForward) { Glyph("forward", "Forward") }
             if (wide) AddressPill(w, Modifier.weight(1f).padding(horizontal = 8.dp))
             if (words.isNotEmpty()) CentreButton(w, words, if (counted) count else "", pictured, badge = !counted && bar.media > 1,

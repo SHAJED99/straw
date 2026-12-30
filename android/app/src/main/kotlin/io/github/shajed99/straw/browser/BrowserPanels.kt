@@ -364,8 +364,8 @@ internal fun LinkSheet(w: BrowserWindow, url: String) {
             Text(url, Modifier.padding(horizontal = 4.dp), color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 3, overflow = TextOverflow.Ellipsis,
                 style = MaterialTheme.typography.bodyMedium)
             Group {
-                if (!w.bar.secret) MenuRow("Open in new tab", "plus", run { w.openNew(url, false) })
-                MenuRow(if (w.bar.secret) "Open in new tab" else "Open in private tab", "shield", run { w.openNew(url, true) })
+                if (!w.bar.secret) MenuRow("Open in new tab", "plus", run { w.openLink(url, false) })
+                MenuRow(if (w.bar.secret) "Open in new tab" else "Open in private tab", "shield", run { w.openLink(url, true) })
                 MenuRow("Copy link", "paste", run { w.copyLink(url) })
                 if (!w.bar.secret) MenuRow("Share link", "share", run { w.shareLink(url) })
             }

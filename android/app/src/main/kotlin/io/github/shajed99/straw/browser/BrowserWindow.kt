@@ -291,20 +291,23 @@ internal class BrowserWindow(
             held != null -> held = null
             layer != null -> layer = null
             tab.home && tab.returnFromHome -> session.select(tab, false)
-            !tab.home && tab.web.canGoBack() -> { tab.listenAgain(); tab.web.goBack() }
-            !tab.home -> session.select(tab, true)
+            !tab.home && tab.canGoBack -> { tab.listenAgain(); tab.web.goBack() }
+            !tab.home -> if (session.leaveFirstPage(tab)) offerUndo()
             channel == null -> leave(null)
             else -> owner.moveTaskToBack(true)
         }
     }
 
+    /** The arrow in the bar. Only Android's own Back leaves the app, also after a quick second tap. */
+    fun backArrow() { if (current?.run { !home || returnFromHome } == true) back() }
+
     fun forward() {
         val tab = current ?: return
-        if (tab.home && tab.returnFromHome) session.select(tab, false)
-        else if (!tab.home && tab.web.canGoForward()) { tab.listenAgain(); tab.web.goForward() }
+        if (tab.home && tab.pageAhead) session.select(tab, false)
+        else if (!tab.home && tab.canGoForward) { tab.listenAgain(); tab.web.goForward() }
     }
 
-    fun reload() { current?.listenAgain(); current?.web?.run { if (progress < 100) stopLoading() else reload() } }
+    fun reload() { current?.listenAgain(); current?.run { if (web.progress < 100) stop() else web.reload() } }
     fun pick() { if (SystemClock.uptimeMillis() > addedAt + 800) current?.pick() }
     /** The second of two quick taps on Download must not land on the bar behind the sheet. */
     private var addedAt = -1000L
@@ -366,8 +369,10 @@ internal class BrowserWindow(
     fun closeTab(tab: BrowserTab) {
         var undo = false
         keepLayer { undo = session.closeWithUndo(tab) }
+        if (undo) offerUndo() else handler.removeCallbacks(forget)
+    }
+    private fun offerUndo() {
         handler.removeCallbacks(forget)
-        if (!undo) return
         message("Tab closed", "Undo") { handler.removeCallbacks(forget); keepLayer { session.undo() } }
         undoNotice = notice
         handler.postDelayed(forget, noticeTime(5000) + 300L)
@@ -382,6 +387,12 @@ internal class BrowserWindow(
     }
 
     fun openNew(url: String, secret: Boolean) { layer = null; session.add(secret, url) }
+    /** A held link. Back in the new tab returns to the page it came from. */
+    fun openLink(url: String, secret: Boolean) {
+        val from = current
+        layer = null
+        session.add(secret, url)?.let { if (from?.privateTab == secret) it.opener = from }
+    }
 
     fun toggleBookmark() {
         val tab = current?.takeIf { !it.privateTab } ?: return
@@ -469,7 +480,7 @@ internal class BrowserWindow(
             loading = tab.loading, progress = web.progress, media = if (tab.home) 0 else tab.mediaCount,
             problem = tab.error.takeIf { !tab.home }, unreachable = !tab.home && tab.loadFailed,
             canBack = !tab.home || tab.returnFromHome,
-            canForward = if (tab.home) tab.returnFromHome else web.canGoForward(),
+            canForward = if (tab.home) tab.pageAhead else tab.canGoForward,
             tabs = tabs.size,
         )
         // Hides Android's own error page, also from screen readers.

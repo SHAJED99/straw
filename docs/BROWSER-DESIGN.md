@@ -70,6 +70,21 @@ A thin line on the top edge shows loading progress.
 | Too narrow for the words, for example 320 dp or 200% text | The bar measures itself. First Forward moves into Menu, then the count moves onto the icon. The words in the centre button go last |
 | Gesture navigation | The bar respects the system insets. Swiping the action row changes tab, but a swipe that starts in the system's edge area is left to Android |
 
+**Back and Forward.** The start page is the first page of every tab. An arrow is grey when it leads nowhere.
+
+| Where | Back arrow | Forward arrow |
+|---|---|---|
+| Start page of a new tab | Grey | Grey |
+| A page with an earlier page | The earlier page | The later page, grey when there is none |
+| The first page of a tab | The start page | The later page, grey when there is none |
+| The first page of a tab opened from a link | Closes the tab and returns to the page with the link. A normal tab offers Undo | The later page, grey when there is none |
+| Start page reached with Back | Grey | The page the user came from, without loading it again |
+| Start page reached with Home in the menu | The page the user came from | Grey |
+| Start page after a page crashed | Grey | Loads the page again |
+
+- A new address opened on a start page that was reached with Back replaces the pages that were ahead.
+- The Back arrow never leaves the app. Android's own Back does the same as the arrow, and leaves the app where the arrow is grey.
+
 The address pill can move to the top in Settings later. It is not part of the first version.
 
 ### Centre button

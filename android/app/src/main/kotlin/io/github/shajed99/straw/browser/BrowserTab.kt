@@ -93,7 +93,14 @@ internal class BrowserTab(context: Context, val privateTab: Boolean, profile: St
     var speed: String? = null
         private set
     var home = true
+    /** The start page was opened over the page: Back returns to it. */
     var returnFromHome = false
+    /** The user went back from the first page to the start page: Forward returns to it. */
+    var pageAhead = false
+    /** A new address was opened with a page still ahead. As in any browser, what was ahead is gone. */
+    private var startsOver = false
+    val canGoBack get() = !startsOver && web.canGoBack()
+    val canGoForward get() = !startsOver && web.canGoForward()
     var error: String? = null
         private set
     var loadFailed = false
@@ -114,8 +121,18 @@ internal class BrowserTab(context: Context, val privateTab: Boolean, profile: St
         questions = 0
         offeredFor = -1
     }
+    /** Opens [url]. With [startOver] the pages this tab had before can no longer be reached. */
+    fun load(url: String, startOver: Boolean = false) {
+        startsOver = startOver && web.url != null
+        listenAgain()
+        web.loadUrl(url)
+    }
+    fun stop() {
+        startsOver = false
+        web.stopLoading()
+    }
     /** Only the start page, with no page to lose. */
-    val isEmpty get() = home && !returnFromHome && deferredPage == null && !web.canGoBack()
+    val isEmpty get() = home && !returnFromHome && !pageAhead && deferredPage == null && !web.canGoBack()
     /** One sheet for each touch, so a page cannot open it again and again. */
     private var offeredFor = -1L
     /** Where the last full load ended, after redirects. */
@@ -212,6 +229,7 @@ internal class BrowserTab(context: Context, val privateTab: Boolean, profile: St
         web.webChromeClient = Chrome()
         web.webViewClient = Client()
         web.setDownloadListener { url, _, _, _, _ ->
+            startsOver = false // A file replaces no page.
             val file = BrowserSource.detect(url)
             if (!host.isShown(this)) file?.let { add(generation, it) }
             else if (file == null) host.message("Straw can't save this file. It saves videos and their sound.")
@@ -312,7 +330,15 @@ internal class BrowserTab(context: Context, val privateTab: Boolean, profile: St
         override fun doUpdateVisitedHistory(view: WebView, url: String, isReload: Boolean) {
             val before = pageUrl
             pageUrl = url
+            if (startsOver) main.post {
+                if (!startsOver || !host.isOpen(this@BrowserTab)) return@post
+                startsOver = false
+                web.clearHistory()
+                host.changed(this@BrowserTab)
+            }
             if (before != null && !BrowserSource.sameVideoPage(before, url)) dropOldSources()
+            // A page can add addresses without loading again; the arrows must follow.
+            else host.changed(this@BrowserTab)
         }
 
         override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {

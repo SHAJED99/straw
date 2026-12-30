@@ -51,7 +51,7 @@ internal class BrowserSession(
             open += tab(false).apply { sessionUrl = url; deferredPage = url; home = false }
         }
         if (current == null && open.size == MAX_TABS) {
-            open.first().returnFromHome = true
+            open.first().pageAhead = true
             select(open.first(), true)
         }
         if (page != null) openLink(page) else if (current == null) add(false)
@@ -103,7 +103,10 @@ internal class BrowserSession(
         }
         current = tab
         tab.home = home
-        if (!home) tab.returnFromHome = false
+        if (!home) {
+            tab.returnFromHome = false
+            tab.pageAhead = false
+        }
         show(tab)
         resume()
         host.changed(tab)
@@ -117,20 +120,29 @@ internal class BrowserSession(
     }
 
     fun goHome(tab: BrowserTab) {
-        tab.returnFromHome = true
+        // Already there: nothing new to return to.
+        if (!tab.home) tab.returnFromHome = true
         select(tab, true)
+    }
+
+    /** Back from the first page of [tab]: to the page whose link opened it, else to its start page. True when [undo] can bring the tab back. */
+    fun leaveFirstPage(tab: BrowserTab): Boolean {
+        if (tab.opener in open) return closeWithUndo(tab)
+        tab.pageAhead = true
+        select(tab, true)
+        return false
     }
 
     /** [url] must be a public https page. */
     fun navigate(url: String) {
         if (BrowserSource.page(url) == null) return message("Only public HTTPS pages are supported.")
         val tab = current ?: return
+        val ahead = tab.pageAhead
         if (tab.home) {
             tab.deferredPage = null
             select(tab, false)
         }
-        tab.listenAgain()
-        tab.web.loadUrl(url)
+        tab.load(url, startOver = ahead)
     }
 
     /** The tab beside the shown one in its group: +1 for the next, -1 for the one before. */
@@ -156,7 +168,7 @@ internal class BrowserSession(
         finishClosing()
         val at = open.indexOf(tab)
         if (at < 0) return false
-        if (tab.privateTab || tab.home && !tab.returnFromHome) {
+        if (tab.privateTab || tab.isEmpty) {
             close(tab)
             return false
         }
@@ -179,7 +191,7 @@ internal class BrowserSession(
     fun undo() {
         val last = closed ?: return
         closed = null
-        val filler = last.filler?.takeIf { it in open && it.home && !it.returnFromHome }
+        val filler = last.filler?.takeIf { it in open && it.isEmpty }
         if (filler != null) {
             open.remove(filler)
             if (current === filler) { leave(filler); current = null }
@@ -220,7 +232,8 @@ internal class BrowserSession(
         if (current === tab) {
             leave(tab)
             current = null
-            next.returnFromHome = true
+            next.returnFromHome = false
+            next.pageAhead = true
             select(next, true)
         }
         tab.destroy()
@@ -232,6 +245,7 @@ internal class BrowserSession(
         it.deferredPage = url
         it.home = home
         it.returnFromHome = returnFromHome
+        it.pageAhead = pageAhead
         it.opener = opener
     }
 
