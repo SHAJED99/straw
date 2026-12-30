@@ -51,7 +51,11 @@ class FakeApi extends StrawHostApi {
       throw PlatformException(code: 'E12', message: 'Video duration changed');
     }
     if (siteAnswer != null) {
-      throw PlatformException(code: 'E99', message: siteAnswer);
+      throw PlatformException(
+        code: 'E99',
+        message: siteAnswer,
+        details: 'raw $siteAnswer',
+      );
     }
     return getInfo(url);
   }
@@ -70,6 +74,23 @@ class FakeApi extends StrawHostApi {
 
   @override
   Future<void> retry(int taskId) async => retried.add(taskId);
+  final removed = <int>[];
+  @override
+  Future<void> remove(int taskId) async {
+    removed.add(taskId);
+    shown = shown.where((t) => t.id != taskId).toList();
+  }
+
+  final deleted = <String>[];
+  @override
+  Future<bool> deleteFile(String contentUri) async {
+    deleted.add(contentUri);
+    return true;
+  }
+
+  @override
+  Future<List<bool>> filesExist(List<String> contentUris) async =>
+      contentUris.map((_) => true).toList();
   final queued = <EnqueueRequest>[];
   bool closed = false;
   @override
@@ -368,26 +389,26 @@ void main() {
               ),
             );
       }
-      for (final tab in [0, 1, 2]) {
-        c.tab.value = tab;
+      for (final settings in [false, true]) {
+        c.inSettings.value = settings;
         await tester.pump(const Duration(seconds: 1));
-        for (var i = 0; i < 8; i++) {
+        for (var i = 0; i < 12; i++) {
           await tester.drag(
             find.byType(Scrollable).first,
             const Offset(0, -400),
           );
           await tester.pump(const Duration(milliseconds: 300));
-          expect(tester.takeException(), isNull, reason: 'screen $tab, $i');
+          expect(
+            tester.takeException(),
+            isNull,
+            reason: 'settings $settings, $i',
+          );
         }
         // The end of each screen was reached.
         expect(
-          find.text(
-            const [
-              'Waiting for network',
-              'A saved file with a long name 1',
-              'On unmetered networks',
-            ][tab],
-          ),
+          settings
+              ? find.text('On unmetered networks')
+              : find.text('A saved file with a long name 1').hitTestable(),
           findsOneWidget,
         );
       }
@@ -630,7 +651,7 @@ void main() {
       await tester.tap(find.text('I agree'));
       await tester.pumpAndSettle();
       expect(calls, isEmpty);
-      expect(find.text('Active'), findsOneWidget);
+      expect(find.text('Downloads'), findsOneWidget);
       c.onLaunchUri('browser');
       await tester.pumpAndSettle();
       expect(calls.single.arguments, true);
@@ -680,15 +701,14 @@ void main() {
       await tester.tap(find.text('I agree'));
       await tester.pumpAndSettle();
       expect(methods, ['home']);
-      expect(find.text('Active'), findsOneWidget);
-      expect(find.text('Completed'), findsOneWidget);
-      expect(find.byType(NavigationDestination), findsNWidgets(2));
+      expect(find.text('Downloads'), findsOneWidget);
+      expect(find.text('No downloads yet'), findsOneWidget);
       expect(find.text('Settings'), findsNothing);
       await tester.binding.handlePopRoute();
       await tester.pumpAndSettle();
       expect(methods, ['home', 'home']);
       expect(find.text('Settings'), findsOneWidget);
-      expect(find.byType(NavigationBar), findsNothing);
+      expect(find.byType(FloatingActionButton), findsNothing);
       expect(find.text('App mode'), findsNothing);
       c.onLaunchUri('add');
       await tester.pumpAndSettle();
@@ -887,7 +907,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('I agree'));
     await tester.pumpAndSettle();
-    Get.find<DownloadController>().tab.value = 2;
+    Get.find<DownloadController>().inSettings.value = true;
     await tester.pumpAndSettle();
     await tester.scrollUntilVisible(
       find.text('Share Straw'),
@@ -972,7 +992,7 @@ void main() {
     closed.complete('downloads');
     await tester.pumpAndSettle();
     expect(find.byType(Home), findsOneWidget);
-    expect(find.text('Active'), findsOneWidget);
+    expect(find.text('Downloads'), findsOneWidget);
     await tester.pumpWidget(const SizedBox());
     Get.delete<DownloadController>();
     await tester.pumpAndSettle();
@@ -1006,7 +1026,7 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(find.byType(EnginePanel), findsNothing);
-    Get.find<DownloadController>().tab.value = 2;
+    Get.find<DownloadController>().inSettings.value = true;
     await tester.pumpAndSettle();
     expect(find.text('Theme'), findsOneWidget);
     Get.find<DownloadController>().report(
@@ -1150,7 +1170,7 @@ void main() {
           await tester.pumpAndSettle();
         }
         expect(find.text('Already in downloads'), findsOneWidget);
-        expect(find.byType(ErrorNotice), findsNothing);
+        expect(find.text('Copy error log'), findsNothing);
         expect(find.text('Report a problem'), findsNothing);
         expect(c.lastFailure, isNull);
         expect(api.closed, isFalse);
@@ -1191,6 +1211,9 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('I agree'));
     await tester.pumpAndSettle();
+    expect(find.text('Update engine'), findsNothing, reason: 'one short line');
+    await tester.tap(find.text('Refused video'));
+    await tester.pumpAndSettle();
     await tester.ensureVisible(find.text('Update engine'));
     await tester.tap(find.text('Update engine'));
     await tester.pumpAndSettle();
@@ -1199,9 +1222,319 @@ void main() {
     await tester.tap(find.text('Update engine'));
     await tester.pumpAndSettle();
     expect(api.retried, [5]);
+    expect(find.text('Copy error log'), findsNothing, reason: 'it is closed');
     await tester.pumpWidget(const SizedBox());
     Get.delete<DownloadController>();
     await tester.pumpAndSettle();
+  });
+
+  TaskSnapshot item(int id, TaskStatus status, {String? code}) => TaskSnapshot(
+    id: id,
+    sourceUrl: 'https://example.org/$id',
+    normalisedUrl: 'https://example.org/$id',
+    title: 'Video $id',
+    choice: FormatChoice(kind: MediaKind.video),
+    status: status,
+    downloadedBytes: 0,
+    errorCode: code,
+    createdAtMs: id,
+  );
+  Future<DownloadController> downloads(
+    WidgetTester tester,
+    FakeApi api,
+    AppDatabase db,
+  ) async {
+    final messenger = tester.binding.defaultBinaryMessenger;
+    const channel = DownloadController.browserChannel;
+    messenger.setMockMethodCallHandler(channel, (_) async => null);
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    final c = Get.put(
+      DownloadController(
+        api..launch = 'downloads',
+        db,
+        const Stream<TaskEvent>.empty(),
+      ),
+    );
+    await tester.pumpWidget(const StrawApp());
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('I agree'));
+    await tester.pumpAndSettle();
+    return c;
+  }
+
+  Future<void> save(AppDatabase db, int id, {bool audio = false}) => db
+      .into(db.savedFiles)
+      .insert(
+        SavedFilesCompanion.insert(
+          nativeTaskId: id,
+          contentUri: 'content://$id',
+          displayName: 'File $id.${audio ? 'm4a' : 'mp4'}',
+          title: 'File $id',
+          mimeType: audio ? 'audio/mp4' : 'video/mp4',
+          kind: audio ? MediaKind.audio : MediaKind.video,
+          sizeBytes: 5000000,
+          sourceUrl: 'https://example.org/$id',
+          normalisedUrl: 'https://example.org/$id',
+          choiceKey: 'video',
+          formatLabel: 'MP4',
+          createdAtMs: id,
+        ),
+      );
+  Future<void> leave(WidgetTester tester) async {
+    await tester.pumpWidget(const SizedBox());
+    Get.delete<DownloadController>();
+    await tester.pumpAndSettle();
+  }
+
+  testWidgets('failures fold after three and are cleared together', (
+    tester,
+  ) async {
+    final api = FakeApi()
+      ..shown = [
+        item(1, TaskStatus.paused),
+        for (var i = 2; i < 7; i++) item(i, TaskStatus.failed, code: 'E05'),
+      ];
+    await downloads(tester, api, AppDatabase(NativeDatabase.memory()));
+    expect(find.text('In progress'), findsOneWidget);
+    expect(find.text('Completed'), findsNothing);
+    expect(find.text('Resume'), findsOneWidget);
+    expect(find.text('Video 6'), findsOneWidget, reason: 'the newest first');
+    expect(find.text('Video 3'), findsNothing);
+    await tester.tap(find.text('Show all (5)'));
+    await tester.pumpAndSettle();
+    expect(find.text('Retry'), findsNWidgets(5));
+
+    await tester.tap(find.byTooltip('Remove').first);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+    expect(api.removed, isEmpty);
+
+    await tester.tap(find.text('Clear failed'));
+    await tester.pumpAndSettle();
+    expect(find.text('Clear all 5 failed downloads?'), findsOneWidget);
+    await tester.tap(find.text('Clear'));
+    await tester.pumpAndSettle();
+    expect(api.removed.toSet(), {2, 3, 4, 5, 6});
+    expect(find.text('Video 1'), findsOneWidget);
+    expect(find.text('Clear failed'), findsNothing);
+    await leave(tester);
+  });
+
+  testWidgets('one list holds both parts, and a search ends a selection', (
+    tester,
+  ) async {
+    final db = AppDatabase(NativeDatabase.memory());
+    for (var i = 1; i < 4; i++) {
+      await save(db, i, audio: i == 3);
+    }
+    final api = FakeApi()..shown = [item(9, TaskStatus.paused)];
+    final c = await downloads(tester, api, db);
+    expect(
+      tester.getTopLeft(find.text('In progress')).dy,
+      lessThan(tester.getTopLeft(find.text('Completed')).dy),
+    );
+    expect(find.byType(FloatingActionButton), findsOneWidget);
+    await tester.longPress(find.text('File 1'));
+    await tester.pumpAndSettle();
+    expect(find.text('1 selected'), findsOneWidget);
+    expect(find.byType(FloatingActionButton), findsNothing);
+    await tester.tap(find.text('Audio'));
+    await tester.pumpAndSettle();
+    expect(c.chosen, isEmpty, reason: 'nothing out of sight stays selected');
+    expect(find.text('File 1'), findsNothing);
+    expect(find.text('File 3'), findsOneWidget);
+    await tester.longPress(find.text('File 3'));
+    await tester.pumpAndSettle();
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(c.chosen, isEmpty, reason: 'Back ends the selection first');
+    expect(find.text('Downloads'), findsOneWidget);
+    await leave(tester);
+  });
+
+  testWidgets('a notification and Add link show the top of a long list', (
+    tester,
+  ) async {
+    final db = AppDatabase(NativeDatabase.memory());
+    for (var i = 1; i < 40; i++) {
+      await save(db, i);
+    }
+    final c = await downloads(tester, FakeApi(), db);
+    for (final (launch, seen) in [
+      ('downloads', 'Completed'),
+      ('add', 'Video link'),
+    ]) {
+      c.scroll.jumpTo(c.scroll.position.maxScrollExtent);
+      await tester.pumpAndSettle();
+      expect(find.text(seen).hitTestable(), findsNothing);
+      c.onLaunchUri(launch);
+      await tester.pumpAndSettle();
+      expect(find.text(seen).hitTestable(), findsOneWidget);
+    }
+    expect(c.linkFocus.hasFocus, isTrue);
+    expect(find.byType(FloatingActionButton), findsNothing);
+    await leave(tester);
+  });
+
+  testWidgets('a long queue makes only the rows in sight', (tester) async {
+    final c = await downloads(
+      tester,
+      FakeApi(),
+      AppDatabase(NativeDatabase.memory()),
+    );
+    c.tasks.value = [for (var i = 1; i <= 500; i++) item(i, TaskStatus.queued)];
+    await tester.pumpAndSettle();
+    expect(find.byType(TaskRow).evaluate().length, inInclusiveRange(4, 40));
+    c.scroll.jumpTo(c.scroll.position.maxScrollExtent);
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey(500)), findsOneWidget);
+    c.tasks.clear();
+    await tester.pumpAndSettle();
+    await leave(tester);
+  });
+
+  testWidgets('typing a search goes on when the last download ends', (
+    tester,
+  ) async {
+    final db = AppDatabase(NativeDatabase.memory());
+    final c = await downloads(tester, FakeApi(), db);
+    await save(db, 1);
+    await save(db, 2);
+    c.tasks.value = [item(1, TaskStatus.queued)];
+    await tester.pumpAndSettle();
+    final field = find.widgetWithText(TextFormField, 'Search downloads');
+    await tester.tap(field);
+    await tester.pumpAndSettle();
+    expect(tester.testTextInput.isVisible, isTrue);
+    final before = tester.state(
+      find.descendant(of: field, matching: find.byType(EditableText)),
+    );
+    c.tasks.clear();
+    await tester.pumpAndSettle();
+    expect(find.text('In progress'), findsNothing);
+    expect(tester.testTextInput.isVisible, isTrue);
+    expect(
+      tester.state(
+        find.descendant(of: field, matching: find.byType(EditableText)),
+      ),
+      same(before),
+    );
+    await leave(tester);
+  });
+
+  testWidgets('Back in Settings leaves it although files are selected', (
+    tester,
+  ) async {
+    final db = AppDatabase(NativeDatabase.memory());
+    final c = await downloads(tester, FakeApi(), db);
+    final calls = <String>[];
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      DownloadController.browserChannel,
+      (call) async {
+        calls.add(call.method);
+        return null;
+      },
+    );
+    await save(db, 1);
+    await tester.pumpAndSettle();
+    c.chosen.add(c.files.single.id);
+    c.inSettings.value = true;
+    await tester.pumpAndSettle();
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(calls, contains('home'));
+    await leave(tester);
+  });
+
+  testWidgets('Back closes the form of a link that failed', (tester) async {
+    final api = _BrowserApi()..launch = 'downloads';
+    final c = await downloads(
+      tester,
+      api,
+      AppDatabase(NativeDatabase.memory()),
+    );
+    c.addLink();
+    c.link.text = 'https://example.org/movie';
+    await c.inspect();
+    await tester.pumpAndSettle();
+    expect(find.text('Open in Straw Browser'), findsOneWidget);
+    expect(find.byType(FloatingActionButton), findsNothing);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(find.text('Video link'), findsNothing);
+    expect(c.error.value, isEmpty);
+    expect(find.byType(FloatingActionButton), findsOneWidget);
+    await leave(tester);
+  });
+
+  testWidgets('a private failure leaves no log and no words of the engine', (
+    tester,
+  ) async {
+    final api = FakeApi()..siteAnswer = 'ERROR: [site] secret-title: broken';
+    final c = await downloads(
+      tester,
+      api,
+      AppDatabase(NativeDatabase.memory()),
+    );
+    final noted = <Object?>[];
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      Diagnostics.channel,
+      (call) async {
+        noted.add(call.arguments);
+        return null;
+      },
+    );
+    addTearDown(
+      () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        Diagnostics.channel,
+        null,
+      ),
+    );
+    for (final private in [true, false]) {
+      await c.inspect(
+        browserSource: Uri.parse('https://example.org/v'),
+        browserUrl: 'https://example.org/v',
+        private: private,
+      );
+      await tester.pumpAndSettle();
+      expect(c.error.value, isNotEmpty);
+      expect(
+        find.text('Copy error log'),
+        private ? findsNothing : findsOneWidget,
+      );
+      expect(
+        (await c.errorLog(includeSite: false)).contains('raw ERROR'),
+        !private,
+      );
+      expect(c.lastFailure?.message, private ? isNull : contains('secret'));
+      expect(noted, private ? isEmpty : isNotEmpty);
+    }
+    await leave(tester);
+  });
+
+  testWidgets('a link copied in a private tab is not offered', (tester) async {
+    final messenger = tester.binding.defaultBinaryMessenger;
+    const channel = DownloadController.browserChannel;
+    final c = await downloads(
+      tester,
+      FakeApi(),
+      AppDatabase(NativeDatabase.memory()),
+    );
+    var secret = true;
+    messenger.setMockMethodCallHandler(
+      channel,
+      (call) async => call.method == 'clipText' && !secret
+          ? 'https://example.org/copied'
+          : null,
+    );
+    c.settings.value = c.settings.value!.copyWith(clipboardDetection: true);
+    await c.checkClipboard();
+    expect(c.clipboard.value, isNull);
+    secret = false;
+    await c.checkClipboard();
+    expect(c.clipboard.value, isNotNull);
+    await leave(tester);
   });
 
   test('library shows, finds and sorts renamed files by file name', () async {

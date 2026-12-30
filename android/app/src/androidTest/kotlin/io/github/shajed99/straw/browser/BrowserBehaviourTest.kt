@@ -97,7 +97,7 @@ abstract class BrowserBehaviour {
             if (html != null) WebResourceResponse("text/html", "utf-8", html.byteInputStream())
             else WebResourceResponse("text/plain", "utf-8", 404, "Missing", emptyMap(), "".byteInputStream())
         }
-        runner.targetContext.getSharedPreferences("test-browser", 0).edit().clear().commit()
+        runner.targetContext.getSharedPreferences("test-browser", 0).edit().clear().putBoolean("scan_tip", true).commit()
         activity = runner.startActivitySync(Intent(runner.targetContext, BrowserTestActivity::class.java)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as BrowserTestActivity
         create()
@@ -169,10 +169,11 @@ abstract class BrowserBehaviour {
         device.wait(Until.findObject(by), 8000) ?: throw AssertionError("Not on the screen: $by")
     internal fun shown(by: BySelector) = device.wait(Until.hasObject(by), 8000) == true
     internal fun gone(by: BySelector) = device.wait(Until.gone(by), 8000) == true
-    internal fun tabs(count: Int) = assertTrue("$count tabs", shown(said("$count tabs?")))
+    internal fun tabs(count: Int) = assertTrue("$count tabs", shown(said("$count (private )?tabs?")))
 
-    internal val download = said("Download|Media \\(\\d+\\)|Download, .*")
-    internal val findVideo = said("Find video.*")
+    /** Looks for videos on the page. The old browser has a button for it, which also says what is there. */
+    internal open fun scan() = find(said("Find video.*|Download|Media \\(\\d+\\)|Download, .*")).click()
+    internal fun sources() = main { browser.current!!.sources.keys.toList() }
     /** The new button also says what will be saved. */
     internal val confirm get() = if (staysOpen) said("Download 1080p.*|Download 720p.*") else By.text("Download").clickable(true)
     internal val video = "<video src='https://media.example.org/%s.mp4' style='width:100vw;height:50vw;background:#000'></video>"
@@ -319,7 +320,6 @@ abstract class BrowserBehaviour {
     @Test fun aPressedVideoOpensItsFormatsAndConfirmsOnce() {
         page("/one", video.format("first") + video.format("second"))
         open("/one")
-        assertTrue(shown(download))
         SystemClock.sleep(300)
         hold(spot("video:nth-of-type(2)"))
         waitFor("lookup") { lookups.isNotEmpty() }
@@ -346,7 +346,7 @@ abstract class BrowserBehaviour {
         page("/one", video.format("first") + video.format("second"))
         answer = { null }
         open("/one")
-        find(download).click()
+        scan()
         waitFor("lookup") { lookups.isNotEmpty() }
         assertEquals("$site/one", lookups.single()["url"])
         assertTrue("found files stay selectable", shown(written(".*first\\.mp4.*")))
@@ -360,7 +360,7 @@ abstract class BrowserBehaviour {
         answer = { args -> if (args["url"] == "$site/one") mapOf("title" to "Two clips", "more" to false,
             "entries" to listOf(listOf("Clip A", "$site/a", 5), listOf("Clip B", "$site/b", 6))) else formats("Clip B") }
         open("/one")
-        find(findVideo).click()
+        scan()
         find(written("Clip B.*")).click()
         waitFor("second lookup") { lookups.size == 2 }
         assertEquals("$site/b", lookups[1]["url"])
@@ -372,7 +372,7 @@ abstract class BrowserBehaviour {
         page("/one", video.format("first") + video.format("second"))
         answer = { mapOf("error" to "This video is copy-protected.", "code" to "E03") }
         open("/one")
-        find(download).click()
+        scan()
         assertTrue(shown(written("This video is copy-protected\\.")))
         assertFalse(device.hasObject(written(".*first\\.mp4.*")))
         find(written("Back to page")).click()
@@ -382,19 +382,40 @@ abstract class BrowserBehaviour {
     @Test fun aNewVideoOnTheSamePageDropsTheOldOne() {
         page("/one", video.format("first"))
         open("/one")
-        assertTrue(shown(download))
+        waitFor("the page's own request") { sources() == listOf("https://media.example.org/first.mp4") }
         SystemClock.sleep(2200)
         js("document.body.innerHTML='<p>Next</p>';history.pushState(0,'','/next')")
-        assertTrue("old media is gone", shown(findVideo))
-        main { web()!!.loadUrl("$site/two") }
-        waitFor("other page") { url() == "$site/two" && loaded() }
-        assertTrue(shown(findVideo))
+        waitFor("old media is gone") { sources().isEmpty() }
+    }
+
+    /** A stream seen around the change may still be the old video's. */
+    @Test fun aStreamFromBeforeAChangeIsNotChosenByItself() {
+        page("/one", video.format("x").replace("<video", "<video id=v").replace("src='https://media.example.org/x.mp4'", "") +
+            "<script>v.src=URL.createObjectURL(new MediaSource());fetch('https://media.example.org/a.m3u8').catch(()=>{})</script>")
+        answer = { null }
+        open("/one")
+        waitFor("the stream") { sources().isNotEmpty() }
+        scan()
+        waitFor("the stream is certain") { lookups.isNotEmpty() }
+        assertEquals("https://media.example.org/a.m3u8", lookups[0]["url"])
+        device.pressBack()
+        // Two seconds after its request a stream counts as the old video's.
+        SystemClock.sleep(2200)
+        js("history.pushState(0,'','/next')")
+        js("fetch('https://media.example.org/b.m3u8').catch(()=>{})")
+        waitFor("the new stream alone") { sources() == listOf("https://media.example.org/b.m3u8") }
+        js("history.pushState(0,'','/last')")
+        waitFor("only what was seen just before") { sources() == listOf("https://media.example.org/b.m3u8") }
+        scan()
+        waitFor("the page is asked first") { lookups.size == 2 }
+        assertEquals("$site/last", lookups[1]["url"])
+        assertTrue(shown(written(".*b\\.m3u8.*")))
     }
 
     @Test fun anAnswerDuringClosingDoesNotBringTheSheetBack() {
         answer = { null }
         open("/one")
-        find(findVideo).click()
+        scan()
         waitFor("the lookup") { late != null }
         main { (browser as Dialog).onBackPressed(); late!!(formats()) }
         SystemClock.sleep(800)
@@ -408,7 +429,7 @@ abstract class BrowserBehaviour {
         open("/one")
         tapPage("#a")
         waitFor("the new tab") { url() == "$site/two" && loaded() }
-        find(findVideo).click()
+        scan()
         waitFor("the lookup") { late != null }
         js("window.close()")
         waitFor("the first tab") { url() == "$site/one" }
@@ -436,7 +457,7 @@ abstract class BrowserBehaviour {
         create(share = true)
         page("/one", video.format("first"))
         open("/one")
-        find(download).click()
+        scan()
         find(written(".*first\\.mp4.*")).click()
         waitFor("result") { results.isNotEmpty() }
         assertEquals(mapOf("url" to "https://media.example.org/first.mp4", "duration" to null, "private" to false), results.single())
@@ -488,7 +509,7 @@ abstract class BrowserBehaviour {
         waitFor("private page") { url() == "$site/two" && loaded() }
         val prefs = activity.getSharedPreferences("browser", 0)
         for (key in listOf("history", "session", "titles")) assertFalse(key, prefs.getString(key, "")!!.contains("two"))
-        find(findVideo).click()
+        scan()
         waitFor("lookup") { lookups.isNotEmpty() }
         assertEquals(true, lookups.single()["private"])
     }
@@ -503,8 +524,231 @@ class OldBrowserTest : BrowserBehaviour() {
 @RunWith(AndroidJUnit4::class)
 class NewBrowserTest : BrowserBehaviour() {
     override val staysOpen = true
+    override fun scan() {
+        find(said("Menu.*")).click()
+        find(written("Scan for videos")).click()
+    }
     override fun make(activity: Activity, dark: () -> Boolean, channel: MethodChannel?): Browser =
         BrowserWindow(activity, dark, { false }, channel)
+
+    @Test fun homeStandsInTheMiddleAndLeadsToTheTop() {
+        open(null)
+        fun home() = find(said("Home"))
+        assertEquals("exactly in the middle", device.displayWidth / 2f, home().visibleCenter.x.toFloat(), 2f)
+        // Compose reports a selected button as a checked one; TalkBack says "selected".
+        assertTrue("marked on the start page", home().isChecked)
+        go("/one")
+        assertFalse(home().isChecked)
+        assertEquals("the same place on a page", device.displayWidth / 2f, home().visibleCenter.x.toFloat(), 2f)
+        home().click()
+        assertTrue(shown(written("Favourites")))
+        // Enough for a page that scrolls.
+        main { repeat(8) { (browser as BrowserWindow).changeFavourite(null, "https://site$it.example.org") } }
+        device.setOrientationLeft()
+        waitFor("turned") { main { (browser as Dialog).window!!.decorView.run { width > height } } }
+        val menu = find(said("Menu.*"))
+        val top = find(written("Favourites")).visibleBounds.top
+        device.swipe(device.displayWidth / 2, device.displayHeight * 7 / 10, device.displayWidth / 2, device.displayHeight / 10, 20)
+        waitFor("scrolled") { (device.findObject(written("Favourites"))?.visibleBounds?.top ?: -1) < top }
+        home().click()
+        waitFor("the top again") { device.findObject(written("Favourites"))?.visibleBounds?.top == top }
+        assertTrue(menu.visibleBounds.height() > 0)
+    }
+
+    @Test fun nothingIsAnnouncedAndOnlyAScanLooks() {
+        // Counts how often anything searches the page.
+        page("/one", "<script>var asked=0;const q=document.querySelectorAll.bind(document);document.querySelectorAll=s=>{asked++;return q(s)}</script>" +
+            video.format("first") + video.format("second"))
+        open("/one")
+        waitFor("the page's own requests") { sources().size == 2 }
+        SystemClock.sleep(1800)
+        assertEquals("nobody searched", "0", js("asked"))
+        assertFalse(device.hasObject(said(".*(Download|video|media).*")) || device.hasObject(written(".*(Straw found|Download).*")))
+        find(said("Menu.*")).click()
+        assertTrue(shown(written("Look for videos on this page")))
+        assertFalse(device.hasObject(written("Home")))
+        find(written("Scan for videos")).click()
+        waitFor("lookup") { lookups.isNotEmpty() }
+        assertTrue("the counter works", js("asked").toInt() > 0)
+    }
+
+    /** The emulator's WebView has no private tabs, so only the bar says that this is one. */
+    private fun secret(on: Boolean) = main {
+        val w = browser as BrowserWindow
+        BrowserWindow::class.java.getDeclaredMethod("setBar", BrowserWindow.Bar::class.java).apply { isAccessible = true }.invoke(w, w.bar.copy(secret = on))
+    }
+
+    @Test fun whatAPrivateTabCopiesIsNotOffered() {
+        val clipboard = activity.getSystemService(android.content.ClipboardManager::class.java)
+        fun hidden() = BrowserWindow.clipText(activity) == null
+        fun copy(text: String) = main { clipboard.setPrimaryClip(android.content.ClipData.newPlainText("", text)) }
+        open("/one")
+        copy("normal")
+        SystemClock.sleep(300)
+        assertFalse(main { hidden() })
+        secret(true)
+        copy("private")
+        waitFor("the private copy is known") { main { hidden() } }
+        copy("private again")
+        SystemClock.sleep(300)
+        assertTrue(main { hidden() })
+        secret(false)
+        copy("normal")
+        SystemClock.sleep(300)
+        assertFalse(main { hidden() })
+    }
+
+    @Test fun textCopiedFromAFieldOfAPrivateTabIsMarked() {
+        val clipboard = activity.getSystemService(android.content.ClipboardManager::class.java)
+        open("/one")
+        // Not with a tap: Android's preview of the copied text lies over the address.
+        main { (browser as BrowserWindow).typing = true }
+        find(By.clazz("android.widget.EditText"))
+        secret(true)
+        // At the moment of copying: an emulator puts the PC's copy of the clip in its place.
+        val marked = CopyOnWriteArrayList<Boolean>()
+        val seen = android.content.ClipboardManager.OnPrimaryClipChangedListener {
+            clipboard.primaryClipDescription?.takeIf { it.label != "host clipboard" }?.let { marked += it.extras?.getBoolean(BrowserWindow.SENSITIVE) == true }
+        }
+        main { clipboard.addPrimaryClipChangedListener(seen) }
+        device.pressKeyCode(android.view.KeyEvent.KEYCODE_A, android.view.KeyEvent.META_CTRL_ON)
+        // That can happen before anyone sees the first one, so copy until it was seen.
+        for (i in 1..15) {
+            if (marked.isNotEmpty()) break
+            main { (browser as BrowserWindow).typing = true }
+            secret(true)
+            device.pressKeyCode(android.view.KeyEvent.KEYCODE_A, android.view.KeyEvent.META_CTRL_ON)
+            device.pressKeyCode(android.view.KeyEvent.KEYCODE_C, android.view.KeyEvent.META_CTRL_ON)
+            SystemClock.sleep(300)
+        }
+        main { clipboard.removePrimaryClipChangedListener(seen) }
+        org.junit.Assume.assumeTrue("the emulator was faster each time", marked.isNotEmpty())
+        assertFalse("is marked", false in marked)
+    }
+
+    @Test fun scanIsOnlyOfferedWhereThereIsAPage() {
+        open(null)
+        find(said("Menu.*")).click()
+        assertTrue(shown(written("Settings")))
+        assertFalse(device.hasObject(written("Scan for videos")))
+        device.pressBack()
+        assertTrue(gone(written("Settings")))
+        main { (browser as BrowserWindow).go("$site/missing") }
+        // The site sent no page, so Android's own error page is covered.
+        assertTrue(shown(written("Could not load this page")))
+        assertTrue(shown(written("Page unavailable \\(HTTP 404\\)\\.")))
+        assertTrue(shown(written("Try again")))
+        find(said("Menu.*")).click()
+        assertTrue(shown(written("Settings")))
+        assertFalse(device.hasObject(written("Scan for videos")))
+    }
+
+    /** The site's own page for a missing address stays, with the reason in the bar. */
+    @Test fun anErrorPageOfTheSiteStaysWithItsReason() {
+        val answers = BrowserFixture.answer
+        BrowserFixture.answer = { url ->
+            if (url == "$site/gone") WebResourceResponse("text/html", "utf-8", 410, "Gone", emptyMap(), "<h1>Nothing here</h1>".byteInputStream()) else answers!!(url)
+        }
+        open(null)
+        main { (browser as BrowserWindow).go("$site/gone") }
+        assertTrue(shown(written("Page unavailable \\(HTTP 410\\)\\.")))
+        assertTrue(shown(written("Nothing here")))
+        waitFor("loaded") { loaded() }
+        SystemClock.sleep(500)
+        assertTrue(shown(written("Page unavailable \\(HTTP 410\\)\\.")))
+        assertFalse(device.hasObject(written("Could not load this page")))
+        // The reason goes with the page, and a later answer counts.
+        go("/one")
+        assertTrue(gone(written("Page unavailable.*")))
+        device.pressBack()
+        assertTrue(shown(written("Page unavailable \\(HTTP 410\\)\\.")))
+        BrowserFixture.answer = answers
+        page("/gone", "<p>Back again</p>")
+        find(written("Try again")).click()
+        assertTrue(gone(written("Page unavailable.*")))
+    }
+
+    /** Many sites answer 404 with the app that shows every page of the site. */
+    @Test fun aPageThatWorksAfterAnErrorAnswerCanBeScanned() {
+        val answers = BrowserFixture.answer
+        BrowserFixture.answer = { url ->
+            if (url == "$site/deep") WebResourceResponse("text/html", "utf-8", 404, "Missing", emptyMap(), "<p>App</p>".byteInputStream()) else answers!!(url)
+        }
+        open(null)
+        main { (browser as BrowserWindow).go("$site/deep") }
+        assertTrue(shown(written("Page unavailable \\(HTTP 404\\)\\.")))
+        waitFor("loaded") { loaded() }
+        js("history.pushState(0,'','/video')")
+        assertTrue(gone(written("Page unavailable.*")))
+        js("fetch('https://media.example.org/a.m3u8').catch(()=>{})")
+        waitFor("its stream") { sources().isNotEmpty() }
+        scan()
+        waitFor("lookup") { lookups.isNotEmpty() }
+    }
+
+    @Test fun scanAgainLooksAtThePageAsItIsNow() {
+        answer = { mapOf("error" to "Not supported", "code" to "E01") }
+        open("/one")
+        scan()
+        assertTrue(shown(written("No video found on this page\\.")))
+        js("document.body.innerHTML=\"" + video.format("late") + "\"")
+        find(written("Scan again")).click()
+        waitFor("a new lookup") { lookups.size > 1 }
+        assertEquals("https://media.example.org/late.mp4", lookups[1]["url"])
+    }
+
+    @Test fun theTipComesOnceOnAPageTheUserSees() {
+        val prefs = activity.getSharedPreferences("browser", 0)
+        prefs.edit().remove("scan_tip").commit()
+        main { browser.dispose() }
+        create()
+        val tip = written("Hold a video to download it, or use Scan in the menu\\.")
+        open(null)
+        SystemClock.sleep(500)
+        assertFalse(device.hasObject(tip) || prefs.contains("scan_tip"))
+        go("/one")
+        assertTrue(shown(tip))
+        find(said("Close tip")).click()
+        assertTrue(gone(tip))
+        go("/two")
+        SystemClock.sleep(700)
+        assertFalse(device.hasObject(tip))
+    }
+
+    @Test fun nothingLoadsWhileAnotherAppIsInFront() {
+        activity.getSharedPreferences("browser", 0).edit().putString("session", JSONArray(listOf("$site/one")).toString()).commit()
+        open("/two")
+        tabs(2)
+        main { browser.pausePage(); (browser as TabHost).close(browser.current!!) }
+        SystemClock.sleep(700)
+        assertFalse("loaded behind another app", "$site/one" in requests)
+        main { browser.resumePage() }
+        waitFor("the restored tab") { url() == "$site/one" && loaded() }
+    }
+
+    @Test fun chosenFilesDoNotReachAnotherPage() {
+        val picks = CopyOnWriteArrayList<(Int, Intent?) -> Unit>()
+        main { browser.dispose(); browser = BrowserWindow(activity, { false }, { false }, MethodChannel(flutter, "test"), filePicker = { _, done -> picks += done; true }) }
+        page("/one", "<input id=f type=file style='display:block;width:90vw;height:120px'>")
+        open("/one")
+        val file = Intent().setData(android.net.Uri.parse("content://test/file.txt"))
+        tapPage("#f")
+        waitFor("the picker") { picks.size == 1 }
+        main { web()!!.loadUrl("$site/two") }
+        waitFor("another page") { url() == "$site/two" && loaded() }
+        // A second answer for the same request would crash the WebView.
+        main { picks[0](Activity.RESULT_OK, file) }
+        go("/one")
+        tapPage("#f")
+        waitFor("the picker again") { picks.size == 2 }
+        main { picks[1](Activity.RESULT_OK, file); picks[1](Activity.RESULT_OK, file) }
+        waitFor("the file") { js("document.querySelector('#f').files.length") == "1" }
+        tapPage("#f")
+        waitFor("a third time") { picks.size == 3 }
+        main { browser.dispose(); picks[2](Activity.RESULT_OK, file) }
+        create()
+        open("/two")
+    }
 
     @Test fun aClosedTabComesBackAsItWas() {
         open("/one")
@@ -521,6 +765,21 @@ class NewBrowserTest : BrowserBehaviour() {
         assertEquals("no reload", 1, requests.count { it == "$site/two" })
         device.pressBack()
         waitFor("with its way back") { url() == "$site/one" }
+    }
+
+    /** Closing a tab in the background changes nothing on the page but the number in the bar. */
+    @Test fun theNumberOfTabsFollowsAClosedBackgroundTab() {
+        open("/one")
+        main { (browser as BrowserWindow).newTab() }
+        go("/two")
+        tabs(2)
+        main { (browser as BrowserWindow).run { closeTab(tabs.first { it !== current }) } }
+        // The value itself, because the search uses a remembered one when nothing else changed.
+        fun number() = device.findObject(said("\\d+ tabs?"))?.contentDescription
+        waitFor("one tab") { number() == "1 tab" }
+        find(written("Undo")).click()
+        waitFor("two tabs") { number() == "2 tabs" }
+        assertEquals("$site/two", url())
     }
 
     @Test fun theBarsKeepTheirColoursAfterDownloads() {
@@ -655,7 +914,7 @@ class NewBrowserTest : BrowserBehaviour() {
         assertTrue(shown(written("Harbour ferries")))
         device.pressBack()
         assertTrue(device.wait(Until.gone(written("Harbour ferries")), 4000) == true)
-        find(said("Download")).click()
+        scan()
         assertTrue("offered again", shown(written("Harbour ferries")))
         device.pressBack()
         assertTrue(device.wait(Until.gone(written("Harbour ferries")), 4000) == true)
@@ -691,7 +950,7 @@ class NewBrowserTest : BrowserBehaviour() {
         }
         main { browser.route("$site/slow") }
         SystemClock.sleep(500)
-        find(findVideo).click()
+        scan()
         assertTrue(shown(written("The page is still loading.*")))
         main { browser.route("https://missing.example.org/") }
         assertTrue(shown(written("Could not load this page")))

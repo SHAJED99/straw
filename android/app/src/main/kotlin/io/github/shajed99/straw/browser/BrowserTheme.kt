@@ -72,9 +72,19 @@ internal fun StrawBrowserTheme(palette: BrowserColors, secret: Boolean, content:
     MaterialTheme(colorScheme = colours, typography = type, content = content)
 }
 
+/** The sign of private pages, everywhere. */
+@Composable
+internal fun Mask(modifier: Modifier = Modifier, width: Dp = 24.dp, tint: Color = LocalContentColor.current) {
+    val path = remember { PathParser().parsePathString(BrowserGlyph.MASK).toPath().apply { fillType = androidx.compose.ui.graphics.PathFillType.EvenOdd } }
+    Canvas(modifier.size(width, width * 32 / 60)) {
+        scale(this.size.width / 60f, androidx.compose.ui.geometry.Offset.Zero) { drawPath(path, tint) }
+    }
+}
+
 /** One of the icons in [BrowserGlyph]. Without [description] a screen reader skips it. */
 @Composable
 internal fun Glyph(name: String, description: String? = null, modifier: Modifier = Modifier, size: Dp = 24.dp, tint: Color = LocalContentColor.current) {
+    if (name == "mask") return Mask(if (description == null) modifier else modifier.semantics { contentDescription = description }, size, tint)
     val path = remember(name) { PathParser().parsePathString(BrowserGlyph.data(name)).toPath() }
     val flip = name in directional && LocalLayoutDirection.current == LayoutDirection.Rtl
     val described = if (description == null) modifier else modifier.semantics { contentDescription = description }

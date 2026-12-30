@@ -135,7 +135,7 @@ Twelve Must-have requirements (FR-01 to FR-10, FR-12 and FR-19) make up v1.0; Sh
 | FR-16 | Open-source info screen | About screen shows version, engine version, licences, GitHub link and "Report a problem" (opens GitHub Issues) | Should |
 | FR-17 | Private folder with PIN lock | Chosen files hidden from the gallery and opened only with a PIN | Could |
 | FR-18 | *Removed (2026-12-24).* Straw is English only. | — | — |
-| FR-20 | Two app modes | Remember Video Download or Browser, keep one queue and Library, and let users select a video on a web page or in full screen | Prerelease only |
+| FR-20 | Two app modes | Remember Video Download or Browser, keep one queue and one list of downloads, and let users select a video on a web page or in full screen | Prerelease only |
 
 ## Non-functional requirements
 

@@ -38,7 +38,7 @@ private fun TaskEntity.choice() = FormatChoice(kind, maxHeight?.toLong(), audioF
 internal fun TaskEntity.snapshot(event: TaskEvent) = TaskSnapshot(
     id, sourceUrl, normalisedUrl, customName ?: title ?: sourceUrl, thumbnailUrl, choice(), status, stage,
     event.percent, event.downloadedBytes, event.totalBytes, event.speedBps, event.etaSec,
-    errorCode, rawError, createdAtMs,
+    errorCode, rawError, createdAtMs, updatedAtMs,
 )
 
 internal fun TaskEntity.completed() = CompletedTask(

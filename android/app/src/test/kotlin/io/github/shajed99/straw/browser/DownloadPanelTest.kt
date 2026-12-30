@@ -39,6 +39,22 @@ class DownloadPanelTest {
         assertEquals(1, calls.count { it.method == "confirm" })
     }
 
+    @Test fun nothingChangesWhileTheQueueAnswers() {
+        val p = open(panel())
+        val before = p.state
+        p.download()
+        p.sound = true
+        p.name = "Other"
+        p.subtitles = emptySet()
+        p.pick((p.state as DownloadFlow.Formats).rows[0])
+        p.back()
+        assertEquals(before, p.state)
+        assertEquals(listOf(1, "Clip one", setOf("en"), false), listOf(p.choice, p.name, p.subtitles, p.sound))
+        calls.last().answer(mapOf("status" to "queued"))
+        p.name = "Other"
+        assertEquals("Other", p.name)
+    }
+
     @Test fun everyRefusalKeepsTheChoices() {
         val p = open(panel())
         p.name = "Mine"
@@ -123,6 +139,9 @@ class DownloadPanelTest {
         fun advice(code: String?, reason: String? = null, secret: Boolean = false, found: List<BrowserSource> = emptyList()) =
             DownloadPanel.advice(DownloadFlow.Failed(code, reason, found, false, reason, canUpdate = true), secret)
         assertEquals("No video found on this page.", advice(null).text)
+        assertTrue(advice(null).detail!!.startsWith("Start playing it, then scan again."))
+        for (code in listOf(null, "E01")) assertTrue("$code: the page as it is now", advice(code).run { scan && !retry })
+        assertFalse(advice("E05", "x").scan)
         for (code in listOf("E02", "E03", "E04", "E08", "E11", "E12", "SITE")) assertFalse(code, advice(code, "x").retry)
         for (code in listOf("E05", "E06", "E09", "E99")) assertTrue(code, advice(code, "x").retry)
         assertTrue(advice("E07", "x").update)

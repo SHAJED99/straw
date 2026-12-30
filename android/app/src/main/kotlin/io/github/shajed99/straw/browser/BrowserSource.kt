@@ -89,9 +89,11 @@ internal data class BrowserSource(val url: String, val format: String, val label
         fun sameVideoPage(a: String?, b: String?): Boolean {
             val x = page(a) ?: return a == b
             val y = page(b) ?: return false
-            fun ids(p: WebAddress) = p.rawQuery.orEmpty().split('&')
-                .filter { it.substringBefore('=').lowercase() in identity }.toSet()
-            return x.host.equals(y.host, true) && x.path == y.path && ids(x) == ids(y)
+            fun ids(query: String) = query.split('&').filter { it.substringBefore('=').lowercase() in identity }.toSet()
+            // Some sites route with #/ or #!. Any other #section is a place in the same page.
+            fun route(p: WebAddress) = p.url.substringAfter('#', "").takeIf { it.startsWith("/") || it.startsWith("!") }.orEmpty()
+                .let { it.substringBefore('?') to ids(it.substringAfter('?', "")) }
+            return x.host.equals(y.host, true) && x.path == y.path && ids(x.rawQuery.orEmpty()) == ids(y.rawQuery.orEmpty()) && route(x) == route(y)
         }
 
         private val otherSchemes = setOf("javascript", "data", "file", "content", "intent", "about", "blob",
@@ -144,7 +146,9 @@ internal data class BrowserSource(val url: String, val format: String, val label
             if (sensitive.containsMatchIn(uri.query.orEmpty())) return null
             // A plain #section is not part of the page; some sites route with #/ or #!.
             val hash = uri.url.substringAfter('#', "")
-            return if (hash.startsWith("/") || hash.startsWith("!")) uri.url else uri.url.substringBefore('#')
+            if (!hash.startsWith("/") && !hash.startsWith("!")) return uri.url.substringBefore('#')
+            val route = runCatching { java.net.URLDecoder.decode(hash, "UTF-8") }.getOrDefault(hash)
+            return uri.url.takeIf { !sensitive.containsMatchIn(route.replace('?', '&')) }
         }
 
         /** A player from another site inside the page. The engine looks it up like a page. */
@@ -163,13 +167,15 @@ internal data class BrowserSource(val url: String, val format: String, val label
             RegexOption.IGNORE_CASE,
         )
         private val shortCode = Regex("""(?!.*[Ss]\d+[Ee]\d)(?!.*[a-z]{3})(?=.*\d[A-Za-z])[A-Za-z0-9]{8,12}""")
+        private val quality = Regex("(?i)[248]K|HD|FPS")
         /** Files called "master" or a code get the page's title instead. */
         fun fileName(title: String, pageTitle: String): String {
             val name = title.trim()
             val code = name.length >= 16 && name.none { it.isWhitespace() } &&
                 name.split('-', '_', '.').any { p -> p.length >= 16 && p.any { it.isDigit() } && p.any { it.isLetter() } } ||
                 // Short codes like "FlIG3TvQCBQ": mixed letters with a digit between them, and no part of a word.
-                shortCode.matches(name) && name.count { it.isUpperCase() } >= 3 && name.any { it.isLowerCase() }
+                // "GoPro4KHD" is a name.
+                shortCode.matches(name) && name.count { it.isUpperCase() } >= 3 && name.any { it.isLowerCase() } && !quality.containsMatchIn(name)
             val page = pageTitle.trim().take(100)
             return if ((code || emptyName.matches(name)) && page.isNotEmpty() && "://" !in page) page else name
         }

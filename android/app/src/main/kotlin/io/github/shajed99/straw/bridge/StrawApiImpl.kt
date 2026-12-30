@@ -34,17 +34,27 @@ class StrawApiImpl(activity: BridgeActivity, messenger: BinaryMessenger) : Andro
         })
     }
 
+    /** The one lookup that counts. Set on the main thread before its work begins, so no Cancel can miss it. */
     private var browserLookup: Job? = null
-    override fun cancelBrowserLookup() { synchronized(enqueueLock) { browserLookup.also { browserLookup = null } }?.cancel() }
+    override fun cancelBrowserLookup() {
+        browserLookup?.cancel()
+        browserLookup = null
+    }
     /** The user moved on to another source, so the engine stops working on the previous one. */
-    private suspend fun <T> onlyLatest(work: suspend () -> T): T = supervisorScope {
+    private fun startLookup(): Job {
+        cancelBrowserLookup()
+        return Job().also { browserLookup = it }
+    }
+    private suspend fun <T> whileWanted(turn: Job, work: suspend () -> T): T = supervisorScope {
         val next = async(start = CoroutineStart.LAZY) { work() }
-        synchronized(enqueueLock) { browserLookup.also { browserLookup = next } }?.cancel()
+        val link = turn.invokeOnCompletion { next.cancel() }
         try {
             next.await()
         } catch (e: CancellationException) {
             ensureActive()
             throw StrawError(ErrorCode.E99, "Lookup replaced")
+        } finally {
+            link.dispose()
         }
     }
 
@@ -54,9 +64,10 @@ class StrawApiImpl(activity: BridgeActivity, messenger: BinaryMessenger) : Andro
     override fun getBrowserInfo(url: String, durationSec: Long?, isPrivate: Boolean, callback: (Result<MediaInfo>) -> Unit) {
         val playlist = selectedPlaylist()
         val secret = isPrivate || inPrivateTab()
+        val turn = startLookup()
         io(callback) {
             require(io.github.shajed99.straw.browser.BrowserSource.page(url) != null)
-            val (info, token) = onlyLatest {
+            val (info, token) = whileWanted(turn) {
                 sl.prepareEngine()
                 sl.info.fetch(url, InfoFetcher.PAGE_TIMEOUT_MS, browser = true, durationSec = durationSec, playlist = playlist, listAllowed = true, secret = secret)
             }
@@ -162,10 +173,8 @@ class StrawApiImpl(activity: BridgeActivity, messenger: BinaryMessenger) : Andro
     }
 
     override fun remove(taskId: Long, callback: (Result<Unit>) -> Unit) = io(callback) {
-        val task = tasks.get(taskId) ?: return@io
-        check(task.status in setOf(TaskStatus.FAILED, TaskStatus.CANCELLED, TaskStatus.COMPLETED))
-        if (task.status != TaskStatus.COMPLETED) sl.cleanUpCancelled(taskId)
-        tasks.remove(taskId)
+        // In one step: a task that was started again meanwhile, or even finished, stays.
+        if (tasks.transition(taskId, TaskStatus.CANCELLED, from = setOf(TaskStatus.FAILED))) sl.finishCancelled(taskId)
     }
 
     override fun listTasks(callback: (Result<List<TaskSnapshot>>) -> Unit) = io(callback) {

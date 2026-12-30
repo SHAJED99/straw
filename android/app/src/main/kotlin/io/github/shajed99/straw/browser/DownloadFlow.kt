@@ -53,6 +53,8 @@ internal class DownloadFlow(
     private var fallback: String? = null
 
     private val left get() = others.filter { it.url !in failedUrls }
+    /** Lists with one video opened without asking. A list may name itself, so this has a limit. */
+    private var followed = 0
 
     private var begin: () -> Unit = {}
     /** A newer engine exists that may read this site. */
@@ -61,23 +63,29 @@ internal class DownloadFlow(
 
     fun start(offer: Offer, asked: String?) {
         this.asked = asked
+        repeat = null
         begin = {
             val page = offer.page
             when {
                 page != null && (offer.pageFirst || offer.files.isEmpty()) -> checkPage(page, offer.files)
-                offer.files.size == 1 -> checkSource(offer.files.single(), offer.seconds, page, emptyList())
+                offer.files.size == 1 && !offer.pageFirst -> checkSource(offer.files.single(), offer.seconds, page, emptyList())
                 else -> choose(offer.files, page)
             }
         }
         begin()
     }
 
-    /** From the beginning, also for what failed before. */
+    /** The file or video the user picked last, for [retry]. */
+    private var repeat: (() -> Unit)? = null
+
+    /** What the user picked last, else from the beginning; also what failed before. */
     fun retry() {
         failedUrls.clear()
         clearReason = null
+        repeat?.let { return it() }
         again = null
         listed = false
+        followed = 0
         begin()
     }
 
@@ -114,8 +122,12 @@ internal class DownloadFlow(
         }
     }
 
-    /** Asks the engine about the page. Files already found can be picked while it looks. */
+    /**
+     * Asks the engine about the page. Files already found can be picked while it looks. When it
+     * fails they are offered and never tried by themselves: one file may well be an advert.
+     */
     fun checkPage(page: String, found: List<BrowserSource>) {
+        if (closed) return
         others = found.filter { it.url != page }
         fallback = page
         onSource(page)
@@ -123,14 +135,13 @@ internal class DownloadFlow(
             failedUrls += page
             if (code != null && code !in VAGUE && code != "E05") clearReason = reason?.takeIf { it.isNotBlank() }
             asked?.takeIf { it !in failedUrls && code !in FINAL }?.let { return@ask checkPage(it, others) }
-            val only = left.singleOrNull()
-            if (only != null && code !in FINAL) checkSource(only, null, null, others)
-            else nothing(code, reason, null)
+            nothing(code, reason, null)
         }
     }
 
     /** Looks up one file. When it fails, the page is the next thing to try. */
     fun checkSource(source: BrowserSource, seconds: Long?, page: String?, found: List<BrowserSource>) {
+        if (closed) return
         others = found
         onSource(source.url)
         ask(source.url, seconds, false) { code, reason ->
@@ -151,6 +162,9 @@ internal class DownloadFlow(
     /** The user picked one of the files on offer. */
     fun pick(file: BrowserSource) {
         val page = fallback
+        val files = others
+        followed = 0
+        repeat = { fallback = page; others = files; pick(file) }
         again = { choose(others, page) }
         listed = false
         checkSource(file, null, page, others)
@@ -158,11 +172,12 @@ internal class DownloadFlow(
 
     /** From the list of files: look at the whole page instead. */
     fun checkPageInstead() {
+        repeat = null
         fallback?.let { checkPage(it, others) }
     }
 
     private fun videos(data: Map<*, *>, items: List<Video>) {
-        if (items.size == 1) return pick(items.single())
+        if (items.size == 1) return if (followed++ < 2) look(items.single()) else nothing(null, null, null)
         again = { videos(data, items) }
         listed = true
         turn++
@@ -171,6 +186,13 @@ internal class DownloadFlow(
 
     /** The user picked one video of a page that has several. */
     fun pick(video: Video) {
+        repeat = { pick(video) }
+        followed = 0
+        look(video)
+    }
+
+    private fun look(video: Video) {
+        if (closed) return
         onSource(video.url)
         ask(video.url, null, false) { code, reason -> nothing(code, reason, null) }
     }
@@ -180,11 +202,12 @@ internal class DownloadFlow(
         val rest = others.filter { it.url != url && it.url !in failedUrls }
         back = again ?: if (rest.isEmpty()) null else ({ choose(rest, url) })
         show(Formats(url, data["title"] as? String ?: "Video", (data["duration"] as? Number)?.toLong(), labels,
-            (data["videoCount"] as Number).toInt(), data["notice"] as? String,
+            (data["videoCount"] as? Number)?.toInt() ?: 0, data["notice"] as? String,
             data["videoFolder"].toString(), data["audioFolder"].toString(),
             (data["subtitles"] as? List<*>)?.filterIsInstance<List<*>>().orEmpty().filter { it.size >= 2 }.map { it[0].toString() to it[1].toString() },
             (data["selected"] as? List<*>)?.filterIsInstance<String>().orEmpty().toSet(), back != null,
-            (data["rows"] as? List<*>)?.filterIsInstance<Map<*, *>>().orEmpty().mapIndexed { i, r ->
+            (data["rows"] as? List<*>).orEmpty().mapIndexedNotNull { i, value ->
+                val r = value as? Map<*, *> ?: return@mapIndexedNotNull null
                 Row(i, r["audio"] == true, r["name"].toString(), r["detail"] as? String ?: "", r["size"] as? String, r["silent"] == true)
             },
             (data["video"] as? Number)?.toInt(), (data["audio"] as? Number)?.toInt(), data["sound"] == true, data["thumbnail"] as? String))
@@ -194,6 +217,7 @@ internal class DownloadFlow(
 
     /** "Not this one? Choose another". */
     fun goBack() {
+        repeat = null
         (if (state is Formats) back else again)?.invoke()
     }
 

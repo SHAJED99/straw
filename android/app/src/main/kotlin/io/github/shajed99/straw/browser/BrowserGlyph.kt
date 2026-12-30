@@ -28,6 +28,10 @@ internal class BrowserGlyph(name: String, tint: Int, private val px: Int) : Draw
     override fun setColorFilter(filter: ColorFilter?) { pen.colorFilter = filter; invalidateSelf() }
 
     companion object {
+        /** The sign of private pages: a filled carnival mask with open eyes, 60 wide and 32 high. */
+        const val MASK = "M30 7C40 0 52 -1 59 4C60 18 52 32 42 31C36 30 34 23 30 23C26 23 24 30 18 31C8 32 0 18 1 4C8 -1 20 0 30 7Z" +
+            "M10 14A6 4.5 0 1 0 22 14A6 4.5 0 1 0 10 14ZM38 14A6 4.5 0 1 0 50 14A6 4.5 0 1 0 38 14Z"
+
         /** The outline of an icon on a 24 by 24 field. */
         fun data(name: String) = when (name) {
             "home" -> "M3 10L12 3 21 10V21H15V14H9V21H3Z"
@@ -42,6 +46,7 @@ internal class BrowserGlyph(name: String, tint: Int, private val px: Int) : Draw
             "lock" -> "M5 10H19V21H5ZM8 10V7A4 4 0 0 1 16 7V10"
             "book" -> "M6 3H18V21L12 16 6 21Z"
             "clock" -> "M12 7V12L16 14M21 12A9 9 0 1 1 3 12A9 9 0 1 1 21 12"
+            "scan" -> "M4 8V4H8M16 4H20V8M20 16V20H16M8 20H4V16M10 8.5L15.5 12 10 15.5Z"
             "shield" -> "M12 2L21 6Q21 18 12 22Q3 18 3 6Z"
             "folder" -> "M2 6H10L12 8H22V20H2Z"
             "right" -> "M9 6L15 12 9 18"

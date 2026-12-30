@@ -3,6 +3,7 @@ package io.github.shajed99.straw.browser
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
@@ -11,7 +12,6 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.*
@@ -28,6 +28,9 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.ClipEntry
+import androidx.compose.ui.platform.Clipboard
+import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.InterceptPlatformTextInput
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
@@ -40,13 +43,13 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.TextFieldValue
-import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -95,15 +98,18 @@ internal fun BottomBar(w: BrowserWindow, size: BarSize) {
     }
 }
 
-/** Says what went wrong with a page that did load, or once what the button is for. */
+/** Says what went wrong with a page that did load, or once how to download from a page. */
 @Composable
 private fun Hint(w: BrowserWindow) {
     val problem = w.bar.problem?.takeIf { !w.bar.unreachable }
-    val text = problem ?: if (w.showVideoHint) "Straw found a video. Tap to download it." else return
-    Text(text, Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 10.dp)
-        .semantics { liveRegion = androidx.compose.ui.semantics.LiveRegionMode.Polite },
-        style = MaterialTheme.typography.bodyMedium, textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-        color = if (problem != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
+    val text = problem ?: if (w.showTip && !w.bar.home) "Hold a video to download it, or use Scan in the menu." else return
+    Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 8.dp, top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(text, Modifier.weight(1f).semantics { liveRegion = androidx.compose.ui.semantics.LiveRegionMode.Polite },
+            style = MaterialTheme.typography.bodyMedium,
+            color = if (problem != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
+        if (problem != null) TextButton(w::tryAgain, Modifier.heightIn(min = 48.dp)) { Text("Try again", color = MaterialTheme.colorScheme.secondary) }
+        else IconButton(w::endTip, Modifier.size(48.dp)) { Glyph("close", "Close tip", size = 18.dp) }
+    }
 }
 
 @Composable
@@ -120,7 +126,7 @@ internal fun AddressPill(w: BrowserWindow, modifier: Modifier = Modifier) {
                     onClick { w.typing = true; true }
                 }).padding(start = 16.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (bar.secret) {
-                    Glyph("shield", size = 18.dp)
+                    Mask(width = 18.dp, tint = MaterialTheme.colorScheme.primary)
                     if (!bar.home) Text("Private", style = MaterialTheme.typography.bodyMedium)
                 }
                 if (bar.home) {
@@ -140,17 +146,14 @@ internal fun AddressPill(w: BrowserWindow, modifier: Modifier = Modifier) {
     }
 }
 
-@OptIn(ExperimentalFoundationApi::class)
+/** Back, Forward, Home, Tabs and Menu: the same five on the start page, on pages and in private tabs. */
 @Composable
 private fun Buttons(w: BrowserWindow, wide: Boolean) {
     val bar = w.bar
     val density = LocalDensity.current
-    val measurer = rememberTextMeasurer()
-    val style = MaterialTheme.typography.labelLarge
-    val words = centreWords(bar, w.hasDownloads)
     val gestures = WindowInsets.systemGestures
     val direction = LocalLayoutDirection.current
-    BoxWithConstraints(Modifier.pointerInput(Unit) {
+    Row(Modifier.pointerInput(Unit) {
         var moved = 0f
         var ours = false
         detectHorizontalDragGestures(
@@ -158,37 +161,18 @@ private fun Buttons(w: BrowserWindow, wide: Boolean) {
             onDragStart = { moved = 0f; ours = it.x > gestures.getLeft(density, direction) && it.x < this.size.width - gestures.getRight(density, direction) },
             onDragEnd = { if (ours && abs(moved) > 76.dp.toPx()) w.swipe(if (moved < 0) 1 else -1) },
         ) { _, step -> moved += step }
-    }) {
-        // What does not fit goes in this order: Forward moves into the menu, the count onto the icon.
-        val room = maxWidth
-        fun width(text: String) = with(density) { measurer.measure(text, style).size.width.toDp() }
-        val icons = 48.dp * 4 + 24.dp
-        val count = if (bar.media > 1) " (${bar.media})" else ""
-        val padding = 36.dp
-        val forward = wide || room - icons >= width(words + count) + padding
-        val counted = wide || room - icons + (if (forward) 0.dp else 48.dp) >= width(words + count) + padding
-        val pictured = wide || room - icons + (if (forward) 0.dp else 48.dp) >= width(words + if (counted) count else "") + padding + 28.dp
-        SideEffect { w.forwardInMenu = !forward }
-        Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween) {
-            IconButton(onClick = w::backArrow, Modifier.size(48.dp), enabled = bar.canBack) { Glyph("back", "Back") }
-            if (forward) IconButton(onClick = w::forward, Modifier.size(48.dp), enabled = bar.canForward) { Glyph("forward", "Forward") }
-            if (wide) AddressPill(w, Modifier.weight(1f).padding(horizontal = 8.dp))
-            if (words.isNotEmpty()) CentreButton(w, words, if (counted) count else "", pictured, badge = !counted && bar.media > 1,
-                Modifier.then(if (wide) Modifier else Modifier.weight(1f)).padding(horizontal = 4.dp).wrapContentWidth())
-            else if (!wide) Spacer(Modifier.weight(1f))
-            val tabs = (if (bar.tabs == 1) "1 tab" else "${bar.tabs} tabs") + if (bar.secret) ", private" else ""
-            Box(Modifier.size(48.dp).clip(CircleShape).combinedClickable(role = Role.Button, onClickLabel = "Show tabs",
-                onLongClickLabel = "New tab", onLongClick = { w.newTab() }) { w.layer = BrowserWindow.Layer.Tabs }
-                .clearAndSetSemantics { contentDescription = tabs }, contentAlignment = Alignment.Center) {
-                Box(Modifier.size(24.dp).border(1.8.dp, LocalContentColor.current, RoundedCornerShape(6.dp)), contentAlignment = Alignment.Center) {
-                    // The square does not grow with the text size, so neither does its number.
-                    // The mark of a private page while the address is out of sight.
-                    if (bar.secret && !w.pillShown) Glyph("shield", size = 16.dp)
-                    else Text("${bar.tabs}", fontSize = with(density) { 12.dp.toSp() }, fontWeight = FontWeight.Bold, lineHeight = with(density) { 14.dp.toSp() })
-                }
-            }
-            val active = w.downloads
+    }.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        // Equal places, so Home is exactly in the middle.
+        val place = @Composable { button: @Composable () -> Unit ->
+            Box(if (wide) Modifier.padding(horizontal = 4.dp) else Modifier.weight(1f), contentAlignment = Alignment.Center) { button() }
+        }
+        place { IconButton(onClick = w::backArrow, Modifier.size(48.dp), enabled = bar.canBack) { Glyph("back", "Back") } }
+        place { IconButton(onClick = w::forward, Modifier.size(48.dp), enabled = bar.canForward) { Glyph("forward", "Forward") } }
+        place { HomeButton(w) }
+        if (wide) AddressPill(w, Modifier.weight(1f).padding(horizontal = 8.dp))
+        place { TabsButton(w) }
+        val active = w.downloads
+        place {
             Box {
                 IconButton(onClick = { w.layer = BrowserWindow.Layer.Menu }, Modifier.size(48.dp)) {
                     Glyph("more", if (active > 0) "Menu, $active active downloads" else "Menu")
@@ -202,40 +186,45 @@ private fun Buttons(w: BrowserWindow, wide: Boolean) {
     }
 }
 
-private fun centreWords(bar: BrowserWindow.Bar, canAdd: Boolean) = when {
-    bar.home -> if (canAdd) "Add link" else ""
-    bar.problem != null -> "Retry"
-    bar.media == 0 -> "Find video"
-    else -> "Download"
+/** Marked while the start page is open; a tap then leads to its top. */
+@Composable
+private fun HomeButton(w: BrowserWindow) {
+    val here = w.bar.home
+    val colours = MaterialTheme.colorScheme
+    Box(Modifier.size(56.dp, 48.dp).clip(CircleShape).clickable(role = Role.Button, onClick = w::home)
+        .clearAndSetSemantics {
+            contentDescription = "Home"
+            selected = here
+            role = Role.Button
+            onClick(if (here) "Go to the top" else "Open the start page") { w.home(); true }
+        }, contentAlignment = Alignment.Center) {
+        // The outline too: the pale colour alone is hard to see.
+        Box(Modifier.size(56.dp, 32.dp).then(if (here) Modifier.background(colours.secondaryContainer, CircleShape).border(2.dp, colours.secondary, CircleShape) else Modifier),
+            contentAlignment = Alignment.Center) { Glyph("home", size = 22.dp, tint = if (here) colours.onSecondaryContainer else LocalContentColor.current) }
+    }
 }
 
-/** Always in the same place and always with words: the one button that finds or downloads the video. */
+/** How many tabs of the shown kind are open: in a frame, or under the mask of private tabs. */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun CentreButton(w: BrowserWindow, words: String, count: String, icon: Boolean, badge: Boolean, modifier: Modifier) {
+private fun TabsButton(w: BrowserWindow) {
     val bar = w.bar
-    val found = words == "Download"
-    val said = when {
-        !found -> words
-        bar.media > 1 -> "Download, ${bar.media} media found on this page"
-        else -> "Download"
-    }
-    val click = { if (bar.home) w.leave("add") else w.pick() }
-    val inside: @Composable RowScope.() -> Unit = {
-        if (icon) {
-            Glyph(when (words) { "Add link" -> "plus"; "Retry" -> "reload"; "Find video" -> "search"; else -> "down" }, size = 18.dp)
-            Spacer(Modifier.width(8.dp))
+    val said = (if (bar.secret) "private tab" else "tab").let { if (bar.tabs == 1) "1 $it" else "${bar.tabs} ${it}s" }
+    // The number grows a little with the text size; the button around it has no more room.
+    val grown = textScale().coerceIn(1f, 1.3f)
+    val number = @Composable {
+        with(LocalDensity.current) {
+            Text("${bar.tabs}", fontSize = (12.dp * grown).toSp(), fontWeight = FontWeight.Bold, lineHeight = (14.dp * grown).toSp())
         }
-        // With very large text on a small screen the word gets smaller before it loses its end.
-        Text(words + count, maxLines = 1, softWrap = false, autoSize = if (icon) null else TextAutoSize.StepBased(12.sp, LocalTextStyle.current.fontSize, 1.sp))
     }
-    val base = Modifier.heightIn(min = 48.dp).semantics { contentDescription = said }
-    val pad = PaddingValues(horizontal = if (icon) 16.dp else 10.dp, vertical = 8.dp)
-    if (found) Box(modifier) {
-        Button(click, base, contentPadding = pad, content = inside)
-        if (badge) Badge(Modifier.align(Alignment.TopEnd).offset(6.dp, (-2).dp).clearAndSetSemantics {}, containerColor = MaterialTheme.colorScheme.tertiary,
-            contentColor = if (w.palette.dark || bar.secret) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface) { Text("${bar.media}") }
-    } else OutlinedButton(click, modifier.then(base), contentPadding = pad, border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-        colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.onSurface), content = inside)
+    Box(Modifier.size(48.dp).clip(CircleShape).combinedClickable(role = Role.Button, onClickLabel = "Show tabs",
+        onLongClickLabel = if (bar.secret) "New private tab" else "New tab", onLongClick = { w.newTab() }) { w.layer = BrowserWindow.Layer.Tabs }
+        .semantics(mergeDescendants = true) { contentDescription = said }, contentAlignment = Alignment.Center) {
+        if (bar.secret) Column(Modifier.clearAndSetSemantics {}, horizontalAlignment = Alignment.CenterHorizontally) {
+            Mask(width = 30.dp, tint = MaterialTheme.colorScheme.primary)
+            number()
+        } else Box(Modifier.clearAndSetSemantics {}.size(24.dp * grown).border(1.5.dp, LocalContentColor.current, RoundedCornerShape(6.dp)), contentAlignment = Alignment.Center) { number() }
+    }
 }
 
 /** The address as an editable line on top of the keyboard. [Suggestions] reads what is typed. */
@@ -252,7 +241,7 @@ private fun AddressField(w: BrowserWindow, modifier: Modifier) {
     Surface(shape = CircleShape, color = MaterialTheme.colorScheme.surfaceContainerHigh, modifier = modifier.fillMaxWidth().padding(12.dp, 8.dp),
         border = BorderStroke(2.dp, MaterialTheme.colorScheme.secondary)) {
         Row(Modifier.heightIn(min = 48.dp).padding(start = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-            Glyph(if (w.bar.secret) "shield" else "search", size = 20.dp, tint = muted)
+            Glyph(if (w.bar.secret) "mask" else "search", size = 20.dp, tint = muted)
             NoLearning {
                 BasicTextField(value, { value = it }, Modifier.weight(1f).padding(horizontal = 12.dp, vertical = 12.dp).focusRequester(focus)
                     .noAutofill().semantics { contentDescription = SEARCH }, singleLine = true,
@@ -269,10 +258,33 @@ private fun AddressField(w: BrowserWindow, modifier: Modifier) {
     }
 }
 
+/** Whether a private tab is on screen. */
+internal val LocalSecret = androidx.compose.runtime.staticCompositionLocalOf { { false } }
+
+/** Text copied from Straw's own fields in a private tab is marked, so neither Android nor Straw shows it. */
+@Composable
+private fun secretClipboard(): Clipboard {
+    val phone = LocalClipboard.current
+    val secret = LocalSecret.current
+    return remember(phone, secret) {
+        object : Clipboard by phone {
+            override suspend fun setClipEntry(clipEntry: ClipEntry?) {
+                if (secret()) clipEntry?.clipData?.let(BrowserWindow::markSecret)
+                phone.setClipEntry(clipEntry)
+            }
+        }
+    }
+}
+
+/** Around every text field, also in sheets and dialogs, which start with the phone's own clipboard. */
+@Composable
+internal fun NoLearning(content: @Composable () -> Unit) =
+    androidx.compose.runtime.CompositionLocalProvider(LocalClipboard provides secretClipboard()) { NotLearned(content) }
+
 /** Keyboards must not learn from what is typed in the browser. */
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
-internal fun NoLearning(content: @Composable () -> Unit) = InterceptPlatformTextInput(interceptor = { request, next ->
+private fun NotLearned(content: @Composable () -> Unit) = InterceptPlatformTextInput(interceptor = { request, next ->
     next.startInputMethod(PlatformTextInputMethodRequest { info ->
         request.createInputConnection(info).also { info.imeOptions = info.imeOptions or android.view.inputmethod.EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING }
     })
@@ -308,7 +320,7 @@ private fun FindBar(w: BrowserWindow, modifier: Modifier) {
     Row(modifier.fillMaxWidth().padding(12.dp, 8.dp, 4.dp, 8.dp), verticalAlignment = Alignment.CenterVertically) {
         Surface(Modifier.weight(1f), shape = RoundedCornerShape(24.dp), color = MaterialTheme.colorScheme.surfaceContainerHigh) { Column {
             Row(Modifier.heightIn(min = 48.dp).padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-                if (w.bar.secret) Glyph("shield", "Private", Modifier.padding(end = 8.dp), size = 18.dp)
+                if (w.bar.secret) Glyph("mask", "Private", Modifier.padding(end = 8.dp), size = 18.dp)
                 NoLearning {
                     BasicTextField(text, { text = it; w.find(it) }, Modifier.weight(1f).padding(vertical = 12.dp).focusRequester(focus)
                         .noAutofill().semantics { contentDescription = "Find in page" }, singleLine = true,

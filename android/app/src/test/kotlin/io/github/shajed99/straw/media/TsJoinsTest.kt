@@ -64,7 +64,7 @@ class TsJoinsTest {
         assertArrayEquals(out, file.readBytes())
     }
 
-    @Test fun aStoppedRunGoesOnWhereItEnded() {
+    @Test fun aStoppedRunChangesNothingAndTheNextOneIsComplete() {
         val one = piece(700)
         val bytes = java.io.ByteArrayOutputStream().apply { repeat(9) { write(one) } }.toByteArray()
         val (_, whole) = closed(bytes)
@@ -73,11 +73,27 @@ class TsJoinsTest {
             val file = folder.newFile().apply { writeBytes(bytes) }
             var asked = 0
             TsJoins.close(file) { ++asked > rounds }
-            assertFalse(file.readBytes().contentEquals(whole))
+            assertArrayEquals(bytes, file.readBytes())
             TsJoins.close(file)
             assertArrayEquals("stopped after $rounds", whole, file.readBytes())
             assertTrue("nothing left over", file.parentFile!!.listFiles()!!.none { it.name.startsWith("joins-") })
         }
+    }
+
+    @Test fun aLeftoverOfAKilledRunIsNotUsed() {
+        val file = folder.newFile().apply { writeBytes(piece() + piece()) }
+        val leftover = java.io.File(file.parentFile, "joins-${file.name}.tmp").apply { writeText("half") }
+        assertEquals(2, TsJoins.close(file))
+        assertFalse(leftover.exists())
+        assertEquals(List(30) { it % 16 }, numbers(file.readBytes(), 256))
+    }
+
+    @Test fun whatNeedsNoChangeIsKeptBeforeALateJump() {
+        val start = piece(6001)
+        val (jumps, out) = closed(start + piece())
+        assertEquals(2, jumps)
+        assertArrayEquals(start, out.copyOf(start.size))
+        assertEquals(List(18_018) { it % 16 }, numbers(out, 256))
     }
 
     @Test fun aPacketSentTwiceIsNotANewPiece() {

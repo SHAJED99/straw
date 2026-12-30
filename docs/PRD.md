@@ -33,7 +33,7 @@ The user taps **Share → Straw** on a video in any app, picks a quality, and th
 
 ## Browser and Downloads (FR-20, prerelease only)
 
-The launcher opens browser home after onboarding. Back, Forward, Menu and Tabs form the bottom toolbar. Open Downloads from Menu or the home shortcut. Downloads shows the active queue, completed files and an Add link action. Back restores the current page. A floating action offers media detected on that page. When none was detected it reads **Find video** and looks the page up.
+The launcher opens browser home after onboarding. Back, Forward, Home, Tabs and Menu form the bottom toolbar. Open Downloads from Menu or the home shortcut. Downloads shows the queue and the completed files in one list, with a floating **Add link** action. Back restores the current page. Straw searches a page only when the user asks: with **Scan for videos** in Menu or a long press on a video. It never announces a find by itself.
 
 Progress and failure notifications open the queue. A completion opens the saved file. The download summary and launcher shortcut offer Add link. Android Share opens the format picker. Opening a supported public HTTPS link with Straw creates a normal tab. HTTP links in the browser open over HTTPS.
 
@@ -43,12 +43,12 @@ Progress and failure notifications open the queue. A completion opens the saved 
 
 **Save a video**
 
-1. Play a video and long-press it. Choose **Download video**. The full-screen download icon and media toolbar open the same save flow. The toolbar remains useful when a site covers its video with custom controls.
+1. Play a video and long-press it. Choose **Download video**. The full-screen download icon and **Menu > Scan for videos** open the same save flow. Scan remains useful when a site covers its video with custom controls.
 2. Prefer the pressed video. When the match is uncertain, list detected sources by host, type and name. Let the user decide. With no certain match, Straw looks up the page itself and shows files and players found on it as alternatives. A page with several videos shows a list. If nothing is available, suggest starting playback or explain the restriction.
 3. Show title, thumbnail, duration and file size when available. Offer only supported video qualities and audio formats. A single direct file can show **Original**. Unknown sizes stay unspecified.
 4. Let the user edit the filename and choose a permitted folder. **Download** adds one task, even if tapped twice. Quick download never skips this review. Cancel returns to the page without a task.
 
-**Private tabs.** Explain that downloads remain in the shared queue, Library and chosen folder. Closing the last private tab clears private browsing data. Screenshots, screen recording and mirroring show a black screen for private tabs unless the user turns on **Show private tabs in screenshots**. A locked file vault (FR-17) is separate. Proposed scope for this prerelease leaves VPN, remote tab sync and locked file storage for separate decisions.
+**Private tabs.** Explain that saved files remain in Downloads and the destination folder. Closing the last private tab clears private browsing data. Screenshots, screen recording and mirroring show a black screen for private tabs unless the user turns on **Show private tabs in screenshots**. A locked file vault (FR-17) is separate. Proposed scope for this prerelease leaves VPN, remote tab sync and locked file storage for separate decisions.
 
 **Reference check.** On Aloha 5.8.1 the sample opened a filename and folder form from both long press and full screen. The media toolbar is also described in [Aloha's Android guide](https://community.alohabrowser.com/knowledge-base/article/how-to-download-videos-5). Quality selection uses Straw's existing picker. See [browser checks](BROWSER-QA.md) for test status.
 
@@ -110,7 +110,7 @@ Straw is only distributed on GitHub Releases, so the app tells users about new v
 
 ## Screens
 
-Downloads navigation uses **Active** and **Completed**. Open **Settings** from the browser menu. The share sheet and player open on top.
+Downloads is one list with **In progress** and **Completed**; the Home and Library rows below describe its two parts. Open **Settings** from the browser menu. The share sheet and player open on top.
 
 | Screen | Purpose | Main elements | Empty / special states |
 | --- | --- | --- | --- |
@@ -169,7 +169,7 @@ stateDiagram-v2
 - Pause keeps partial files; resume continues from the last byte where the site allows, otherwise restarts that file.
 - Network loss: tasks move to Waiting for network and resume automatically when the network returns. Failed network retries: 3 attempts with back-off (5 s, 30 s, 2 min) before Failed.
 - After a phone reboot or the app being killed, unfinished tasks are restored to Queued and resume automatically.
-- Cancel deletes partial files and removes the task. Completed tasks move from Home to Library.
+- Cancel deletes partial files and removes the task. Completed tasks move from In progress to Completed.
 - Before starting, check free space against the estimated size × 2.1: every file is finished in Straw's private folder and then copied into place, so it briefly needs room twice. Not enough → error E06 with the amount to free.
 
 ### Download pipeline (FR-04, FR-05)

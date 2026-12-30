@@ -1,6 +1,6 @@
 # Straw — Software Design Document
 
-Dec 30, 2026 · Version 0.23 (draft)
+Dec 30, 2026 · Version 0.24 (draft)
 
 ## 1. Introduction
 
@@ -112,6 +112,9 @@ An activity-owned Android dialog keeps up to twelve tabs. Downloads hides the wi
 - **Download sheet** `DownloadPanel` holds the user's choices around one `DownloadFlow` and works without Android, so `DownloadPanelTest` covers it. `confirm` sends `url`, `choice` (position in the combined list), `name`, `folder`, `selected` subtitles and `again`. Flutter answers `status`: `added`, `exists` (with `name`), `queued`, `folder`, `storage` or `failed`, with `error` where there is a reason. The sheet closes only after `added`. `openSaved`, `updateEngine` and `copyLog` are the other calls. `cancelLookup` also stops the engine process through `cancelBrowserLookup()`. The lookup reply also has `rows` (`name`, `detail`, `size`, `audio`), the preselected `video` and `audio` positions, `sound`, `thumbnail` and `engineUpdate` (`browserRows` and `preferredRows` in `format_labels.dart`).
 - **Fixed folder** A task from the new sheet always names its folder. `outputTreeUri = "standard"` (`FileNamer.STANDARD_FOLDER`, `standardFolder` in Dart) means Movies/Straw and Music/Straw, whatever Settings says later. `enqueue` answers `FOLDER` when a chosen folder can no longer be written.
 - **Back and Forward** `BrowserTab.returnFromHome` means the start page was opened over a page (Back returns), `pageAhead` that the user went back to it (Forward returns). `BrowserSession.leaveFirstPage` handles Back on the first page of a tab. `load(url, startOver)` drops the older pages once the new one is shown. `BrowserWindow.backArrow` is the arrow; `back` is Android's Back and may leave the app. The rules are in [BROWSER-DESIGN.md](BROWSER-DESIGN.md).
+- **Scan and tip** `BrowserWindow.scan` is the only place that starts a search from the bar; `BrowserTab` notes the media addresses the page requests and reports none. `homeTaps` tells the start page to scroll up. `giveTip` shows the tip once (`scan_tip` in the browser's preferences), and only while the window is `visible`. `BrowserTab.scan` keeps what it finds to itself; `sources` holds only what the page really requested.
+- **Private clipboard** Text copied from Straw's own fields and links of a private tab is marked as sensitive (`markSecret`). `BrowserWindow` also notes the time of every clip made while a private tab is on screen, so a copy from the page's own text menu counts too. `clipText` reads the clipboard once and gives Flutter nothing when it is private, so Downloads does not offer such a link.
+- **Error answers** WebView reports an HTTP error before it starts the page. `BrowserTab.refusal` carries the address and the reason into `onPageStarted`. A page that works although the site answered 404 loses the reason when it moves on by itself. The site's own error page stays; when there is none, Android shows its own (`chrome-error:`) and Straw's error screen covers it.
 - **Closing and crashing** `BrowserSession.closeWithUndo` keeps a closed normal tab paused and outside the list until `undo` or `finishClosing`. All tabs share one page process. When it dies, `lost` replaces each normal tab by one that loads its address when the user asks for it, and closes private tabs. A background tab that closes itself changes nothing for the page on screen. The private side of Tabs blocks capture like a private page does (`BrowserWindow.listsPrivate`).
 - **What a page asks** `TabHost.asks` shows `alert`, `confirm`, `prompt` and "leave this page?" under the site's name, and from the third one without a touch offers to stop them, also when the page reloads itself between them. A silenced page can still be left: its "leave this page?" is answered with yes. `chooseFiles` opens the system file picker through `BridgeActivity.pickFiles`. Camera, microphone and location are refused with one message for each page. A page with a wrong certificate is not opened.
 - **Site icons** `SiteIcons` keeps at most 200 icons that normal tabs got from `onReceivedIcon`, under hashed names in `files/site_icons`. Clear site data removes them. Clear history removes all but those of favourites and bookmarks.
@@ -124,7 +127,7 @@ An activity-owned Android dialog keeps up to twelve tabs. Downloads hides the wi
 - **Public HLS** can use the observed browser user agent and the page origin from Origin and Referer on the selected playlist request. Discard paths, query strings and unrelated headers. Skip this handoff in private tabs and on requests carrying cookies or authorization. The engine includes these public headers in its normal format cache. An expired lookup may require reopening the page. For generic MP4 variants without codec names, pair a height-bearing video with a separate audio rendition from the same manifest. Android reads the actual track formats during the merge.
 - **Save** use the existing bridge to support review and return to the originating tab. Route the selected source through format lookup. Carry the edited filename and chosen destination as per-task values through retries, without changing global defaults. Validate names and storage access before enqueue.
 - **In-tab review** uses a native bottom sheet over the paused page. The browser requests labels from Flutter over the browser channel. A cancelled lookup invalidates its request number. Confirmation returns the selected index and source for validation against the retained metadata. Duplicate and permission prompts use the shared queue flow before reopening the same tab. Share-sheet launches retain the Flutter picker.
-- **Page lookup** sends the open page's address to the engine when no single file is certain. A pressed video's own file, or the one HLS or DASH stream of the only player, is looked up directly and the page is the fallback. When the page's address fails and the site had redirected to it, the address before the redirect is looked up too (`DownloadFlow.asked`), unless the page changed its address after loading. `BrowserSource.lookupPage` refuses addresses with a key or token and drops a plain `#section`. `PageSearch` reads embedded players, `VideoObject` data, share tags and media addresses in the page's code; `DownloadFlow` offers these while the page lookup runs and after it fails. When only one is left, the sheet looks it up by itself. Advert servers are left out. No file is offered after E03.
+- **Page lookup** sends the open page's address to the engine when no single file is certain. A pressed video's own file, or the one HLS or DASH stream of the only player, is looked up directly and the page is the fallback. When the page's address fails and the site had redirected to it, the address before the redirect is looked up too (`DownloadFlow.asked`), unless the page changed its address after loading. `BrowserSource.lookupPage` refuses addresses with a key or token and drops a plain `#section`. `PageSearch` reads embedded players, `VideoObject` data, share tags and media addresses in the page's code; `DownloadFlow` offers these while the page lookup runs and after it fails, also when only one is left. A list with a single entry is opened at most twice in a row. Advert servers are left out. No file is offered after E03.
 - **Verification of pages** `BrowserIdentity.verify` accepts any extractor for a page. The address decides the mode: `selected(url) == null` means a page. A page address may still end like a file (a wiki page about `clip.webm`): it counts as a page when a site's own reader (not `Generic` or `HTML5MediaEmbed`) answers for exactly that address and none of the formats is the address itself. A list is allowed only in the first lookup (`listAllowed`); each entry is then looked up on its own. YouTube and Vimeo compare the extractor and video ID and skip the length, which may be an advert's. A direct file may redirect when yt-dlp's `original_url` is the chosen address and every format is the redirect's target.
 - **Delayed page downloads** may find another video at the same address. `BrowserIdentity` keeps the reader, ID and file name in `source.id` in the task's work folder. Newly fetched info must match it (E12). The identity is noted when a download is confirmed. When a failed task is queued again and the new lookup showed another video, `BrowserIdentity.sameParts` is false and the old parts are deleted, so two videos are never joined. A task without a note takes it from its expired info, or loses its parts (`BrowserIdentity.adopt`). Streams with a common file name such as `master.m3u8` also compare the title.
 - **Private lookups** `getBrowserInfo` and `getEntries` carry `isPrivate`, so a lookup stays private when its tab closes meanwhile. `BridgeActivity.inPrivateTab` tells `Diagnostics` and covers other calls. The engine gets no disk cache, a failed lookup is not recorded, and the info stays in memory until the user confirms (SRS-BRW-05). The lookup call carries `private`, so the app's own picker loads no picture. It is not shown while the browser is open. If the download could not be added, it appears with capture blocked until the browser opens again. The share sheet does the same and reviews several videos one at a time.
@@ -374,6 +377,7 @@ class TaskSnapshot {
   String? errorCode;
   String? rawError;              // max 20 KB
   late int createdAtMs;
+  int? updatedAtMs;              // last change; the newest failure is listed first
 }
 
 class TaskEvent {
@@ -450,7 +454,7 @@ abstract class StrawHostApi {
   @async void resume(int taskId);
   @async void cancel(int taskId);
   @async void retry(int taskId);
-  @async void remove(int taskId);                             // Failed → Cancelled and delete row
+  @async void remove(int taskId);                             // Failed → Cancelled and delete row; a task that is no longer Failed stays
   @async List<TaskSnapshot> listTasks();                      // every task not yet imported or removed
   @async int? findActiveTask(String normalisedUrl);           // queued, running, paused or waiting task id, or null
   @async List<CompletedTask> takeCompletedTasks();
@@ -1041,8 +1045,9 @@ Views: `ShareSheetView` (`DraggableScrollableSheet` over a transparent `Scaffold
 
 ```dart
 class ShellController extends GetxController {
-  final tab = 0.obs;                 // 0 Home, 1 Library, 2 Settings
-  void select(int index);
+  // As built: DownloadController.inSettings (bool); Downloads is one list. showTop() scrolls it up,
+  // allFailures shows every failure, clearFailed(tasks) removes them after a confirmation.
+  final inSettings = false.obs;
 }
 
 class HomeController extends GetxController {
@@ -1658,8 +1663,8 @@ object Remuxer {
 
 // media/TsJoins.kt — see "Pieces of a stream" in 8.7.
 object TsJoins {
-    /** Renumbers the packets of an MPEG-TS file in place; other files stay as they are.
-     *  Returns how many jumps it closed. Safe to run again: a stopped run goes on where it ended. */
+    /** Renumbers the packets of an MPEG-TS file; other files stay as they are. Returns how many jumps
+     *  it closed. Writes a copy that replaces the file when it is complete, so a stop does no harm. */
     fun close(file: File, cancelled: () -> Boolean = { false }): Int
 }
 // media/AdtsFrame.kt — one AAC frame inside a streamed block, without its header.
@@ -2191,11 +2196,11 @@ All outputs go to `workDir/out.<ext>.part` through a `RandomAccessFile` descript
 | `ConvertAudio(MP3_192)` | `AudioTranscoder.toMp3(a, out.mp3, 192)`; quality 3. |
 | `ConvertAudio(AAC_128)` | `AudioTranscoder.toAac(a, out.m4a, 128)`. |
 
-**Pieces of a stream.** yt-dlp puts the MPEG-TS pieces of an HLS stream one after the other, and many sites number the packets of each piece from the start again. MediaExtractor takes the jump for lost data and drops the block it holds: the last picture and up to 0.7 s of sound of every piece (a 187 s video lost 17 s of sound). `Processor` therefore first runs `TsJoins.close` on every part. It changes only the packet numbers, only where a new block begins, so real data loss is still noticed. It also ends every stream with an empty padding block, because MediaExtractor hands over a block only when the next one begins. The very last picture of a file is still lost. The packet numbers reached so far are kept in `joins-<part>.txt` beside the part, so a stopped run goes on where it ended. A packet sent twice is not a new piece.
+**Pieces of a stream.** yt-dlp puts the MPEG-TS pieces of an HLS stream one after the other, and many sites number the packets of each piece from the start again. MediaExtractor takes the jump for lost data and drops the block it holds: the last picture and up to 0.7 s of sound of every piece (a 187 s video lost 17 s of sound). `Processor` therefore first runs `TsJoins.close` on every part. When the phone has no room for the copy, the step fails with E06. It changes only the packet numbers, only where a new block begins, so real data loss is still noticed. It also ends every stream with an empty padding block, because MediaExtractor hands over a block only when the next one begins. The very last picture of a file is still lost. The new numbers go into a copy, `joins-<part>.tmp`, which takes the place of the part when it is complete; a stopped or killed run changes nothing and starts again. A packet sent twice is not a new piece. A lost last packet of a block looks like a new piece: the block is kept with a small fault instead of being dropped.
 
-**Streamed AAC.** MediaExtractor returns a whole MPEG-TS block (16 to 24 AAC frames with ADTS headers) as one sample. `Remuxer` writes each frame as its own sample without the header, as MP4 requires. After a join between two clips, sound that would play more than 30 ms before the end of the previous clip is left out; moved to a later time it would stay behind the picture.
+**Streamed AAC.** MediaExtractor returns a whole MPEG-TS block (16 to 24 AAC frames with ADTS headers) as one sample. `Remuxer` writes each frame as its own sample without the header, as MP4 requires. Sound that would play more than 30 ms before the end of what is written is left out, at a join between two clips and at the start, where Android gives all sound from before the first picture the time 0; moved to a later time it would stay behind the picture.
 
-**Joined clips.** Some streams put an intro or advert in front, and the clock starts again at the join. MediaMuxer refuses times that go back, so `Remuxer` treats a jump back of more than 1 s as a join (reordered frames differ by much less) and continues from where the output is. All tracks use the same shift for the same join, which keeps picture and sound together.
+**Joined clips.** Some streams put an intro or advert in front, and the clock starts again at the join. MediaMuxer refuses times that go back, so `Remuxer` treats a jump back as a join: more than 1 s always (reordered frames differ by less), and in MPEG-TS more than 100 ms for sound and key frames, but only when picture and sound do so within 1 s of each other. A short advert is therefore noticed too, and sound from before the first picture is not mistaken for one. It continues from where the output is. All tracks use the same shift for the same join, which keeps picture and sound together. The first track at a join waits, for at most 10 s of output, until the others have reached it too, so the next clip begins after both the picture and the sound of the one before.
 
 Progress comes from the presentation time of the samples written against the duration. Cancel and system stops set the `cancelled` flag; the step stops between samples and deletes `out.<ext>.part`, keeping the parts. Pause is not offered while processing (PRD task states). Measured on the test phone (Android 15) with real downloads: 720p H.264 + AAC → MP4 (171 MB), 1440p VP9 + Opus → WebM (532 MB), Opus → MP3 192 kbps; all read back with both tracks and full duration. Container support measured in S-09 (Android 15): MP4 takes H.264, AV1 and AAC, but not VP9 or Opus; WebM takes VP9 and Opus, but not AV1.
 
@@ -2424,3 +2429,4 @@ Other findings: the Wi-Fi used had flaky DNS (`[Errno 7] No address associated w
 | 0.21 | 2026-12-30 | Saving streamed videos without gaps: `TsJoins`, `AdtsFrame`. The Download button counts videos: `BrowserSource.count`. |
 | 0.22 | 2026-12-30 | Release builds use the new browser. `TsJoins.close` goes on after a stop, `Remuxer` leaves out overlapping sound after a clip join, `BrowserSource.count` compares names without their quality, `BrowserWindow.onStart` registers Back again, `noAutofill`, `DownloadController.starting`. |
 | 0.23 | 2026-12-30 | Back and Forward follow one set of rules: `pageAhead`, `leaveFirstPage`, `load`, `backArrow`. |
+| 0.24 | 2026-12-30 | Home in the middle of the bar, `BrowserWindow.scan` in the menu, no search by itself, the mask, `giveTip`, `clipText`, `refusal`, `TaskSnapshot.updatedAtMs`. Downloads is one list: `inSettings`, `allFailures`, `showTop`, `clearFailed`, `showFailure`; `TaskCard` is gone. `TsJoins.close` works on a copy, `Remuxer` notices short adverts, `remove` leaves restarted tasks alone. |

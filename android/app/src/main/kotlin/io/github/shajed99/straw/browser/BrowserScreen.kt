@@ -40,6 +40,7 @@ internal fun BrowserScreen(w: BrowserWindow) {
         // A screen reader must not reach what a full screen hides.
         val covered = w.typing || w.fullscreen != null || w.layer in setOf(BrowserWindow.Layer.Tabs, BrowserWindow.Layer.History, BrowserWindow.Layer.Bookmarks)
         SideEffect {
+            w.pageTyping = pageTyping
             w.stage.importantForAccessibility = if (covered) android.view.View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
                 else android.view.View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
         }
@@ -51,7 +52,7 @@ internal fun BrowserScreen(w: BrowserWindow) {
             else -> size.row
         }
         val sides = WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Top)
-        CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onSurface) {
+        CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onSurface, LocalSecret provides { w.secretShown }) {
             Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface)) {
                 Box(Modifier.fillMaxSize().windowInsetsPadding(sides).spaceBelow(bottom)) {
                     AndroidView(factory = { w.stage.also { (it.parent as? ViewGroup)?.removeView(it) } }, Modifier.fillMaxSize())
@@ -103,7 +104,7 @@ private fun PageError(w: BrowserWindow) {
         Spacer(Modifier.height(24.dp))
         FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             OutlinedButton(onClick = w::home, Modifier.heightIn(min = 48.dp)) { Text("Home") }
-            Button(onClick = w::reload, Modifier.heightIn(min = 48.dp)) { Text("Try again") }
+            Button(onClick = w::tryAgain, Modifier.heightIn(min = 48.dp)) { Text("Try again") }
         }
     }
 }
@@ -123,7 +124,7 @@ private fun FullScreen(w: BrowserWindow, video: android.view.View) {
             enter = androidx.compose.animation.fadeIn(), exit = androidx.compose.animation.fadeOut()) {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 val colours = ButtonDefaults.buttonColors(containerColor = Color(0xdd0A1F20), contentColor = Color.White)
-                Button(onClick = w::pick, Modifier.heightIn(min = 48.dp), colors = colours) {
+                Button(onClick = w::scan, Modifier.heightIn(min = 48.dp), colors = colours) {
                     Glyph("down", size = 20.dp); Spacer(Modifier.width(8.dp)); Text("Download")
                 }
                 Button(onClick = w::exitFull, Modifier.heightIn(min = 48.dp), colors = colours) { Text("Exit") }

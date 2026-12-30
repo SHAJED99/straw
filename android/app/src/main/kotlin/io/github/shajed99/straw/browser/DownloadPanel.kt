@@ -29,17 +29,31 @@ internal class DownloadPanel(
 
     var state by mutableStateOf<DownloadFlow.State>(DownloadFlow.Looking(true, emptyList()))
         private set
-    var sound by mutableStateOf(false)
+    /** What is being added must not change meanwhile, so all setters wait for the queue's answer. */
+    private var soundChosen by mutableStateOf(false)
+    var sound: Boolean
+        get() = soundChosen
+        set(value) { if (!sending) { soundChosen = value; result = null } }
     private var video by mutableStateOf<Int?>(null)
     private var audio by mutableStateOf<Int?>(null)
-    var name by mutableStateOf("")
-    var folder by mutableStateOf<FolderPick?>(null)
-    var subtitles by mutableStateOf(emptySet<String>())
+    private var nameTyped by mutableStateOf("")
+    var name: String
+        get() = nameTyped
+        set(value) { if (!sending) nameTyped = value }
+    private var folderPicked by mutableStateOf<FolderPick?>(null)
+    var folder: FolderPick?
+        get() = folderPicked
+        set(value) { if (!sending) { folderPicked = value; result = null } }
+    private var tracks by mutableStateOf(emptySet<String>())
+    var subtitles: Set<String>
+        get() = tracks
+        set(value) { if (!sending) tracks = value }
     var sending by mutableStateOf(false)
         private set
     var updating by mutableStateOf(false)
         private set
     var result by mutableStateOf<Result?>(null)
+        private set
 
     /** The chosen position in the combined list. */
     val choice: Int? get() = if (sound) audio else video
@@ -52,21 +66,25 @@ internal class DownloadPanel(
         if (next is DownloadFlow.Formats) {
             video = next.video
             audio = next.audio
-            sound = audio != null && (next.sound || video == null)
-            name = DownloadFlow.suggestName(next.title, pageTitle)
-            folder = null
-            subtitles = next.selected
+            soundChosen = audio != null && (next.sound || video == null)
+            nameTyped = DownloadFlow.suggestName(next.title, pageTitle)
+            folderPicked = null
+            tracks = next.selected
             result = null
         }
     }
 
     fun start(offer: Offer, asked: String?) = flow.start(offer, asked)
     fun retry() = flow.retry()
-    fun back() = flow.goBack()
+    fun back() { if (!sending) flow.goBack() }
     fun pick(file: BrowserSource) = flow.pick(file)
     fun pick(video: DownloadFlow.Video) = flow.pick(video)
     fun checkPage() = flow.checkPageInstead()
-    fun pick(row: DownloadFlow.Row) { if (row.audio) audio = row.position else video = row.position }
+    fun pick(row: DownloadFlow.Row) {
+        if (sending) return
+        if (row.audio) audio = row.position else video = row.position
+        result = null
+    }
 
     /** The lookup belongs to the sheet and ends with it. */
     fun close() {
@@ -121,7 +139,7 @@ internal class DownloadPanel(
     }
 
     /** What to say about a failure and what can be done about it (docs/BROWSER-DESIGN.md, "Download sheet"). */
-    data class Advice(val text: String, val detail: String?, val retry: Boolean, val update: Boolean, val log: Boolean, val view: Boolean)
+    data class Advice(val text: String, val detail: String?, /** Look at the page as it is now. */ val scan: Boolean, val retry: Boolean, val update: Boolean, val log: Boolean, val view: Boolean)
 
     companion object {
         fun advice(f: DownloadFlow.Failed, secret: Boolean): Advice {
@@ -134,8 +152,10 @@ internal class DownloadPanel(
             }
             return Advice(text,
                 if (unknown && f.found.isEmpty() && f.code != "QUEUED")
-                    "Start playing it, then try again. Live, copy-protected and login-only videos can't be saved." else null,
-                retry = f.code in setOf(null, "E01", "E05", "E06", "E09", "E99"),
+                    "Start playing it, then scan again. Live, copy-protected and login-only videos can't be saved." else null,
+                // Trying the same address again finds no video that started later.
+                scan = f.code in setOf(null, "E01"),
+                retry = f.code in setOf("E05", "E06", "E09", "E99"),
                 update = f.canUpdate && f.code in setOf("E01", "E07", "E99"),
                 log = !secret && f.code != null && f.code != "QUEUED", view = f.code == "QUEUED")
         }

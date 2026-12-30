@@ -41,6 +41,9 @@ Last updated: 2026-12-30
   - [x] Fix the 30 findings of our own review of the new browser.
   - [x] Fix the 32 findings of our second review: screens, large text, release build, saving.
   - [ ] Codex reviews the new browser, the restyled screens and the saving fix.
+  - [x] New bars and one Downloads list, as the owner chose: Home in the middle, **Scan for videos** in the menu instead of an automatic search, a mask on the Tabs button for private tabs, and **+ Add link** on Downloads.
+  - [x] Fix what two Codex reviews and two of our own found in the new bars, Downloads and joined streams.
+  - [ ] Third Codex check, of the last fixes (its usage limit was reached).
   - [ ] Private tabs of the new browser on the Redmi. The emulator's WebView is too old for them.
   - [x] The fixed site list with the new browser. See [results](BROWSER-QA.md).
   - [x] The start within 2 seconds on the emulator, and the release size. See [results](BROWSER-QA.md).
@@ -203,6 +206,7 @@ Legend: `[x]` done · `[ ]` outstanding · *(Should)* may slip to v1.1
 
 | Date | What changed |
 | --- | --- |
+| 2026-12-30 | New bottom bar and Downloads. The bar is Back, Forward, Home, Tabs, Menu on every screen. Straw no longer searches pages by itself: **Scan for videos** in the menu or a long press on a video does. Active and Completed are one Downloads list with **+ Add link**. Codex checked the design first and then the code twice; all important findings are fixed, except Home left of the address on wide screens, which the owner chose. Also fixed: a missing message for pages that answer 404, text copied in a private tab being offered as a link, and videos that failed to save or lost step with their sound after a short advert. 81 Flutter, 206 JVM and 153 device tests pass; one needs a newer WebView. Dark theme, 200% text and a 320 dp screen looked at on the emulator. SDD 0.24. |
 | 2026-12-30 | Back and Forward in the browser follow one set of rules: the arrows are grey where they lead nowhere, the Back arrow never closes the app, Forward returns to a page left with Back, and Back in a tab opened from a link returns to that link. 72 Flutter, 201 JVM and 135 device tests pass; one needs a newer WebView. Installed on the Pixel 8 Pro (Android 17). SDD 0.23. |
 | 2026-12-30 | Fixed the 32 findings of a second review of our own. Release builds use the new browser. Renumbering a stream goes on after a stop, sound stays with the picture after an advert, text fields are hidden from autofill, and screens fit 200% text on a narrow phone. Downloads no longer shows for a moment at the start. 72 Flutter, 201 JVM and 129 device tests pass; one needs a newer WebView. Not yet reviewed by Codex. SDD 0.22. |
 | 2026-12-30 | Ran the fixed site list in the new browser. It showed that videos saved from HLS lost a picture and up to 0.7 s of sound at every piece, and that their sound was packed in a way MP4 does not allow. Both fixed and measured on Dailymotion and the HLS demo. The Download button no longer counts qualities, short codes are no longer file names, and a link uses the empty start page when 12 tabs are open. 71 Flutter, 199 JVM and 124 device tests pass; one needs a newer WebView. SDD 0.21. |

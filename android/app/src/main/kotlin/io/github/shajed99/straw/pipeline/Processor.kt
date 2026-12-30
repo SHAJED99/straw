@@ -51,8 +51,12 @@ class Processor {
 
         val job = coroutineContext.job
         withContext(Dispatchers.IO) { 
-            // A part that cannot be changed is saved as it is.
-            parts.media.values.forEach { part -> runCatching { TsJoins.close(part) { !job.isActive } } }
+            // A part that cannot be changed is saved as it is. A full phone would leave its gaps in, so that is a failure.
+            parts.media.values.forEach { part ->
+                runCatching { TsJoins.close(part) { !job.isActive } }.onFailure { e ->
+                    ErrorMapper.fromThrowable(e).let { if (it.code == ErrorCode.E06) throw it }
+                }
+            }
         }
 
         val out = File(workDir, "out.${plan.outputExt}")

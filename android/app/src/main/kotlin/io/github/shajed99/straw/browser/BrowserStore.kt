@@ -77,7 +77,7 @@ internal class BrowserStore(private val prefs: SharedPreferences, private val no
         val index = items.indexOf(old)
         if (index >= 0) items.removeAt(index)
         if (value != null) items.add(if (index < 0) items.size else index, value)
-        prefs.edit().putString(FAVOURITES, JSONArray(items.distinct().take(MAX_FAVOURITES)).toString()).apply()
+        prefs.edit().putString(FAVOURITES, JSONArray(items.distinct().take(maxOf(MAX_FAVOURITES, favourites.size))).toString()).apply()
     }
 
     fun saveSession(urls: List<String>) = prefs.edit().putString(SESSION, JSONArray(urls).toString()).apply()

@@ -67,12 +67,29 @@ class DownloadFlowTest {
         assertNull(state<DownloadFlow.Failed>().reason)
     }
 
-    @Test fun theOnlyFileIsTriedWhenThePageFails() {
+    @Test fun theOnlyFileIsOfferedAndNeverTriedByItself() {
         flow.checkPage(page, listOf(a))
         asks[0].answer(failed("E99"))
-        assertEquals(a.url, asks[1].url)
+        assertEquals("it may be an advert", 1, asks.size)
+        assertEquals(listOf(a), state<DownloadFlow.Failed>().found)
+        flow.pick(a)
         asks[1].answer(failed("E99"))
         assertTrue(state<DownloadFlow.Failed>().found.isEmpty())
+    }
+
+    /** A page whose address carries a key is not looked up; its files are still only offered. */
+    @Test fun theOnlyFileOfAPageThatCannotBeAskedIsOfferedToo() {
+        flow.start(Offer(null, listOf(a), null, pageFirst = true), null)
+        assertTrue("it may be an advert", asks.isEmpty())
+        assertEquals(listOf(a), state<DownloadFlow.Files>().files)
+    }
+
+    @Test fun listsThatNameThemselvesEnd() {
+        fun one(url: String) = mapOf("title" to "List", "entries" to listOf(listOf("One", url, 5)))
+        flow.checkPage(page, emptyList())
+        for (i in 0..5) asks.getOrNull(i)?.answer?.invoke(one(if (i % 2 == 0) "https://site.example.org/b" else page))
+        assertEquals(3, asks.size)
+        assertNull(state<DownloadFlow.Failed>().code)
     }
 
     @Test fun aProtectedVideoOffersNoOtherSource() {
@@ -106,6 +123,7 @@ class DownloadFlowTest {
     @Test fun theClearReasonOfThePageSurvivesAVagueFailure() {
         flow.checkPage(page, listOf(a))
         asks[0].answer(failed("E04", "This is live."))
+        flow.pick(a)
         asks[1].answer(failed("E99", "x"))
         assertEquals("This is live.", state<DownloadFlow.Failed>().reason)
     }
@@ -157,6 +175,9 @@ class DownloadFlowTest {
         flow.checkPage(page, emptyList())
         asks[1].answer(formats() + ("subtitles" to listOf(listOf("en"), listOf("bn", "Bangla"))))
         assertEquals(listOf("bn" to "Bangla"), state<DownloadFlow.Formats>().subtitles)
+        flow.checkPage(page, emptyList())
+        asks[2].answer(formats() + ("videoCount" to "2") + ("rows" to listOf("broken", mapOf("name" to "M4A", "audio" to true))))
+        assertEquals("the place Flutter knows", 1, state<DownloadFlow.Formats>().rows.single().position)
     }
 
     @Test fun nothingStartsOnAClosedSheet() {
@@ -165,6 +186,7 @@ class DownloadFlowTest {
         flow.pick(a)
         flow.checkPageInstead()
         assertTrue(asks.isEmpty())
+        assertTrue("the next sheet's source stays", sources.isEmpty())
         assertTrue(flow.state is DownloadFlow.Files)
     }
 

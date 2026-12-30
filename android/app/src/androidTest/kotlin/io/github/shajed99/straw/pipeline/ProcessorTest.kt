@@ -210,25 +210,77 @@ class ProcessorTest {
     }
 
     /** An advert whose sound runs a second longer than its picture must not delay the sound of the video. */
-    @Test fun soundStaysWithThePictureAfterALongAdvert() = runBlocking<Unit> {
+    @Test fun soundStaysWithThePictureAfterALongAdvert() = adverts(pictures = 20, sounds = 99, ends = 3.8..4.4)
+
+    /** An advert of 1.2 seconds: its last block of sound begins less than a second after the first. */
+    @Test fun soundStaysWithThePictureAfterAShortAdvert() = adverts(pictures = 18, sounds = 3, ends = 3.0..3.4)
+
+    /** An advert shorter than one block of sound. */
+    @Test fun soundStaysWithThePictureAfterAVeryShortAdvert() = adverts(pictures = 6, sounds = 1, ends = 2.2..2.9)
+
+    /** The picture of the advert goes on after its sound; the video begins after both. */
+    @Test fun theVideoBeginsAfterThePictureOfTheAdvert() = adverts(pictures = 99, sounds = 4, ends = 3.8..4.4)
+
+    private fun adverts(pictures: Int, sounds: Int, ends: ClosedFloatingPointRange<Double>) = runBlocking<Unit> {
+        val expected = ends
+        val limits = mapOf(0 to pictures, 1 to sounds)
         val clip = fixture("test-hls-packed.ts", "one.ts").readBytes()
         val packets = clip.toList().chunked(188).map { it.toByteArray() }
-        var pictures = 0
+        val blocks = mutableMapOf<Int, Int>()
         val advert = packets.filter {
-            val picture = it[1].toInt() and 0x1f == 1 && it[2].toInt() == 0
-            if (picture && it[1].toInt() and 0x40 != 0) pictures++
-            !picture || pictures <= 20
+            val stream = it[2].toInt().takeIf { _ -> it[1].toInt() and 0x1f == 1 }
+            if (stream != null && it[1].toInt() and 0x40 != 0) blocks.merge(stream, 1, Int::plus)
+            stream == null || (blocks[stream] ?: 0) <= limits.getValue(stream)
         }.fold(java.io.ByteArrayOutputStream()) { out, p -> out.apply { write(p) } }.toByteArray()
         val src = File(dir, "s.ts").apply { writeBytes(advert + clip) }
+        val found = lengths(src)
+        assertTrue("$found", found.getValue("video") in expected)
+        assertEquals("$found", found.getValue("video"), found.getValue("audio"), 0.15)
+    }
+
+    /** Saves [src] as MP4. The length of its picture and its sound in seconds. */
+    private suspend fun lengths(src: File): Map<String, Double> {
         val out = processor.process(plan(Processing.Rewrap, "mp4").copy(kind = MediaKind.VIDEO), parts(PartRole.SINGLE to src), dir)
-        val ends = MediaExtractor().run {
+        return MediaExtractor().run {
             try {
                 setDataSource(out.absolutePath)
                 (0 until trackCount).associate { getTrackFormat(it).getString(MediaFormat.KEY_MIME)!!.substringBefore('/') to getTrackFormat(it).getLong(MediaFormat.KEY_DURATION) / 1e6 }
             } finally { release() }
         }
-        assertTrue("$ends", ends.getValue("video") in 2.5..3.6)
-        assertEquals("$ends", ends.getValue("video"), ends.getValue("audio"), 0.15)
+    }
+
+    /**
+     * Often the sound begins before the first picture, and Android gives all of it the time 0. Those
+     * steps back are no new clip, and a real one after them still counts.
+     */
+    @Test fun soundFromBeforeTheFirstPictureIsNoNewClip() = runBlocking<Unit> {
+        val clip = fixture("test-hls-packed.ts", "one.ts").readBytes()
+        val packets = clip.toList().chunked(188).map { it.toByteArray() }
+        fun stream(p: ByteArray) = p[2].toInt().takeIf { p[1].toInt() and 0x1f == 1 }
+        val early = packets.map { p ->
+            if (stream(p) != 1 || p[1].toInt() and 0x40 == 0) return@map p
+            // Half a second earlier: the 33 bits of the time in the block's header.
+            val at = 4 + (if (p[3].toInt() and 0x20 != 0) 1 + (p[4].toInt() and 0xff) else 0) + 9
+            fun b(i: Int) = p[at + i].toLong() and 0xff
+            val time = ((b(0) shr 1 and 7) shl 30 or (b(1) shl 22) or ((b(2) shr 1) shl 15) or (b(3) shl 7) or (b(4) shr 1)) - 45_000
+            p.copyOf().also {
+                it[at] = (b(0) and 0xf1 or (time shr 30 shl 1)).toByte()
+                it[at + 1] = (time shr 22).toByte()
+                it[at + 2] = (time shr 15 shl 1 or 1).toByte()
+                it[at + 3] = (time shr 7).toByte()
+                it[at + 4] = (time shl 1 or 1).toByte()
+            }
+        }
+        // The picture comes first in the file, so its time becomes 0.
+        val (sound, rest) = early.withIndex().partition { (i, p) -> stream(p) == 1 && i < early.size / 4 }
+        val cut = early.size / 4 - sound.size
+        val lead = (rest.take(cut) + sound + rest.drop(cut)).fold(java.io.ByteArrayOutputStream()) { out, p -> out.apply { write(p.value) } }.toByteArray()
+        val one = lengths(File(dir, "s.ts").apply { writeBytes(lead) })
+        assertTrue("$one", one.getValue("video") in 1.8..2.2 && one.getValue("audio") in 1.2..1.8)
+        dir.listFiles()!!.forEach { it.delete() }
+        val two = lengths(File(dir, "s.ts").apply { writeBytes(lead + clip) })
+        assertTrue("$two", two.getValue("video") in 3.8..4.4)
+        assertEquals("$two", two.getValue("video"), two.getValue("audio"), 0.15)
     }
 
     /** SoundCloud, Mixcloud, Twitch: AAC over HLS, planned by the resolver as an AUDIO part. */

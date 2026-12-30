@@ -37,7 +37,9 @@ internal fun HomePage(w: BrowserWindow) {
     /** The favourite being changed; empty for a new one. */
     var form by remember { mutableStateOf<String?>(null) }
     val shown = remember(w.changes) { w.store.favourites }
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 12.dp),
+    val scroll = rememberScrollState()
+    LaunchedEffect(w.homeTaps) { if (scroll.value > 0) scroll.animateScrollTo(0) }
+    Column(Modifier.fillMaxSize().verticalScroll(scroll).padding(horizontal = 16.dp, vertical = 12.dp),
         horizontalAlignment = Alignment.CenterHorizontally) {
         Column(Modifier.widthIn(max = 720.dp)) {
             // The button moves to its own line when both do not fit.
@@ -51,7 +53,7 @@ internal fun HomePage(w: BrowserWindow) {
                 }
                 FilledTonalButton(onClick = { if (secret) w.layer = BrowserWindow.Layer.Tabs else w.newTab(true) },
                     Modifier.heightIn(min = 48.dp).semantics { contentDescription = if (secret) "Private tabs" else "New private tab" }) {
-                    Glyph("shield", size = 18.dp); Spacer(Modifier.width(8.dp)); Text(if (secret) "Private tabs" else "Private")
+                    Mask(width = 22.dp); Spacer(Modifier.width(8.dp)); Text(if (secret) "Private tabs" else "Private")
                 }
             }
             Spacer(Modifier.height(24.dp))
@@ -90,7 +92,7 @@ internal fun HomePage(w: BrowserWindow) {
                 }
                 Group { others.takeLast(3).reversed().forEach { tab -> PageRow(w.titleOf(tab), BrowserSource.page(tab.url)?.host, "globe", w) { w.select(tab) } } }
             } else if (remember(w.changes) { w.store.history }.isEmpty()) {
-                Text("Open a site and play a video. Straw finds it for you.", Modifier.fillMaxWidth().padding(top = 28.dp),
+                Text("Open a site and play a video. Hold it to download it, or use Scan in the menu.", Modifier.fillMaxWidth().padding(top = 28.dp),
                     color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center, style = MaterialTheme.typography.bodyLarge)
             }
             Spacer(Modifier.height(16.dp))
@@ -105,8 +107,8 @@ private fun PrivateNotes() {
         for ((icon, text) in listOf(
             "clock" to "Pages, searches and what you type are not remembered.",
             "clear" to "Cookies and site data are erased when the last private tab closes.",
-            "down" to "Saved files remain in Downloads, Library and the destination folder.",
-            "shield" to "Websites, your network and your internet provider can still see your visits.",
+            "down" to "Saved files remain in Downloads and the destination folder.",
+            "globe" to "Websites, your network and your internet provider can still see your visits.",
         )) Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(16.dp, 12.dp), verticalAlignment = Alignment.CenterVertically) {
             Glyph(icon, size = 22.dp, tint = MaterialTheme.colorScheme.secondary)
             Text(text, Modifier.padding(start = 16.dp), style = MaterialTheme.typography.bodyLarge)

@@ -752,6 +752,7 @@ class TaskSnapshot {
     this.errorCode,
     this.rawError,
     required this.createdAtMs,
+    this.updatedAtMs,
   });
 
   int id;
@@ -786,6 +787,8 @@ class TaskSnapshot {
 
   int createdAtMs;
 
+  int? updatedAtMs;
+
   List<Object?> _toList() {
     return <Object?>[
       id,
@@ -804,6 +807,7 @@ class TaskSnapshot {
       errorCode,
       rawError,
       createdAtMs,
+      updatedAtMs,
     ];
   }
 
@@ -829,6 +833,7 @@ class TaskSnapshot {
       errorCode: result[13] as String?,
       rawError: result[14] as String?,
       createdAtMs: result[15]! as int,
+      updatedAtMs: result[16] as int?,
     );
   }
 
@@ -841,7 +846,7 @@ class TaskSnapshot {
     if (identical(this, other)) {
       return true;
     }
-    return _deepEquals(id, other.id) && _deepEquals(sourceUrl, other.sourceUrl) && _deepEquals(normalisedUrl, other.normalisedUrl) && _deepEquals(title, other.title) && _deepEquals(thumbnailUrl, other.thumbnailUrl) && _deepEquals(choice, other.choice) && _deepEquals(status, other.status) && _deepEquals(stage, other.stage) && _deepEquals(percent, other.percent) && _deepEquals(downloadedBytes, other.downloadedBytes) && _deepEquals(totalBytes, other.totalBytes) && _deepEquals(speedBps, other.speedBps) && _deepEquals(etaSec, other.etaSec) && _deepEquals(errorCode, other.errorCode) && _deepEquals(rawError, other.rawError) && _deepEquals(createdAtMs, other.createdAtMs);
+    return _deepEquals(id, other.id) && _deepEquals(sourceUrl, other.sourceUrl) && _deepEquals(normalisedUrl, other.normalisedUrl) && _deepEquals(title, other.title) && _deepEquals(thumbnailUrl, other.thumbnailUrl) && _deepEquals(choice, other.choice) && _deepEquals(status, other.status) && _deepEquals(stage, other.stage) && _deepEquals(percent, other.percent) && _deepEquals(downloadedBytes, other.downloadedBytes) && _deepEquals(totalBytes, other.totalBytes) && _deepEquals(speedBps, other.speedBps) && _deepEquals(etaSec, other.etaSec) && _deepEquals(errorCode, other.errorCode) && _deepEquals(rawError, other.rawError) && _deepEquals(createdAtMs, other.createdAtMs) && _deepEquals(updatedAtMs, other.updatedAtMs);
   }
 
   @override
@@ -850,7 +855,7 @@ class TaskSnapshot {
 
   @override
   String toString() {
-    return 'TaskSnapshot(id: $id, sourceUrl: $sourceUrl, normalisedUrl: $normalisedUrl, title: $title, thumbnailUrl: $thumbnailUrl, choice: $choice, status: $status, stage: $stage, percent: $percent, downloadedBytes: $downloadedBytes, totalBytes: $totalBytes, speedBps: $speedBps, etaSec: $etaSec, errorCode: $errorCode, rawError: $rawError, createdAtMs: $createdAtMs)';
+    return 'TaskSnapshot(id: $id, sourceUrl: $sourceUrl, normalisedUrl: $normalisedUrl, title: $title, thumbnailUrl: $thumbnailUrl, choice: $choice, status: $status, stage: $stage, percent: $percent, downloadedBytes: $downloadedBytes, totalBytes: $totalBytes, speedBps: $speedBps, etaSec: $etaSec, errorCode: $errorCode, rawError: $rawError, createdAtMs: $createdAtMs, updatedAtMs: $updatedAtMs)';
   }
 }
 

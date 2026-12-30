@@ -134,6 +134,7 @@ class TaskSnapshot {
   String? errorCode;
   String? rawError;              // max 20 KB
   late int createdAtMs;
+  int? updatedAtMs;              // last change; the newest failure is listed first
 }
 
 class TaskEvent {

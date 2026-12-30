@@ -35,6 +35,9 @@ class DownloadController extends GetxController
   final accepted = false.obs;
   String? _pendingText;
   PlatformException? lastFailure;
+
+  /// The error on screen is about a private tab: no log, no report.
+  bool privateFailure = false;
   final Stream<TaskEvent> events;
   final bool sharing;
   final link = TextEditingController();
@@ -61,7 +64,13 @@ class DownloadController extends GetxController
   final tasks = <TaskSnapshot>[].obs;
   final files = <SavedFileRow>[].obs;
   final query = ''.obs;
-  final tab = 0.obs;
+
+  /// Settings instead of Downloads.
+  final inSettings = false.obs;
+
+  /// More than three failures stay folded until the user asks for them.
+  final allFailures = false.obs;
+  final scroll = ScrollController();
   final info = Rxn<MediaInfo>();
   final selected = <int>{}.obs;
   final playlistChoice = FormatChoice(kind: MediaKind.video).obs;
@@ -104,12 +113,17 @@ class DownloadController extends GetxController
     accepted.value = true;
     final current = settings.value!;
     if (!sharing) {
-      _events = events.listen((_) => refreshTasks(), onError: report);
+      _events = events.listen(
+        (_) => refreshTasks(),
+        onError: (Object e, StackTrace s) => report(e, s),
+      );
       _library =
-          (db.select(db.savedFiles)
-                ..orderBy([(t) => OrderingTerm.desc(t.createdAtMs)]))
-              .watch()
-              .listen(files.assignAll, onError: report);
+          (db.select(
+            db.savedFiles,
+          )..orderBy([(t) => OrderingTerm.desc(t.createdAtMs)])).watch().listen(
+            files.assignAll,
+            onError: (Object e, StackTrace s) => report(e, s),
+          );
       refreshTasks();
       guard(() async {
         try {
@@ -141,8 +155,9 @@ class DownloadController extends GetxController
   Future<void> checkClipboard() async {
     final prefs = settings.value;
     if (sharing || !accepted.value || prefs?.clipboardDetection != true) return;
+    // A link of a private tab must not be offered: dismissing the offer would store it.
     final uri = UrlExtractor.firstHttpUrl(
-      (await Clipboard.getData(Clipboard.kTextPlain))?.text ?? '',
+      await browserChannel.invokeMethod<String>('clipText') ?? '',
     );
     clipboard.value = null;
     if (uri == null) return;
@@ -194,6 +209,7 @@ class DownloadController extends GetxController
     updates.client.close();
     db.close();
     linkFocus.dispose();
+    scroll.dispose();
     link.dispose();
     super.onClose();
   }
@@ -208,8 +224,17 @@ class DownloadController extends GetxController
     inspect();
   }
 
+  /// The newest things of Downloads are at its top.
+  void showTop() {
+    inSettings.value = false;
+    chosen.clear();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!isClosed && scroll.hasClients) scroll.jumpTo(0);
+    });
+  }
+
   void addLink() {
-    tab.value = 0;
+    showTop();
     if (busy.value) return;
     info.value = null;
     error.value = '';
@@ -218,6 +243,17 @@ class DownloadController extends GetxController
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!isClosed && adding.value) linkFocus.requestFocus();
     });
+  }
+
+  /// Ends the form for a link with whatever it found or refused.
+  void closeForm() {
+    linkFocus.unfocus();
+    adding.value = false;
+    browserFallback.value = false;
+    fromBrowser = false;
+    info.value = null;
+    error.value = '';
+    notice.value = '';
   }
 
   @override
@@ -240,14 +276,13 @@ class DownloadController extends GetxController
     // A notification tapped over the player or a dialog must show what it names.
     Get.key.currentState?.popUntil((route) => route.isFirst);
     if (contentUri == 'add') return addLink();
-    if (contentUri == 'downloads' || contentUri == 'invalid') {
-      tab.value = 0;
-      adding.value = false;
-      if (contentUri == 'invalid') error.value = 'Use a public HTTPS address.';
+    showTop();
+    if (!busy.value && info.value == null) adding.value = false;
+    if (contentUri == 'invalid') error.value = 'Use a public HTTPS address.';
+    if (const ['downloads', 'invalid', 'completed'].contains(contentUri)) {
+      guard(refreshLibrary);
       return;
     }
-    tab.value = 1;
-    if (contentUri == 'completed') return;
     guard(() async {
       await refreshTasks();
       final store = db;
@@ -258,10 +293,20 @@ class DownloadController extends GetxController
     });
   }
 
-  void report(Object e, [StackTrace? stack]) {
-    Diagnostics.record('App', e, stack);
-    lastFailure = e is PlatformException ? e : null;
+  void report(Object e, [StackTrace? stack, bool private = false]) {
+    if (!private) Diagnostics.record('App', e, stack);
+    _failed(e, private);
     error.value = e is PlatformException ? (e.message ?? e.code) : e.toString();
+  }
+
+  /// The engine's words can name the video, so nothing but the code of a private failure is kept.
+  void _failed(Object e, bool private) {
+    privateFailure = private;
+    lastFailure = e is! PlatformException
+        ? null
+        : private
+        ? PlatformException(code: e.code)
+        : e;
   }
 
   Future<String> errorLog({
@@ -286,13 +331,23 @@ class DownloadController extends GetxController
     );
   }
 
-  Future<void> guard(Future<void> Function() fn) async {
+  Future<void> guard(Future<void> Function() fn, {bool private = false}) async {
     try {
       await fn();
     } catch (e, stack) {
-      report(e, stack);
+      report(e, stack, private);
     }
   }
+
+  /// Removes failed downloads with what they had already received. One that was started
+  /// again meanwhile stays.
+  Future<void> clearFailed(List<TaskSnapshot> failed) => guard(() async {
+    for (final task in failed) {
+      await api.remove(task.id);
+    }
+    allFailures.value = false;
+    await refreshTasks();
+  });
 
   Future<void> refreshTasks() async {
     if (sharing) return;
@@ -355,6 +410,7 @@ class DownloadController extends GetxController
       // A private video that could not be added must not wait behind the browser.
       _request++;
       fromPrivate = false;
+      lastFailure = null;
       info.value = null;
       error.value = '';
       notice.value = '';
@@ -372,6 +428,8 @@ class DownloadController extends GetxController
       info.value = null;
       busy.value = false;
       fromBrowser = false;
+      // Settings offers a report about the last failure; a closed sheet is over.
+      lastFailure = null;
       error.value = '';
       notice.value = '';
       browserFallback.value = false;
@@ -392,6 +450,7 @@ class DownloadController extends GetxController
             if (reply['status'] == 'added' && asked == _request) {
               pending = false;
               info.value = null;
+              fromBrowser = false;
             }
             return reply;
           case 'openSaved':
@@ -498,7 +557,7 @@ class DownloadController extends GetxController
         final index = raw['choice'] as int;
         if (index < 0 || index >= options.length || busy.value) return;
         pending = false;
-        tab.value = 0;
+        inSettings.value = false;
         subtitles.assignAll((raw['selected'] as List).cast<String>());
         await enqueue(
           options[index].$2,
@@ -525,9 +584,9 @@ class DownloadController extends GetxController
       if (raw is String &&
           const ['downloads', 'library', 'settings'].contains(raw)) {
         if (!sharing) {
-          tab.value = const ['downloads', 'library', 'settings'].indexOf(raw);
+          inSettings.value = raw == 'settings';
           adding.value = false;
-          if (tab.value == 1) await refreshLibrary();
+          if (!inSettings.value) await refreshLibrary();
         }
         return;
       }
@@ -542,7 +601,7 @@ class DownloadController extends GetxController
         error.value = 'Unsupported media link.';
         return;
       }
-      tab.value = 0;
+      inSettings.value = false;
       await inspect(
         browserSource: source,
         browserUrl: selectedUrl as String,
@@ -584,6 +643,7 @@ class DownloadController extends GetxController
       'error': reason,
     };
     final media = info.value;
+    final private = fromPrivate;
     final options = media == null ? null : browserFormats(media);
     final index = args['choice'] as int;
     if (media == null ||
@@ -637,10 +697,10 @@ class DownloadController extends GetxController
     } on PlatformException catch (e, stack) {
       if (e.code == 'ALREADY_QUEUED') return {'status': 'queued'};
       if (e.code == 'FOLDER') return {'status': 'folder', 'error': e.message};
-      if (!fromPrivate) Diagnostics.record('App', e, stack);
+      if (!private) Diagnostics.record('App', e, stack);
       return failed('Could not add this download.');
     } catch (e, stack) {
-      if (!fromPrivate) Diagnostics.record('App', e, stack);
+      if (!private) Diagnostics.record('App', e, stack);
       return failed('Could not add this download.');
     } finally {
       busy.value = false;
@@ -701,6 +761,7 @@ class DownloadController extends GetxController
   }) async {
     if (!accepted.value) return;
     lastFailure = null;
+    privateFailure = private;
     clipboard.value = null;
     final request = ++_request;
     final url = browserSource ?? UrlExtractor.firstHttpUrl(link.text);
@@ -797,7 +858,7 @@ class DownloadController extends GetxController
       }
     } catch (e, stack) {
       if (request != _request) return;
-      lastFailure = e is PlatformException ? e : null;
+      _failed(e, private);
       if (lastFailure?.code == 'E12') {
         error.value = failureReason('E12');
         if (!private) {
@@ -858,13 +919,14 @@ class DownloadController extends GetxController
 
   Future<void> loadMore() async {
     final media = info.value!;
+    final private = fromPrivate;
     busy.value = true;
-    await guard(() async {
+    try {
       final page = await api.getEntries(
         media.sourceUrl,
         entries.length,
         50,
-        fromPrivate,
+        private,
       );
       if (media != info.value) return;
       entries.addAll(page.entries);
@@ -876,8 +938,12 @@ class DownloadController extends GetxController
         );
       }
       more.value = page.hasMore;
-    });
-    busy.value = false;
+    } catch (e, stack) {
+      if (media == info.value) report(e, stack, private);
+    } finally {
+      // Another lookup has its own.
+      if (media == info.value) busy.value = false;
+    }
   }
 
   Future<void> enqueue(
@@ -887,6 +953,7 @@ class DownloadController extends GetxController
   }) async {
     if (busy.value && fromBrowser) return;
     final media = info.value!;
+    final private = fromPrivate;
     busy.value = true;
     error.value = '';
     notice.value = '';
@@ -980,7 +1047,7 @@ class DownloadController extends GetxController
       } else {
         await refreshTasks();
       }
-    });
+    }, private: private);
     busy.value = false;
   }
 
@@ -1048,9 +1115,10 @@ class DownloadController extends GetxController
     engineBusy.value = false;
   }
 
-  /// Installs the latest engine, then retries [task] if that changed the engine.
-  Future<void> updateEngineAndRetry(TaskSnapshot task) async {
-    if (engineBusy.value) return;
+  /// Installs the latest engine, then retries [task] if that changed the engine. True when it did.
+  Future<bool> updateEngineAndRetry(TaskSnapshot task) async {
+    if (engineBusy.value) return false;
+    var retried = false;
     engineBusy.value = true;
     error.value = '';
     await guard(() async {
@@ -1061,10 +1129,13 @@ class DownloadController extends GetxController
         await api.showToast('Engine is up to date');
         return;
       }
+      retried = true;
       await api.retry(task.id);
       await refreshTasks();
     });
     engineBusy.value = false;
+    // An error is shown on the screen behind.
+    return retried || error.isNotEmpty;
   }
 }
 

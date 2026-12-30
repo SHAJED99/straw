@@ -138,15 +138,24 @@ internal class BrowserTab(context: Context, val privateTab: Boolean, profile: St
     /** Where the last full load ended, after redirects. */
     private var landedUrl: String? = null
     private val seenAt = mutableMapOf<String, Long>()
+    /** Seen around a change of video, so they may belong to the one before. Never chosen by themselves. */
+    private val uncertain = mutableSetOf<String>()
     var preview: Bitmap? = null
         private set
     /** Counts documents: an answer for an earlier one is dropped. */
     @Volatile var generation = 0
         private set
     /** Counts videos inside one document, for pages that change them without loading. */
-    private var part = 0
+    @Volatile private var part = 0
     private var overVideo = false
     private var lastTouch = 0L
+    /** A finger rests on the page and has not moved. */
+    private var resting = false
+    private val slop = android.view.ViewConfiguration.get(context).scaledTouchSlop
+    /** The address the site answered with an error (HTTP 404), and what to say, until its page starts. */
+    private var refusal: Pair<String, String>? = null
+    /** The page waits for files the user is choosing. */
+    private var upload: ValueCallback<Array<Uri>>? = null
     private var x = 0f
     private var y = 0f
 
@@ -158,7 +167,7 @@ internal class BrowserTab(context: Context, val privateTab: Boolean, profile: St
     /** Null for a page that could not load: its title would be that of Android's error page. */
     val title: String? get() = web.title?.takeIf { it.isNotBlank() && deferredPage == null && !loadFailed }
     val loading get() = !home && web.progress < 100
-    /** How many videos the main button may announce. */
+    /** How many videos the old browser's button announces. */
     val mediaCount get() = if (BrowserSource.videoPage(web.url) != null) 1 else BrowserSource.count(sources.values)
     /** The page's address before a redirect. After a move inside the page it may be the previous video's. */
     val askedAddress get() = if (web.url == landedUrl) BrowserSource.lookupPage(web.originalUrl) else null
@@ -193,16 +202,24 @@ internal class BrowserTab(context: Context, val privateTab: Boolean, profile: St
         web.setOnScrollChangeListener { _, _, y, _, old -> if (host.isCurrent(this) && !home) host.scrolled(this, y, old) }
         web.setOnTouchListener { _, event ->
             if (event.actionMasked == MotionEvent.ACTION_UP || event.actionMasked == MotionEvent.ACTION_CANCEL) host.released(this)
-            if (event.actionMasked == MotionEvent.ACTION_DOWN) {
-                host.touched(this)
-                x = event.x
-                y = event.y
-                overVideo = false
-                val touch = event.downTime
-                lastTouch = touch
-                web.evaluateJavascript(mediaProbe(true, x / web.width.coerceAtLeast(1), y / web.height.coerceAtLeast(1))) { result ->
-                    if (lastTouch == touch) overVideo = result != null && result.startsWith("[") && !result.startsWith("[\"miss\"")
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    host.touched(this)
+                    x = event.x
+                    y = event.y
+                    overVideo = false
+                    resting = true
+                    val touch = event.downTime
+                    lastTouch = touch
+                    // The page is asked only for a finger that stays, just before Android calls it a long press.
+                    web.postDelayed({
+                        if (resting && lastTouch == touch) web.evaluateJavascript(mediaProbe(true, x / web.width.coerceAtLeast(1), y / web.height.coerceAtLeast(1))) { result ->
+                            if (lastTouch == touch) overVideo = result != null && result.startsWith("[") && !result.startsWith("[\"miss\"")
+                        }
+                    }, 120)
                 }
+                MotionEvent.ACTION_MOVE -> if (maxOf(kotlin.math.abs(event.x - x), kotlin.math.abs(event.y - y)) > slop) resting = false
+                else -> resting = false
             }
             false
         }
@@ -214,7 +231,7 @@ internal class BrowserTab(context: Context, val privateTab: Boolean, profile: St
                 offer(null, listOf(file), null, generation)
                 true
             } else if (overVideo && hit.type == WebView.HitTestResult.UNKNOWN_TYPE) {
-                scan(true, true)
+                scan(true)
                 true
             } else if (hit.type == WebView.HitTestResult.SRC_IMAGE_ANCHOR_TYPE) {
                 // For a picture inside a link the result names the picture; the link comes later.
@@ -236,7 +253,6 @@ internal class BrowserTab(context: Context, val privateTab: Boolean, profile: St
             else {
                 add(generation, file)
                 if (host.canOffer(this) && offeredFor != lastTouch) { offeredFor = lastTouch; offer(null, listOf(file), null, generation) }
-                else if (host.canOffer(this)) host.message("Straw found a file. Tap Download to save it.")
             }
         }
     }
@@ -264,8 +280,17 @@ internal class BrowserTab(context: Context, val privateTab: Boolean, profile: St
             if (icon != null && !privateTab && host.isOpen(this@BrowserTab)) host.icon(this@BrowserTab, icon)
         }
 
-        override fun onShowFileChooser(view: WebView, done: ValueCallback<Array<Uri>>, params: FileChooserParams) =
-            host.isShown(this@BrowserTab) && host.chooseFiles(this@BrowserTab, params) { done.onReceiveValue(it) }
+        override fun onShowFileChooser(view: WebView, done: ValueCallback<Array<Uri>>, params: FileChooserParams): Boolean {
+            endUpload()
+            if (!host.isShown(this@BrowserTab)) return false
+            upload = done
+            val opened = host.chooseFiles(this@BrowserTab, params) { files ->
+                // Another page may be here by now. The one that asked got its answer when it left.
+                if (upload === done) { upload = null; done.onReceiveValue(files) }
+            }
+            if (!opened && upload === done) upload = null
+            return opened
+        }
 
         override fun onPermissionRequest(request: PermissionRequest) {
             request.deny()
@@ -324,7 +349,9 @@ internal class BrowserTab(context: Context, val privateTab: Boolean, profile: St
         override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
             pageUrl = url
             landedUrl = url
-            resetPage()
+            // The site's answer is known before its page starts. One for another address belongs to a page that never came.
+            resetPage(refusal?.takeIf { it.first == url.substringBefore('#') }?.second)
+            refusal = null
         }
 
         override fun doUpdateVisitedHistory(view: WebView, url: String, isReload: Boolean) {
@@ -336,13 +363,18 @@ internal class BrowserTab(context: Context, val privateTab: Boolean, profile: St
                 web.clearHistory()
                 host.changed(this@BrowserTab)
             }
-            if (before != null && !BrowserSource.sameVideoPage(before, url)) dropOldSources()
+            if (before != null && !BrowserSource.sameVideoPage(before, url)) {
+                // Some sites answer 404 with a page that works. The answer was about the address before.
+                if (!loadFailed) error = null
+                dropOldSources()
+            }
             // A page can add addresses without loading again; the arrows must follow.
             else host.changed(this@BrowserTab)
         }
 
         override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
             val id = generation
+            val video = part
             val raw = request.url.toString()
             if (request.isForMainFrame) asked = raw
             if (BrowserSource.page(raw) == null) {
@@ -353,6 +385,7 @@ internal class BrowserTab(context: Context, val privateTab: Boolean, profile: St
                     val headers = request.requestHeaders
                     main.post {
                         add(id, source)
+                        if (id == generation && video != part) uncertain += source.url
                         if (id == generation && source.url in sources && host.isOpen(this@BrowserTab)) {
                             val context = PlaylistRequest.observed(source, web.url, headers, privateTab, web.title)
                             if (context == null) playlists.remove(source.url)
@@ -366,12 +399,15 @@ internal class BrowserTab(context: Context, val privateTab: Boolean, profile: St
 
         override fun onPageFinished(view: WebView, url: String) {
             upgraded = null
+            refusal = null
+            // An error answer without a page of its own: Android put its error page there.
+            val id = generation
+            if (error != null && !loadFailed) view.evaluateJavascript("location.protocol") {
+                if (it == "\"chrome-error:\"" && id == generation && error != null) { loadFailed = true; host.changed(this@BrowserTab) }
+            }
             if (error != null || url != web.url || !host.isOpen(this@BrowserTab)) return
             if (!privateTab) sessionUrl = url.takeIf { BrowserSource.page(it) != null }
             host.visited(this@BrowserTab, url)
-            scan()
-            val id = generation
-            web.postDelayed({ if (host.isCurrent(this@BrowserTab) && !home && id == generation) scan() }, 1500)
         }
 
         override fun onReceivedError(view: WebView, request: WebResourceRequest, err: WebResourceError) {
@@ -382,7 +418,10 @@ internal class BrowserTab(context: Context, val privateTab: Boolean, profile: St
             if (err.url == asked) resetPage("This site's security certificate is not valid, so the page was not opened.", unreachable = true)
         }
         override fun onReceivedHttpError(view: WebView, request: WebResourceRequest, response: WebResourceResponse) {
-            if (request.isForMainFrame) resetPage("Page unavailable (HTTP ${response.statusCode}).")
+            if (!request.isForMainFrame) return
+            val url = request.url.toString().substringBefore('#')
+            refusal = url to "Page unavailable (HTTP ${response.statusCode})."
+            if (url == pageUrl?.substringBefore('#')) resetPage(refusal?.second)
         }
         override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
             host.lost(this@BrowserTab)
@@ -394,22 +433,30 @@ internal class BrowserTab(context: Context, val privateTab: Boolean, profile: St
         generation++
         sources.clear()
         seenAt.clear()
+        uncertain.clear()
         playlists.clear()
+        endUpload()
         error = problem
         speed = null
         loadFailed = unreachable
         host.replaced(this)
     }
 
+    /** A page that is gone needs no files any more. Each request must get exactly one answer. */
+    private fun endUpload() { upload?.let { upload = null; it.onReceiveValue(null) } }
+
     /**
      * The page moved to another video without loading again. A stream seen just before the
-     * address changed usually belongs to the new video. An open save sheet keeps its own link.
+     * address changed usually belongs to the new video, but only the user can tell. An open save
+     * sheet keeps its own link.
      */
     private fun dropOldSources() {
         part++
         val limit = SystemClock.elapsedRealtime() - 2000
         val old = sources.keys.filter { (seenAt[it] ?: 0L) < limit }
         old.forEach { sources.remove(it); playlists.remove(it); seenAt.remove(it) }
+        uncertain.clear()
+        uncertain += sources.keys
         host.changed(this)
     }
 
@@ -431,6 +478,7 @@ internal class BrowserTab(context: Context, val privateTab: Boolean, profile: St
 
     fun destroy() {
         generation++
+        endUpload()
         (web.parent as? ViewGroup)?.removeView(web)
         web.destroy()
         preview = null
@@ -475,14 +523,13 @@ internal class BrowserTab(context: Context, val privateTab: Boolean, profile: St
     }
 
     private fun add(id: Int, source: BrowserSource) {
-        if (!host.isOpen(this) || error != null || generation != id || sources.size >= 32) return
-        if (sources.putIfAbsent(source.url, source) == null) {
-            seenAt[source.url] = SystemClock.elapsedRealtime()
-            host.changed(this)
-        }
+        if (!host.isOpen(this) || error != null || generation != id || sources.size >= 32 && source.url !in sources) return
+        seenAt[source.url] = SystemClock.elapsedRealtime()
+        if (sources.putIfAbsent(source.url, source) == null) host.changed(this)
+        else uncertain -= source.url // Asked for again, so the page still uses it.
     }
 
-    /** The main button: offers the page's video, or loads a failed page again. */
+    /** "Scan for videos": offers the page's video, or loads a failed page again. */
     fun pick() {
         if (error != null) return web.reload()
         // Nothing has arrived yet. A sheet opened now would close again when the page appears.
@@ -493,14 +540,15 @@ internal class BrowserTab(context: Context, val privateTab: Boolean, profile: St
             if (loading) return host.message("The page is still loading. Try again in a moment.")
         }
         var answered = false
-        scan(true) { answered = true }
+        scan(false) { answered = true }
         // A page that is busy answers nothing, and a tap must never seem lost.
         main.postDelayed({
             if (!answered && id == generation && host.isShown(this)) host.message("The page is still loading. Try again in a moment.")
         }, 1500)
     }
 
-    private fun scan(choose: Boolean = false, pressed: Boolean = false, answered: () -> Unit = {}) {
+    /** What it finds counts for this search only; [sources] holds what the page really asked for. */
+    private fun scan(pressed: Boolean, answered: () -> Unit = {}) {
         val id = generation
         val video = part
         val px = x / web.width.coerceAtLeast(1)
@@ -513,8 +561,7 @@ internal class BrowserTab(context: Context, val privateTab: Boolean, profile: St
             val found = (3 until minOf(35, data.length())).mapNotNull {
                 BrowserSource.detect(data.optString(it))
             }.distinctBy { it.url }
-            found.forEach { add(id, it) }
-            if (!choose || !host.isShown(this) || scope == "miss") return@evaluateJavascript
+            if ( !host.isShown(this) || scope == "miss") return@evaluateJavascript
             if (scope == "protected") return@evaluateJavascript host.message("Protected video is unsupported.")
             val duration = data.optLong(1).takeIf { it > 0 }
             val page = BrowserSource.lookupPage(web.url)
@@ -524,7 +571,8 @@ internal class BrowserTab(context: Context, val privateTab: Boolean, profile: St
                 known -> emptyList()
                 scope == "target" -> BrowserSource.choices(found)
                 scope == "blob" && data.optInt(2) <= 1 ->
-                    BrowserSource.choices(sources.values.filter { it.format in setOf("HLS", "DASH") }).takeIf { it.size == 1 }.orEmpty()
+                    BrowserSource.choices(sources.values.filter { it.format in setOf("HLS", "DASH") })
+                        .takeIf { it.size == 1 && it.single().url !in uncertain }.orEmpty()
                 else -> emptyList()
             }
             if (known) return@evaluateJavascript offer(page, emptyList(), null, id)
@@ -539,7 +587,7 @@ internal class BrowserTab(context: Context, val privateTab: Boolean, profile: St
 
     private fun offer(page: String?, files: List<BrowserSource>, seconds: Long?, id: Int, pageFirst: Boolean = false) {
         if (!host.isShown(this) || generation != id) return
-        if (page == null && files.isEmpty()) return host.message("No video found that Straw can save.")
+        if (page == null && files.isEmpty()) return host.message("No video found on this page. Start playing it, then scan again.")
         host.offer(this, Offer(page, files, seconds, pageFirst))
     }
 

@@ -124,6 +124,7 @@ abstract class BridgeActivity : FlutterActivity() {
                         viewer?.restyle()
                         result.success(null)
                     }
+                    call.method == "clipText" -> result.success(BrowserWindow.clipText(this@BridgeActivity))
                     call.method == "dispose" -> {
                         viewer?.dispose()
                         viewer = null

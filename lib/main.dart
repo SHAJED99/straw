@@ -90,29 +90,11 @@ ThemeData strawTheme(Brightness brightness) {
       errorBorder: field(BorderSide(color: colors.error)),
       focusedErrorBorder: field(BorderSide(color: colors.error, width: 2)),
     ),
-    // Selection never relies on the pale colour alone.
-    navigationBarTheme: NavigationBarThemeData(
-      backgroundColor: colors.surfaceContainer,
-      indicatorColor: colors.secondaryContainer,
-      indicatorShape: StadiumBorder(
-        side: BorderSide(color: colors.secondary, width: 2),
-      ),
-      iconTheme: WidgetStateProperty.resolveWith(
-        (states) => IconThemeData(
-          color: states.contains(WidgetState.selected)
-              ? colors.onSecondaryContainer
-              : colors.onSurfaceVariant,
-        ),
-      ),
-      labelTextStyle: WidgetStateProperty.resolveWith(
-        (states) => states.contains(WidgetState.selected)
-            ? TextStyle(
-                fontSize: 12,
-                color: colors.onSurface,
-                fontWeight: FontWeight.w700,
-              )
-            : TextStyle(fontSize: 12, color: colors.onSurfaceVariant),
-      ),
+    floatingActionButtonTheme: FloatingActionButtonThemeData(
+      backgroundColor: colors.primary,
+      foregroundColor: colors.onPrimary,
+      elevation: 2,
+      shape: const StadiumBorder(),
     ),
     switchTheme: SwitchThemeData(
       trackColor: WidgetStateProperty.resolveWith(
@@ -317,116 +299,126 @@ class Home extends GetView<DownloadController> {
         ),
       );
     }
-    return Obx(
-      () => PopScope(
+    return Obx(() {
+      final settings = c.inSettings.value;
+      final chosen = c.chosen.length;
+      // The form for a link, or what it found.
+      final composing =
+          c.adding.value ||
+          c.busy.value ||
+          c.info.value != null ||
+          c.error.isNotEmpty && (c.fromBrowser || c.browserFallback.value);
+      return PopScope(
         canPop: c.browsing.value,
         onPopInvokedWithResult: (popped, _) {
           if (popped) return;
-          if (c.adding.value && !c.busy.value) {
-            c.linkFocus.unfocus();
-            c.adding.value = false;
-            c.info.value = null;
+          if (settings) {
+            c.openBrowser(home: true);
+          } else if (chosen > 0) {
+            c.chosen.clear();
+          } else if (!c.busy.value &&
+              (c.adding.value || composing && !c.fromBrowser)) {
+            c.closeForm();
           } else {
             c.openBrowser(home: true);
           }
         },
         child: Scaffold(
-          appBar: AppBar(
-            leading: IconButton(
-              tooltip: 'Back to browser',
-              onPressed: c.busy.value || c.browsing.value
-                  ? null
-                  : () => c.openBrowser(home: true),
-              icon: const Icon(Icons.arrow_back),
-            ),
-            title: Text(c.tab.value == 2 ? 'Settings' : 'Downloads'),
-            actions: [
-              // Beside large words the title would be cut off.
-              if (c.tab.value != 2 &&
-                  MediaQuery.textScalerOf(context).scale(14) > 18)
-                IconButton(
-                  tooltip: 'Add link',
-                  onPressed: c.busy.value ? null : c.addLink,
-                  icon: const Icon(Icons.add),
-                )
-              else if (c.tab.value != 2)
-                TextButton.icon(
-                  onPressed: c.busy.value ? null : c.addLink,
+          appBar: chosen > 0 && !settings
+              ? selectionBar(context, c)
+              : AppBar(
+                  leading: IconButton(
+                    tooltip: 'Back to browser',
+                    onPressed: c.busy.value || c.browsing.value
+                        ? null
+                        : () => c.openBrowser(home: true),
+                    icon: const Icon(Icons.arrow_back),
+                  ),
+                  title: Text(settings ? 'Settings' : 'Downloads'),
+                ),
+          floatingActionButton: settings || composing || chosen > 0
+              ? null
+              : FloatingActionButton.extended(
+                  onPressed: c.addLink,
                   icon: const Icon(Icons.add),
                   label: const Text('Add link'),
                 ),
-            ],
-          ),
           body: SafeArea(
             child: RefreshIndicator(
-              onRefresh: c.tab.value == 1
-                  ? () => c.guard(c.refreshLibrary)
-                  : c.refreshTasks,
-              child: ListView(
-                // Each list keeps its own place.
-                key: PageStorageKey('list ${c.tab.value}'),
-                physics: const AlwaysScrollableScrollPhysics(),
-                padding: const EdgeInsets.fromLTRB(18, 8, 18, 30),
-                children: [
-                  if (c.error.isNotEmpty && c.tab.value != 0)
-                    const ErrorNotice(),
-                  if (c.tab.value == 0) ...[
-                    if (c.clipboard.value != null) const ClipboardPrompt(),
-                    UpdatePanel(c.updates),
-                    if (c.adding.value ||
-                        c.busy.value ||
-                        c.info.value != null ||
-                        c.error.isNotEmpty ||
-                        c.notice.isNotEmpty)
-                      const Composer(),
-                    const SizedBox(height: 12),
-                    if (c.tasks.isEmpty)
-                      EmptyState(
-                        Icons.download_outlined,
-                        c.files.isEmpty
-                            ? 'No downloads yet'
-                            : 'No active downloads',
-                        'Tap Add link or hold a video in the browser.',
-                        action: c.browsing.value || c.busy.value
-                            ? null
-                            : ('Open browser', () => c.openBrowser(home: true)),
-                      ),
-                    for (final task in c.tasks) TaskCard(task),
-                  ] else if (c.tab.value == 1)
-                    const LibraryView()
-                  else ...[
-                    const Preferences(),
-                    const AboutSection(),
-                  ],
-                ],
-              ),
+              onRefresh: () => c.guard(c.refreshLibrary),
+              child: settings
+                  ? ListView(
+                      // Each screen keeps its own place.
+                      key: const PageStorageKey('settings'),
+                      primary: false,
+                      physics: const AlwaysScrollableScrollPhysics(),
+                      padding: const EdgeInsets.fromLTRB(18, 8, 18, 30),
+                      children: const [
+                        ErrorNotice(),
+                        Preferences(),
+                        AboutSection(),
+                      ],
+                    )
+                  : CustomScrollView(
+                      key: const PageStorageKey('downloads'),
+                      controller: c.scroll,
+                      primary: false,
+                      physics: const AlwaysScrollableScrollPhysics(),
+                      slivers: [
+                        SliverPadding(
+                          // The last row must not stay under Add link.
+                          padding: const EdgeInsets.fromLTRB(18, 8, 18, 110),
+                          sliver: SliverMainAxisGroup(
+                            slivers: [
+                              SliverToBoxAdapter(
+                                child: Column(
+                                  crossAxisAlignment:
+                                      CrossAxisAlignment.stretch,
+                                  children: [
+                                    if (c.clipboard.value != null)
+                                      const ClipboardPrompt(),
+                                    UpdatePanel(c.updates),
+                                    if (composing)
+                                      const Composer()
+                                    else ...[
+                                      const InfoNotice(),
+                                      const ErrorNotice(),
+                                    ],
+                                  ],
+                                ),
+                              ),
+                              // The keys keep an open menu and the search field
+                              // when the other section comes or goes.
+                              if (c.tasks.isNotEmpty)
+                                const QueueView(key: ValueKey('queue')),
+                              if (c.files.isNotEmpty)
+                                const LibraryView(key: ValueKey('library')),
+                              if (c.tasks.isEmpty &&
+                                  c.files.isEmpty &&
+                                  !composing)
+                                SliverToBoxAdapter(
+                                  child: EmptyState(
+                                    Icons.download_outlined,
+                                    'No downloads yet',
+                                    'Tap Add link or hold a video in the browser.',
+                                    action: c.browsing.value
+                                        ? null
+                                        : (
+                                            'Open browser',
+                                            () => c.openBrowser(home: true),
+                                          ),
+                                  ),
+                                ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
             ),
           ),
-          bottomNavigationBar: c.tab.value == 2
-              ? null
-              : SystemBars(
-                  colors.surfaceContainer,
-                  child: NavigationBar(
-                    selectedIndex: c.tab.value,
-                    onDestinationSelected: (i) {
-                      c.tab.value = i;
-                      if (i == 1) c.guard(c.refreshLibrary);
-                    },
-                    destinations: const [
-                      NavigationDestination(
-                        icon: Icon(Icons.downloading_rounded),
-                        label: 'Active',
-                      ),
-                      NavigationDestination(
-                        icon: Icon(Icons.video_library_outlined),
-                        label: 'Completed',
-                      ),
-                    ],
-                  ),
-                ),
         ),
-      ),
-    );
+      );
+    });
   }
 }
 
@@ -493,19 +485,8 @@ class Composer extends GetView<DownloadController> {
             const SizedBox(height: 8),
             Text(media == null ? 'Looking up video…' : 'Please wait…'),
           ],
-          if (c.notice.isNotEmpty)
-            Card(
-              child: ListTile(
-                leading: const Icon(Icons.info_outline),
-                title: Text(c.notice.value),
-                trailing: IconButton(
-                  tooltip: 'Dismiss',
-                  icon: const Icon(Icons.close),
-                  onPressed: () => c.notice.value = '',
-                ),
-              ),
-            ),
-          if (c.error.isNotEmpty) const ErrorNotice(),
+          const InfoNotice(),
+          const ErrorNotice(),
           if (c.error.isNotEmpty &&
               c.fromBrowser &&
               c.lastFailure?.code == 'E12')

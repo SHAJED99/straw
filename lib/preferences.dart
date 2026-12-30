@@ -80,6 +80,7 @@ class ClipboardPrompt extends GetView<DownloadController> {
           subtitle: Text(url.host),
           onTap: () {
             c.link.text = url.toString();
+            c.adding.value = true;
             c.inspect();
           },
           trailing: IconButton(

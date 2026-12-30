@@ -39,47 +39,80 @@ List<SavedFileRow> libraryResults(
   return list;
 }
 
-class LibraryView extends GetView<DownloadController> {
-  const LibraryView({super.key});
-
-  Future<void> remove(BuildContext context, List<SavedFileRow> rows) async {
-    final c = controller;
-    if (!await confirm(
-      context,
-      'Delete from device?',
-      rows.length == 1
-          ? rows.single.displayName
-          : 'Delete ${rows.length} selected files?',
-      'Delete',
-    )) {
-      return;
-    }
-    var failures = 0;
-    for (final file in rows) {
-      try {
-        if (!await c.api.deleteFile(file.contentUri)) {
-          Diagnostics.record('Library delete', 'Permission denied');
-          failures++;
-          continue;
-        }
-        await (c.db.delete(
-          c.db.savedFiles,
-        )..where((t) => t.id.equals(file.id))).go();
-        c.chosen.remove(file.id);
-        final thumb = file.thumbnailPath;
-        if (thumb != null && await File(thumb).exists()) {
-          await File(thumb).delete();
-        }
-      } catch (e, stack) {
-        Diagnostics.record('Library delete', e, stack);
+Future<void> removeFiles(
+  BuildContext context,
+  DownloadController c,
+  List<SavedFileRow> rows,
+) async {
+  if (!await confirm(
+    context,
+    'Delete from device?',
+    rows.length == 1
+        ? rows.single.displayName
+        : 'Delete ${rows.length} selected files?',
+    'Delete',
+  )) {
+    return;
+  }
+  var failures = 0;
+  for (final file in rows) {
+    try {
+      if (!await c.api.deleteFile(file.contentUri)) {
+        Diagnostics.record('Library delete', 'Permission denied');
         failures++;
+        continue;
       }
-    }
-    if (failures > 0) {
-      c.error.value =
-          'Could not delete $failures file(s). Check storage access.';
+      await (c.db.delete(
+        c.db.savedFiles,
+      )..where((t) => t.id.equals(file.id))).go();
+      c.chosen.remove(file.id);
+      final thumb = file.thumbnailPath;
+      if (thumb != null && await File(thumb).exists()) {
+        await File(thumb).delete();
+      }
+    } catch (e, stack) {
+      Diagnostics.record('Library delete', e, stack);
+      failures++;
     }
   }
+  if (failures > 0) {
+    // Not about the last lookup, which may have been private.
+    c.privateFailure = false;
+    c.lastFailure = null;
+    c.error.value = 'Could not delete $failures file(s). Check storage access.';
+  }
+}
+
+/// The files the user selected, in place of the title, so it stays in reach in a long list.
+AppBar selectionBar(BuildContext context, DownloadController c) {
+  final files = c.files.where((f) => c.chosen.contains(f.id)).toList();
+  return AppBar(
+    leading: IconButton(
+      tooltip: 'Clear selection',
+      icon: const Icon(Icons.close),
+      onPressed: c.chosen.clear,
+    ),
+    title: Text('${files.length} selected'),
+    actions: [
+      IconButton(
+        tooltip: 'Share selected',
+        icon: const Icon(Icons.share),
+        onPressed: () => c.guard(
+          () =>
+              c.api.shareFiles(files.map((f) => f.contentUri).toList(), '*/*'),
+        ),
+      ),
+      IconButton(
+        tooltip: 'Delete selected',
+        icon: const Icon(Icons.delete_outline),
+        onPressed: () => removeFiles(context, c, files),
+      ),
+    ],
+  );
+}
+
+class LibraryView extends GetView<DownloadController> {
+  const LibraryView({super.key});
 
   void detail(BuildContext context, SavedFileRow f) {
     showDialog<void>(
@@ -120,170 +153,132 @@ class LibraryView extends GetView<DownloadController> {
         if (!c.chosen.remove(f.id)) c.chosen.add(f.id);
       }
 
-      return Column(
+      final head = Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          if (c.files.isNotEmpty) ...[
-            TextFormField(
-              initialValue: c.query.value,
-              onChanged: (v) => c.query.value = v,
-              decoration: const InputDecoration(
-                hintText: 'Search library',
-                prefixIcon: Icon(Icons.search),
-              ),
-            ),
-            const SizedBox(height: 8),
-            Wrap(
-              // As wide as the list, so the order stands at its end.
-              alignment: WrapAlignment.spaceBetween,
-              crossAxisAlignment: WrapCrossAlignment.center,
-              children: [
-                Wrap(
-                  spacing: 8,
-                  children: [
-                    for (final f in LibraryFilter.values)
-                      ChoiceChip(
-                        label: Text(f.name.capitalizeFirst!),
-                        selected: c.filter.value == f,
-                        onSelected: (_) => c.filter.value = f,
+          SectionTitle(
+            'Completed',
+            end: Semantics(
+              label: 'Sort',
+              child: DropdownButtonHideUnderline(
+                child: DropdownButton<LibrarySort>(
+                  value: c.sort.value,
+                  items: [
+                    for (final f in LibrarySort.values)
+                      DropdownMenuItem(
+                        value: f,
+                        child: Text(f.name.capitalizeFirst!),
                       ),
                   ],
+                  onChanged: (v) {
+                    if (v != null) c.sort.value = v;
+                  },
                 ),
-                Semantics(
-                  label: 'Sort',
-                  child: DropdownButtonHideUnderline(
-                    child: DropdownButton<LibrarySort>(
-                      value: c.sort.value,
-                      items: [
-                        for (final f in LibrarySort.values)
-                          DropdownMenuItem(
-                            value: f,
-                            child: Text(f.name.capitalizeFirst!),
-                          ),
-                      ],
-                      onChanged: (v) {
-                        if (v != null) c.sort.value = v;
-                      },
-                    ),
-                  ),
-                ),
-              ],
+              ),
             ),
-            const SizedBox(height: 8),
+          ),
+          TextFormField(
+            initialValue: c.query.value,
+            // Files that are no longer in sight must not stay selected.
+            onChanged: (v) {
+              c.query.value = v;
+              c.chosen.clear();
+            },
+            decoration: const InputDecoration(
+              hintText: 'Search downloads',
+              prefixIcon: Icon(Icons.search),
+            ),
+          ),
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 8,
+            children: [
+              for (final f in LibraryFilter.values)
+                ChoiceChip(
+                  label: Text(f.name.capitalizeFirst!),
+                  selected: c.filter.value == f,
+                  onSelected: (_) {
+                    c.filter.value = f;
+                    c.chosen.clear();
+                  },
+                ),
+            ],
+          ),
+          const SizedBox(height: 8),
+        ],
+      );
+      Widget row(SavedFileRow f) => ListTile(
+        contentPadding: const EdgeInsets.only(left: 12),
+        selectedTileColor: Theme.of(context).colorScheme.secondaryContainer,
+        selected: c.chosen.contains(f.id),
+        leading: selection.isNotEmpty
+            // The row itself says whether it is selected.
+            ? ExcludeSemantics(
+                child: Checkbox(
+                  value: c.chosen.contains(f.id),
+                  onChanged: (_) => toggle(f),
+                ),
+              )
+            : _Cover(f),
+        title: Text(
+          fileLabel(f.displayName),
+          maxLines: 2,
+          overflow: TextOverflow.ellipsis,
+        ),
+        subtitle: Text('${f.formatLabel}${size(f.sizeBytes)}'),
+        onLongPress: () => toggle(f),
+        onTap: () {
+          if (selection.isNotEmpty) {
+            toggle(f);
+            return;
+          }
+          Navigator.push(
+            context,
+            MaterialPageRoute<void>(
+              builder: (_) => PlayerScreen(f, c.api, c.db),
+            ),
+          );
+        },
+        trailing: PopupMenuButton<String>(
+          itemBuilder: (_) => const [
+            PopupMenuItem(value: 'info', child: Text('File info')),
+            PopupMenuItem(value: 'external', child: Text('Open with…')),
+            PopupMenuItem(value: 'share', child: Text('Share')),
+            PopupMenuItem(value: 'select', child: Text('Select')),
+            PopupMenuItem(value: 'delete', child: Text('Delete file')),
           ],
-          if (selection.isNotEmpty)
-            Row(
-              children: [
-                Expanded(child: Text('${selection.length} selected')),
-                IconButton(
-                  tooltip: 'Share selected',
-                  icon: const Icon(Icons.share),
-                  onPressed: () => c.guard(
-                    () => c.api.shareFiles(
-                      selection.map((f) => f.contentUri).toList(),
-                      '*/*',
-                    ),
-                  ),
-                ),
-                IconButton(
-                  tooltip: 'Delete selected',
-                  icon: const Icon(Icons.delete_outline),
-                  onPressed: () => remove(context, selection),
-                ),
-                IconButton(
-                  tooltip: 'Clear selection',
-                  icon: const Icon(Icons.close),
-                  onPressed: c.chosen.clear,
-                ),
-              ],
-            ),
-          if (c.files.isEmpty)
-            EmptyState(
-              Icons.video_library_outlined,
-              'No completed downloads',
-              'Finished downloads appear here.',
-              action: c.browsing.value || c.busy.value
-                  ? null
-                  : ('Open browser', () => c.openBrowser(home: true)),
-            )
-          else if (files.isEmpty)
-            const EmptyState(
-              Icons.search_off,
-              'No matching files',
-              'Try another name or choose All.',
+          onSelected: (v) {
+            switch (v) {
+              case 'info':
+                detail(context, f);
+              case 'external':
+                c.guard(() => c.api.openFile(f.contentUri, f.mimeType));
+              case 'share':
+                c.guard(() => c.api.shareFiles([f.contentUri], f.mimeType));
+              case 'select':
+                toggle(f);
+              case 'delete':
+                removeFiles(context, c, [f]);
+            }
+          },
+        ),
+      );
+      return SliverMainAxisGroup(
+        slivers: [
+          SliverToBoxAdapter(child: head),
+          if (files.isEmpty)
+            const SliverToBoxAdapter(
+              child: EmptyState(
+                Icons.search_off,
+                'No matching files',
+                'Try another name or choose All.',
+              ),
             )
           else
-            Section(null, [
-              for (final f in files)
-                ListTile(
-                  contentPadding: const EdgeInsets.only(left: 12),
-                  selectedTileColor: Theme.of(
-                    context,
-                  ).colorScheme.secondaryContainer,
-                  selected: c.chosen.contains(f.id),
-                  leading: selection.isNotEmpty
-                      // The row itself says whether it is selected.
-                      ? ExcludeSemantics(
-                          child: Checkbox(
-                            value: c.chosen.contains(f.id),
-                            onChanged: (_) => toggle(f),
-                          ),
-                        )
-                      : _Cover(f),
-                  title: Text(
-                    fileLabel(f.displayName),
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                  subtitle: Text('${f.formatLabel}${size(f.sizeBytes)}'),
-                  onLongPress: () => toggle(f),
-                  onTap: () {
-                    if (selection.isNotEmpty) {
-                      toggle(f);
-                      return;
-                    }
-                    Navigator.push(
-                      context,
-                      MaterialPageRoute<void>(
-                        builder: (_) => PlayerScreen(f, c.api, c.db),
-                      ),
-                    );
-                  },
-                  trailing: PopupMenuButton<String>(
-                    itemBuilder: (_) => const [
-                      PopupMenuItem(value: 'info', child: Text('File info')),
-                      PopupMenuItem(
-                        value: 'external',
-                        child: Text('Open with…'),
-                      ),
-                      PopupMenuItem(value: 'share', child: Text('Share')),
-                      PopupMenuItem(value: 'select', child: Text('Select')),
-                      PopupMenuItem(
-                        value: 'delete',
-                        child: Text('Delete file'),
-                      ),
-                    ],
-                    onSelected: (v) {
-                      switch (v) {
-                        case 'info':
-                          detail(context, f);
-                        case 'external':
-                          c.guard(
-                            () => c.api.openFile(f.contentUri, f.mimeType),
-                          );
-                        case 'share':
-                          c.guard(
-                            () => c.api.shareFiles([f.contentUri], f.mimeType),
-                          );
-                        case 'select':
-                          toggle(f);
-                        case 'delete':
-                          remove(context, [f]);
-                      }
-                    },
-                  ),
-                ),
-            ]),
+            SectionRows(
+              ids: [for (final f in files) f.id],
+              row: (_, i) => row(files[i]),
+            ),
         ],
       );
     });

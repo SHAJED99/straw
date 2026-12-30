@@ -184,7 +184,7 @@ internal class BrowserSession(
         save()
         val filler = if (open.isEmpty()) add(false) else null
         closed = Closed(tab, at, shown, filler)
-        if (current == null) select(tab.opener?.takeIf { it in open } ?: open.last())
+        current?.let { host.changed(it) } ?: select(tab.opener?.takeIf { it in open } ?: open.last())
         return true
     }
 
@@ -199,7 +199,7 @@ internal class BrowserSession(
         }
         if (open.size >= MAX_TABS) return last.tab.destroy()
         open.add(last.at.coerceAtMost(open.size), last.tab)
-        if (last.shown || current == null) select(last.tab)
+        if (last.shown || current == null) select(last.tab) else host.changed(current!!)
         save()
     }
 
@@ -221,14 +221,14 @@ internal class BrowserSession(
         val url = tab.lostPage
         val at = open.indexOf(tab)
         if (at < 0) {
-            if (closed?.tab === tab) { if (url == null) { finishClosing(); return false } else closed!!.tab = tab.replacement(url) }
+            if (closed?.tab === tab) { if (url == null) { finishClosing(); return false } else closed!!.tab = tab.replacement(url).also { reopenedBy(tab, it) } }
             tab.destroy()
             return true
         }
         if (tab.privateTab || url == null) { close(tab); return false }
         val next = tab.replacement(url)
         open[at] = next
-        open.forEach { if (it.opener === tab) it.opener = next }
+        reopenedBy(tab, next)
         if (current === tab) {
             leave(tab)
             current = null
@@ -239,6 +239,9 @@ internal class BrowserSession(
         tab.destroy()
         return true
     }
+    /** Also the tab that waits for Undo must not keep a dead one. */
+    private fun reopenedBy(old: BrowserTab, next: BrowserTab?) =
+        (open + listOfNotNull(closed?.tab)).forEach { if (it.opener === old) it.opener = next }
     private fun BrowserTab.replacement(url: String) = tab(false).also {
         // As it was: Clear history may have removed it.
         it.sessionUrl = sessionUrl
@@ -263,7 +266,7 @@ internal class BrowserSession(
         val gone = group.filter { open.remove(it) }
         if (gone.isEmpty()) return false
         current?.takeIf { it in gone }?.let { leave(it); current = null }
-        open.forEach { if (it.opener in gone) it.opener = null }
+        gone.forEach { reopenedBy(it, null) }
         gone.forEach { it.destroy() }
         save()
         if (open.none { it.privateTab }) clearPrivate()

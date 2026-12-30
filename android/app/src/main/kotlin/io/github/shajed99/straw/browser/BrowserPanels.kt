@@ -118,7 +118,9 @@ private fun TabsPanel(w: BrowserWindow) {
         // On a low screen everything but the title scrolls, else no room is left for the tabs.
         val low = androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp < 480
         val typing = WindowInsets.ime.getBottom(androidx.compose.ui.platform.LocalDensity.current) > 0
-        val above = if (!low) 0 else if (group.size > 1) 2 else 1
+        // It stays while it hides tabs, else the filter could not be removed.
+        val searching = group.size > 1 || group.isNotEmpty() && search.isNotEmpty()
+        val above = if (!low) 0 else if (searching) 2 else 1
         Panel {
             Row(Modifier.padding(start = 16.dp, end = 4.dp, top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text("Tabs", Modifier.weight(1f).semantics { heading() }, style = MaterialTheme.typography.titleLarge)
@@ -127,15 +129,15 @@ private fun TabsPanel(w: BrowserWindow) {
                 IconButton({ w.layer = null }, Modifier.size(48.dp)) { Glyph("close", "Return to page") }
             }
             if (!low) switch(Modifier.padding(16.dp, 8.dp))
-            if (!low && group.size > 1) SearchLine(search, "Search tabs", Modifier.padding(16.dp, 4.dp)) { search = it }
+            if (!low && searching) SearchLine(search, "Search tabs", Modifier.padding(16.dp, 4.dp)) { search = it }
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 if (!low && none != null) Empty(none.first, none.second)
-                else LazyVerticalGrid(GridCells.Adaptive(160.dp), Modifier.fillMaxSize(),
+                else LazyVerticalGrid(GridCells.Adaptive(136.dp), Modifier.fillMaxSize(),
                     state = rememberLazyGridState(found.indexOfFirst { it === w.current }.let { if (it < 0) 0 else it + above }), contentPadding = PaddingValues(16.dp),
                     horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     if (low) {
                         item("switch", { GridItemSpan(maxLineSpan) }) { switch(Modifier) }
-                        if (group.size > 1) item("search", { GridItemSpan(maxLineSpan) }) { SearchLine(search, "Search tabs") { search = it } }
+                        if (searching) item("search", { GridItemSpan(maxLineSpan) }) { SearchLine(search, "Search tabs") { search = it } }
                         if (none != null) item("none", { GridItemSpan(maxLineSpan) }) {
                             Column(Modifier.padding(16.dp), Arrangement.spacedBy(8.dp), Alignment.CenterHorizontally) {
                                 Text(none.first, style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center)
@@ -173,7 +175,7 @@ private fun TabCard(w: BrowserWindow, tab: BrowserTab, number: Int) {
             Box(Modifier.fillMaxWidth().aspectRatio(160f / 180f).clearAndSetSemantics {}.clickable { w.select(tab) }
                 .background(MaterialTheme.colorScheme.surfaceContainerHigh), contentAlignment = Alignment.Center) {
                 if (picture != null && !tab.home) Image(picture.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop, alignment = Alignment.TopCenter)
-                else Glyph(if (tab.privateTab) "shield" else if (tab.home) "home" else "globe", size = 44.dp, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                else Glyph(if (tab.privateTab) "mask" else if (tab.home) "home" else "globe", size = 44.dp, tint = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
     }
@@ -200,20 +202,18 @@ private fun MenuSheet(w: BrowserWindow) {
                 // Two in a row when the words are large, so none breaks in the middle.
                 for (line in quick.chunked(if (largeText()) 2 else 4)) Row(Modifier.fillMaxWidth()) { line.forEach { it() } }
             }
-            Sheet {
-                if (!bar.home) MenuRow("Home", "home", run { w.home() })
-                if (w.forwardInMenu && bar.canForward) MenuRow("Forward", "forward", run { w.forward() })
-                if (w.hasDownloads) {
-                    MenuRow("Downloads", "down", run { w.leave("downloads") }, if (w.downloads > 0) "${w.downloads} active" else null)
-                    MenuRow("Add link", "plus", run { w.leave("add") })
-                }
-                if (!bar.home) MenuRow("Find video", "search", run { w.pick() })
-            }
+            // A page with an error has nothing to scan. It offers Try again itself.
+            if (!bar.home && bar.problem == null) Sheet { MenuRow("Scan for videos", "scan", run { w.scan() }, below = "Look for videos on this page") }
+            // The share sheet's browser has no Downloads, so its private start page would have an empty menu.
+            if (w.hasDownloads) Sheet {
+                MenuRow("Downloads", "down", run { w.leave("downloads") }, if (w.downloads > 0) "${w.downloads} active" else null)
+                MenuRow("Add link", "plus", run { w.leave("add") })
+            } else Sheet { MenuRow(if (bar.secret) "New private tab" else "New tab", "plus", run { w.newTab() }) }
             if (!bar.secret) Sheet {
                 MenuRow("Bookmarks", "book", { w.layer = Layer.Bookmarks })
                 MenuRow("History", "clock", { w.layer = Layer.History })
             }
-            Sheet {
+            if (!bar.home || !bar.secret || w.hasDownloads) Sheet {
                 if (!bar.home) MenuRow("Playback speed", "speed", { w.layer = Layer.Speed }, tab.speed?.let { "$it×" })
                 if (!bar.secret) MenuRow("Clear site data", "clear", { w.layer = Layer.ClearData })
                 if (w.hasDownloads) MenuRow("Settings", "settings", run { w.leave("settings") })
@@ -240,10 +240,13 @@ private fun RowScope.Quick(name: String, icon: String, on: Boolean?, click: () -
 }
 
 @Composable
-private fun MenuRow(name: String, icon: String, click: () -> Unit, detail: String? = null) =
+private fun MenuRow(name: String, icon: String, click: () -> Unit, detail: String? = null, below: String? = null) =
     Row(Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = click).heightIn(min = 52.dp).padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
         Glyph(icon, size = 22.dp, tint = MaterialTheme.colorScheme.onSurfaceVariant)
-        Text(name, Modifier.weight(1f).padding(horizontal = 16.dp, vertical = 12.dp), style = MaterialTheme.typography.bodyLarge)
+        Column(Modifier.weight(1f).padding(horizontal = 16.dp, vertical = 12.dp)) {
+            Text(name, style = MaterialTheme.typography.bodyLarge)
+            if (below != null) Text(below, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
+        }
         if (detail != null) Text(detail, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
     }
 
@@ -344,7 +347,7 @@ private fun RenameForm(w: BrowserWindow, page: SavedPage, close: () -> Unit) {
 internal fun ChoiceDialog(choices: BrowserWindow.Choices, close: () -> Unit) =
     AlertDialog(close, title = { Text("Download video") }, text = {
         Column(Modifier.verticalScroll(rememberScrollState())) {
-            if (choices.secret) Text("Downloads remain in the queue, Library and saved folder.", Modifier.padding(bottom = 8.dp))
+            if (choices.secret) Text("Saved files remain in Downloads and the destination folder.", Modifier.padding(bottom = 8.dp))
             choices.names.forEachIndexed { i, name ->
                 Text(name, Modifier.fillMaxWidth().clickable(role = Role.Button) { choices.pick(i) }.heightIn(min = 48.dp).padding(vertical = 12.dp),
                     style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurface)
@@ -365,7 +368,7 @@ internal fun LinkSheet(w: BrowserWindow, url: String) {
                 style = MaterialTheme.typography.bodyMedium)
             Group {
                 if (!w.bar.secret) MenuRow("Open in new tab", "plus", run { w.openLink(url, false) })
-                MenuRow(if (w.bar.secret) "Open in new tab" else "Open in private tab", "shield", run { w.openLink(url, true) })
+                MenuRow(if (w.bar.secret) "Open in new tab" else "Open in private tab", "mask", run { w.openLink(url, true) })
                 MenuRow("Copy link", "paste", run { w.copyLink(url) })
                 if (!w.bar.secret) MenuRow("Share link", "share", run { w.shareLink(url) })
             }
@@ -379,7 +382,10 @@ internal fun QuestionDialog(w: BrowserWindow, q: PageQuestion) {
     var text by remember { mutableStateOf(q.initial) }
     val leave = q.kind == PageQuestion.Kind.Leave
     fun close(yes: Boolean) { if (yes) q.yes(text) else q.no(); w.answered() }
-    AlertDialog({ close(q.kind == PageQuestion.Kind.Alert) }, title = { Text(if (leave) "Leave this page?" else "${q.site ?: "An embedded page"} says") }, text = {
+    AlertDialog({ close(q.kind == PageQuestion.Kind.Alert) }, title = {
+        // One line: a long name must not push the answers off a low screen. Its end tells who owns the site.
+        Text(if (leave) "Leave this page?" else "${q.site ?: "An embedded page"} says", maxLines = 1, overflow = TextOverflow.StartEllipsis)
+    }, text = {
         Column(Modifier.verticalScroll(rememberScrollState())) {
             Text(q.text, color = MaterialTheme.colorScheme.onSurface, style = MaterialTheme.typography.bodyLarge)
             q.silence?.let { TextButton({ it(); close(false) }, Modifier.heightIn(min = 48.dp)) { Text("Stop messages from this page") } }

@@ -766,7 +766,8 @@ data class TaskSnapshot (
   val etaSec: Long? = null,
   val errorCode: String? = null,
   val rawError: String? = null,
-  val createdAtMs: Long
+  val createdAtMs: Long,
+  val updatedAtMs: Long? = null
 )
  {
   companion object {
@@ -787,7 +788,8 @@ data class TaskSnapshot (
       val errorCode = pigeonVar_list[13] as String?
       val rawError = pigeonVar_list[14] as String?
       val createdAtMs = pigeonVar_list[15] as Long
-      return TaskSnapshot(id, sourceUrl, normalisedUrl, title, thumbnailUrl, choice, status, stage, percent, downloadedBytes, totalBytes, speedBps, etaSec, errorCode, rawError, createdAtMs)
+      val updatedAtMs = pigeonVar_list[16] as Long?
+      return TaskSnapshot(id, sourceUrl, normalisedUrl, title, thumbnailUrl, choice, status, stage, percent, downloadedBytes, totalBytes, speedBps, etaSec, errorCode, rawError, createdAtMs, updatedAtMs)
     }
   }
   fun toList(): List<Any?> {
@@ -808,6 +810,7 @@ data class TaskSnapshot (
       errorCode,
       rawError,
       createdAtMs,
+      updatedAtMs,
     )
   }
   override fun equals(other: Any?): Boolean {
@@ -818,7 +821,7 @@ data class TaskSnapshot (
       return true
     }
     val other = other as TaskSnapshot
-    return StrawApiPigeonUtils.deepEquals(this.id, other.id) && StrawApiPigeonUtils.deepEquals(this.sourceUrl, other.sourceUrl) && StrawApiPigeonUtils.deepEquals(this.normalisedUrl, other.normalisedUrl) && StrawApiPigeonUtils.deepEquals(this.title, other.title) && StrawApiPigeonUtils.deepEquals(this.thumbnailUrl, other.thumbnailUrl) && StrawApiPigeonUtils.deepEquals(this.choice, other.choice) && StrawApiPigeonUtils.deepEquals(this.status, other.status) && StrawApiPigeonUtils.deepEquals(this.stage, other.stage) && StrawApiPigeonUtils.deepEquals(this.percent, other.percent) && StrawApiPigeonUtils.deepEquals(this.downloadedBytes, other.downloadedBytes) && StrawApiPigeonUtils.deepEquals(this.totalBytes, other.totalBytes) && StrawApiPigeonUtils.deepEquals(this.speedBps, other.speedBps) && StrawApiPigeonUtils.deepEquals(this.etaSec, other.etaSec) && StrawApiPigeonUtils.deepEquals(this.errorCode, other.errorCode) && StrawApiPigeonUtils.deepEquals(this.rawError, other.rawError) && StrawApiPigeonUtils.deepEquals(this.createdAtMs, other.createdAtMs)
+    return StrawApiPigeonUtils.deepEquals(this.id, other.id) && StrawApiPigeonUtils.deepEquals(this.sourceUrl, other.sourceUrl) && StrawApiPigeonUtils.deepEquals(this.normalisedUrl, other.normalisedUrl) && StrawApiPigeonUtils.deepEquals(this.title, other.title) && StrawApiPigeonUtils.deepEquals(this.thumbnailUrl, other.thumbnailUrl) && StrawApiPigeonUtils.deepEquals(this.choice, other.choice) && StrawApiPigeonUtils.deepEquals(this.status, other.status) && StrawApiPigeonUtils.deepEquals(this.stage, other.stage) && StrawApiPigeonUtils.deepEquals(this.percent, other.percent) && StrawApiPigeonUtils.deepEquals(this.downloadedBytes, other.downloadedBytes) && StrawApiPigeonUtils.deepEquals(this.totalBytes, other.totalBytes) && StrawApiPigeonUtils.deepEquals(this.speedBps, other.speedBps) && StrawApiPigeonUtils.deepEquals(this.etaSec, other.etaSec) && StrawApiPigeonUtils.deepEquals(this.errorCode, other.errorCode) && StrawApiPigeonUtils.deepEquals(this.rawError, other.rawError) && StrawApiPigeonUtils.deepEquals(this.createdAtMs, other.createdAtMs) && StrawApiPigeonUtils.deepEquals(this.updatedAtMs, other.updatedAtMs)
   }
 
   override fun hashCode(): Int {
@@ -839,10 +842,11 @@ data class TaskSnapshot (
     result = 31 * result + StrawApiPigeonUtils.deepHash(this.errorCode)
     result = 31 * result + StrawApiPigeonUtils.deepHash(this.rawError)
     result = 31 * result + StrawApiPigeonUtils.deepHash(this.createdAtMs)
+    result = 31 * result + StrawApiPigeonUtils.deepHash(this.updatedAtMs)
     return result
   }
   override fun toString(): String {
-    return "TaskSnapshot(id=$id, sourceUrl=$sourceUrl, normalisedUrl=$normalisedUrl, title=$title, thumbnailUrl=$thumbnailUrl, choice=$choice, status=$status, stage=$stage, percent=$percent, downloadedBytes=$downloadedBytes, totalBytes=$totalBytes, speedBps=$speedBps, etaSec=$etaSec, errorCode=$errorCode, rawError=$rawError, createdAtMs=$createdAtMs)"
+    return "TaskSnapshot(id=$id, sourceUrl=$sourceUrl, normalisedUrl=$normalisedUrl, title=$title, thumbnailUrl=$thumbnailUrl, choice=$choice, status=$status, stage=$stage, percent=$percent, downloadedBytes=$downloadedBytes, totalBytes=$totalBytes, speedBps=$speedBps, etaSec=$etaSec, errorCode=$errorCode, rawError=$rawError, createdAtMs=$createdAtMs, updatedAtMs=$updatedAtMs)"
   }
 }
 

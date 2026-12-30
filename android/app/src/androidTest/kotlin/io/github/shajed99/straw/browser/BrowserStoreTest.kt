@@ -68,6 +68,12 @@ class BrowserStoreTest {
         assertTrue("an emptied list stays empty", store.favourites.isEmpty())
         for (i in 1..14) store.changeFavourite(null, url(i))
         assertEquals(12, store.favourites.size)
+        // An older version allowed more. Changing one must not drop the others.
+        prefs.edit().putString("shortcuts", org.json.JSONArray((1..15).map(::url)).toString()).commit()
+        store.changeFavourite(url(3), url(20))
+        assertEquals(15, store.favourites.size)
+        store.changeFavourite(null, url(21))
+        assertEquals(15, store.favourites.size)
     }
 
     @Test fun damagedDataIsIgnored() {

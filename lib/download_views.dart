@@ -3,6 +3,7 @@ import 'package:get/get.dart';
 import 'core/error_code.dart';
 import 'core/choice_key.dart';
 import 'preferences.dart';
+import 'app_updates.dart' show confirm;
 import 'package:material_ui/material_ui.dart';
 import 'data/native/straw_api.g.dart';
 import 'download_controller.dart';
@@ -55,6 +56,29 @@ class EmptyState extends StatelessWidget {
   }
 }
 
+class SectionTitle extends StatelessWidget {
+  const SectionTitle(this.text, {super.key, this.end});
+  final String text;
+
+  /// Something to do with the whole section. Large words push it to the next line.
+  final Widget? end;
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: EdgeInsets.fromLTRB(4, end == null ? 20 : 12, 0, 8),
+    child: Wrap(
+      alignment: WrapAlignment.spaceBetween,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      children: [
+        Semantics(
+          header: true,
+          child: Text(text, style: Theme.of(context).textTheme.titleSmall),
+        ),
+        ?end,
+      ],
+    ),
+  );
+}
+
 /// Rows that belong together: a heading and one flat surface.
 class Section extends StatelessWidget {
   const Section(this.title, this.children, {super.key});
@@ -66,14 +90,7 @@ class Section extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        if (title != null)
-          Padding(
-            padding: const EdgeInsets.fromLTRB(4, 20, 4, 8),
-            child: Semantics(
-              header: true,
-              child: Text(title!, style: theme.textTheme.titleSmall),
-            ),
-          ),
+        if (title != null) SectionTitle(title!),
         Material(
           color: theme.colorScheme.surfaceContainer,
           borderRadius: BorderRadius.circular(20),
@@ -88,38 +105,102 @@ class Section extends StatelessWidget {
   }
 }
 
+/// The rows of a long section, made only when they come into sight. They keep their state
+/// when others appear or go, because each belongs to an id.
+class SectionRows extends StatelessWidget {
+  const SectionRows({
+    super.key,
+    required this.ids,
+    required this.row,
+    this.end,
+  });
+  final List<int> ids;
+  final IndexedWidgetBuilder row;
+
+  /// A last row that belongs to no id.
+  final Widget? end;
+
+  @override
+  Widget build(BuildContext context) {
+    const round = Radius.circular(20);
+    final places = {for (final (i, id) in ids.indexed) id: i};
+    final count = ids.length + (end == null ? 0 : 1);
+    return SliverList(
+      delegate: SliverChildBuilderDelegate(
+        childCount: count,
+        findChildIndexCallback: (key) =>
+            key is ValueKey<int> ? places[key.value] : null,
+        (context, i) => Material(
+          key: i < ids.length ? ValueKey(ids[i]) : const ValueKey('end'),
+          color: Theme.of(context).colorScheme.surfaceContainer,
+          borderRadius: BorderRadius.vertical(
+            top: i == 0 ? round : Radius.zero,
+            bottom: i == count - 1 ? round : Radius.zero,
+          ),
+          clipBehavior: Clip.antiAlias,
+          child: i < ids.length ? row(context, i) : end,
+        ),
+      ),
+    );
+  }
+}
+
 class ErrorNotice extends GetView<DownloadController> {
   const ErrorNotice({super.key});
   @override
-  Widget build(BuildContext context) => Obx(
-    () => Card(
+  Widget build(BuildContext context) => Obx(() {
+    if (controller.error.isEmpty) return const SizedBox.shrink();
+    return Card(
       color: Theme.of(context).colorScheme.errorContainer,
       child: ListTile(
         title: Text(controller.error.value),
-        subtitle: Wrap(
-          children: [
-            for (final (label, run) in [
-              ('Copy error log', copyLog),
-              ('Report a problem', reportIssue),
-            ])
-              TextButton(
-                style: TextButton.styleFrom(
-                  foregroundColor: Theme.of(
-                    context,
-                  ).colorScheme.onErrorContainer,
-                ),
-                onPressed: () => run(controller),
-                child: Text(label),
+        // A private failure offers no log.
+        subtitle: controller.privateFailure
+            ? null
+            : Wrap(
+                children: [
+                  for (final (label, run) in [
+                    ('Copy error log', copyLog),
+                    ('Report a problem', reportIssue),
+                  ])
+                    TextButton(
+                      style: TextButton.styleFrom(
+                        foregroundColor: Theme.of(
+                          context,
+                        ).colorScheme.onErrorContainer,
+                      ),
+                      onPressed: () => run(controller),
+                      child: Text(label),
+                    ),
+                ],
               ),
-          ],
-        ),
         trailing: IconButton(
           tooltip: 'Dismiss',
           icon: const Icon(Icons.close),
           onPressed: () => controller.error.value = '',
         ),
       ),
-    ),
+    );
+  });
+}
+
+class InfoNotice extends GetView<DownloadController> {
+  const InfoNotice({super.key});
+  @override
+  Widget build(BuildContext context) => Obx(
+    () => controller.notice.isEmpty
+        ? const SizedBox.shrink()
+        : Card(
+            child: ListTile(
+              leading: const Icon(Icons.info_outline),
+              title: Text(controller.notice.value),
+              trailing: IconButton(
+                tooltip: 'Dismiss',
+                icon: const Icon(Icons.close),
+                onPressed: () => controller.notice.value = '',
+              ),
+            ),
+          ),
   );
 }
 
@@ -405,7 +486,7 @@ class FormatPicker extends GetView<DownloadController> {
               const Padding(
                 padding: EdgeInsets.fromLTRB(16, 0, 16, 12),
                 child: Text(
-                  'Saved files remain in Downloads, Library and the destination folder.',
+                  'Saved files remain in Downloads and the destination folder.',
                 ),
               ),
             const Divider(),
@@ -658,138 +739,264 @@ class _PlaylistPicker extends GetView<DownloadController> {
   });
 }
 
-class TaskCard extends GetView<DownloadController> {
-  const TaskCard(this.task, {super.key});
+/// Everything that is not finished yet: running, waiting, paused and failed.
+class QueueView extends GetView<DownloadController> {
+  const QueueView({super.key});
+
+  Future<void> clear(BuildContext context, List<TaskSnapshot> failed) async {
+    if (await confirm(
+      context,
+      failed.length == 1
+          ? 'Clear 1 failed download?'
+          : 'Clear all ${failed.length} failed downloads?',
+      'What they had already received is deleted, so Retry is no longer possible.',
+      'Clear',
+    )) {
+      await controller.clearFailed(failed);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => Obx(() {
+    final c = controller;
+    final running = c.tasks.where((t) => t.status != TaskStatus.failed);
+    // The newest failure first: it is the one the user just heard about.
+    final failed = c.tasks.where((t) => t.status == TaskStatus.failed).toList()
+      ..sort(
+        (a, b) => (b.updatedAtMs ?? b.createdAtMs).compareTo(
+          a.updatedAtMs ?? a.createdAtMs,
+        ),
+      );
+    final folded = failed.length > 3 && !c.allFailures.value;
+    final shown = [...running, ...folded ? failed.take(3) : failed];
+    return SliverMainAxisGroup(
+      slivers: [
+        SliverToBoxAdapter(
+          child: SectionTitle(
+            'In progress',
+            end: failed.isEmpty
+                ? null
+                : TextButton(
+                    onPressed: () => clear(context, failed),
+                    child: const Text('Clear failed'),
+                  ),
+          ),
+        ),
+        SectionRows(
+          ids: [for (final task in shown) task.id],
+          row: (_, i) => TaskRow(shown[i]),
+          end: folded
+              ? TextButton(
+                  onPressed: () => c.allFailures.value = true,
+                  child: Text('Show all (${failed.length})'),
+                )
+              : null,
+        ),
+      ],
+    );
+  });
+}
+
+String taskFailure(TaskSnapshot task) => task.refused
+    ? 'The site refused the download. Update the engine, or retry with fresh links.'
+    : failureReason(task.errorCode);
+
+extension on TaskSnapshot {
+  bool get refused => rawError?.contains('HTTP Error 403') == true;
+}
+
+class TaskRow extends GetView<DownloadController> {
+  const TaskRow(this.task, {super.key});
   final TaskSnapshot task;
+
   @override
   Widget build(BuildContext context) {
     final c = controller;
-    final api = c.api;
     final status = task.status;
+    final failed = status == TaskStatus.failed;
     final percent = task.percent;
-    final rejected = task.rawError?.contains('HTTP Error 403') == true;
+    final speed = status == TaskStatus.downloading ? task.speedBps : null;
     final theme = Theme.of(context);
-    final quiet = theme.textTheme.bodyMedium?.copyWith(
-      color: theme.colorScheme.onSurfaceVariant,
-    );
+    // Beside large words the buttons leave no room for the title.
+    final large = MediaQuery.textScalerOf(context).scale(14) > 18;
     VoidCallback run(Future<void> Function(int) command) =>
         () => c.guard(() async {
           await command(task.id);
           await c.refreshTasks();
         });
-    return Card(
+    final state = [
+      status == TaskStatus.waitingForNetwork
+          ? 'Waiting for network'
+          : statusLabel(status, task.stage),
+      if (percent != null) '${percent.round()}%',
+      if (speed != null) speedLabel(speed),
+      if (speed != null && task.etaSec != null) timeLeft(task.etaSec!),
+    ].join(' · ');
+    final words = InkWell(
+      onTap: failed ? () => showFailure(context, c, task) : null,
       child: Padding(
-        padding: const EdgeInsets.fromLTRB(16, 8, 8, 12),
+        padding: EdgeInsets.fromLTRB(16, 12, large ? 16 : 4, large ? 4 : 12),
         child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Expanded(
-                  child: Padding(
-                    padding: const EdgeInsets.only(top: 10),
-                    child: Text(
-                      task.title,
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: theme.textTheme.titleMedium,
-                    ),
-                  ),
-                ),
-                IconButton(
-                  icon: const Icon(Icons.close),
-                  tooltip: 'Cancel download',
-                  onPressed: run(c.api.cancel),
-                ),
-              ],
-            ),
             Text(
-              status == TaskStatus.failed
-                  ? 'Failed · ${task.errorCode ?? 'E99'}'
-                  : status == TaskStatus.waitingForNetwork
-                  ? 'Waiting for network'
-                  : '${statusLabel(status, task.stage)}${percent == null ? '' : ' · ${percent.round()}%'}${size(task.downloadedBytes)}',
-              style: status == TaskStatus.failed
-                  ? quiet?.copyWith(color: theme.colorScheme.error)
-                  : quiet,
+              task.title,
+              maxLines: large ? 2 : 1,
+              overflow: TextOverflow.ellipsis,
+              style: theme.textTheme.bodyLarge,
             ),
-            if (status == TaskStatus.failed) ...[
-              Text(
-                rejected
-                    ? 'The site refused the download. Update the engine, or retry with fresh links.'
-                    : failureReason(task.errorCode),
-              ),
-              const SizedBox(height: 4),
-              Wrap(
-                spacing: 4,
-                crossAxisAlignment: WrapCrossAlignment.center,
-                children: [
-                  FilledButton.tonalIcon(
-                    onPressed: run(api.retry),
-                    icon: const Icon(Icons.refresh),
-                    label: const Text('Retry'),
-                  ),
-                  TextButton(
-                    onPressed: () => copyLog(c, task),
-                    child: const Text('Copy error log'),
-                  ),
-                  TextButton(
-                    onPressed: () => reportIssue(c, task),
-                    child: const Text('Report a problem'),
-                  ),
-                  if (ErrorCode.fromCode(task.errorCode).suggestsEngineUpdate)
-                    Obx(() {
-                      if (!rejected && c.engine.value?.latestKnown == null) {
-                        return TextButton(
-                          onPressed: () => c.tab.value = 2,
-                          child: const Text('Engine settings'),
-                        );
-                      }
-                      final updating = c.engineBusy.value;
-                      return TextButton(
-                        onPressed: updating
-                            ? null
-                            : () => c.updateEngineAndRetry(task),
-                        child: Text(
-                          updating ? 'Updating engine…' : 'Update engine',
-                        ),
-                      );
-                    }),
-                ],
-              ),
-            ],
-            if (status == TaskStatus.downloading && task.speedBps != null)
-              Text(
-                '${speedLabel(task.speedBps!)}${task.etaSec == null ? '' : ' · ${timeLeft(task.etaSec!)}'}',
-                style: quiet,
-              ),
             if (status == TaskStatus.downloading ||
                 status == TaskStatus.processing)
               Padding(
-                padding: const EdgeInsets.only(top: 10, right: 8),
+                padding: const EdgeInsets.symmetric(vertical: 6),
                 child: LinearProgressIndicator(
                   value: percent == null ? null : percent / 100,
-                  minHeight: 6,
-                  borderRadius: BorderRadius.circular(3),
+                  minHeight: 4,
+                  borderRadius: BorderRadius.circular(2),
                 ),
               ),
-            // A word, so Resume is not mistaken for Play.
-            if (status == TaskStatus.paused)
-              FilledButton.tonalIcon(
-                onPressed: run(api.resume),
-                icon: const Icon(Icons.download_rounded),
-                label: const Text('Resume'),
+            Text(
+              failed
+                  ? taskFailure(task)
+                  : speed == null
+                  ? '$state${size(task.downloadedBytes)}'
+                  : state,
+              maxLines: failed && !large ? 1 : 3,
+              overflow: TextOverflow.ellipsis,
+              style: theme.textTheme.bodyMedium?.copyWith(
+                color: failed
+                    ? theme.colorScheme.error
+                    : theme.colorScheme.onSurfaceVariant,
               ),
-            if (status == TaskStatus.queued || status == TaskStatus.downloading)
-              TextButton.icon(
-                onPressed: run(api.pause),
-                icon: const Icon(Icons.pause),
-                label: const Text('Pause'),
-              ),
+            ),
           ],
         ),
       ),
     );
+    final actions = [
+      if (failed)
+        TextButton(onPressed: run(c.api.retry), child: const Text('Retry'))
+      // A word, so Resume is not mistaken for Play.
+      else if (status == TaskStatus.paused)
+        TextButton(onPressed: run(c.api.resume), child: const Text('Resume'))
+      else if (status == TaskStatus.queued || status == TaskStatus.downloading)
+        IconButton(
+          tooltip: 'Pause',
+          onPressed: run(c.api.pause),
+          icon: const Icon(Icons.pause),
+        ),
+      IconButton(
+        tooltip: failed ? 'Remove' : 'Cancel download',
+        onPressed: !failed
+            ? run(c.api.cancel)
+            : () async {
+                if (await confirm(
+                  context,
+                  'Remove failed download?',
+                  '${task.title}\n\nWhat it had already received is deleted.',
+                  'Remove',
+                )) {
+                  await c.clearFailed([task]);
+                }
+              },
+        icon: const Icon(Icons.close),
+      ),
+      const SizedBox(width: 4),
+    ];
+    return large
+        ? Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              words,
+              Row(mainAxisAlignment: MainAxisAlignment.end, children: actions),
+            ],
+          )
+        : Row(
+            children: [
+              Expanded(child: words),
+              ...actions,
+            ],
+          );
   }
 }
+
+/// Why a download failed and everything that can be done about it.
+Future<void> showFailure(
+  BuildContext context,
+  DownloadController c,
+  TaskSnapshot task,
+) => showDialog<void>(
+  context: context,
+  builder: (ctx) {
+    void leave(Future<void> Function() then) {
+      Navigator.pop(ctx);
+      then();
+    }
+
+    return AlertDialog(
+      scrollable: true,
+      title: Text(task.title, maxLines: 3, overflow: TextOverflow.ellipsis),
+      content: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(taskFailure(task)),
+          const SizedBox(height: 8),
+          Text(
+            'Failed · ${task.errorCode ?? 'E99'}${size(task.downloadedBytes)}',
+            style: Theme.of(ctx).textTheme.bodyMedium?.copyWith(
+              color: Theme.of(ctx).colorScheme.onSurfaceVariant,
+            ),
+          ),
+          const SizedBox(height: 12),
+          TextButton(
+            onPressed: () => copyLog(c, task),
+            child: const Text('Copy error log'),
+          ),
+          TextButton(
+            onPressed: () => leave(() => reportIssue(c, task)),
+            child: const Text('Report a problem'),
+          ),
+          if (ErrorCode.fromCode(task.errorCode).suggestsEngineUpdate)
+            Obx(() {
+              if (!task.refused && c.engine.value?.latestKnown == null) {
+                return TextButton(
+                  onPressed: () => leave(() async {
+                    // Back would only end the selection, which Settings does not show.
+                    c.chosen.clear();
+                    c.inSettings.value = true;
+                  }),
+                  child: const Text('Engine settings'),
+                );
+              }
+              final updating = c.engineBusy.value;
+              return TextButton(
+                onPressed: updating
+                    ? null
+                    : () async {
+                        if (await c.updateEngineAndRetry(task) && ctx.mounted) {
+                          Navigator.pop(ctx);
+                        }
+                      },
+                child: Text(updating ? 'Updating engine…' : 'Update engine'),
+              );
+            }),
+        ],
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(ctx),
+          child: const Text('Close'),
+        ),
+        FilledButton(
+          onPressed: () => leave(
+            () => c.guard(() async {
+              await c.api.retry(task.id);
+              await c.refreshTasks();
+            }),
+          ),
+          child: const Text('Retry'),
+        ),
+      ],
+    );
+  },
+);

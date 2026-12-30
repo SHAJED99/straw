@@ -94,6 +94,9 @@ class BrowserSourceTest {
 
     @Test fun noticesWhenATabMovesToAnotherVideo() {
         val base = "https://e.org/watch?v=1"
+        val app = "https://site.example.org/app"
+        for (hash in listOf("#/watch/2", "#!/watch/2", "#/watch/1?v=2", "")) assertFalse(hash, BrowserSource.sameVideoPage("$app#/watch/1", app + hash))
+        assertTrue(BrowserSource.sameVideoPage("$app#/watch/1", "$app#/watch/1?t=20"))
         assertTrue(BrowserSource.sameVideoPage(base, "$base&t=90#c"))
         for (other in listOf("https://e.org/watch?v=2", "https://e.org/clip/9?v=1", "https://f.org/watch?v=1"))
             assertFalse(other, BrowserSource.sameVideoPage(base, other))
@@ -117,7 +120,8 @@ class BrowserSourceTest {
         assertEquals("https://e.org/a?id=1", BrowserSource.lookupPage("https://e.org/a?id=1#part"))
         assertEquals("https://e.org/#/watch/1", BrowserSource.lookupPage("https://e.org/#/watch/1"))
         assertEquals("https://www.youtube.com/watch?v=jNQXAC9IVRw", BrowserSource.lookupPage("https://m.youtube.com/watch?v=jNQXAC9IVRw&t=3"))
-        for (bad in listOf(null, "about:blank", "http://e.org/a", "https://192.168.0.1/", "https://e.org/a?token=1"))
+        for (bad in listOf(null, "about:blank", "http://e.org/a", "https://192.168.0.1/", "https://e.org/a?token=1",
+            "https://e.org/app#/watch/1?token=abc", "https://e.org/#!/watch?v=1&%74oken=abc"))
             assertNull(BrowserSource.lookupPage(bad))
     }
 
@@ -141,6 +145,7 @@ class BrowserSourceTest {
         for (name in listOf("MyShow-S01E02", "ShowS01E02", "Episode1234", "Trailer2024", "GOPR0042",
             "Part2TheEnd", "Sony4KDemo", "MySong2HD", "Day3InRome"))
             assertEquals(name, BrowserSource.fileName(name, "Sea and sky"))
+        assertEquals("GoPro4KHD", BrowserSource.fileName("GoPro4KHD", "Sea and sky"))
         assertEquals("master", BrowserSource.fileName("master", ""))
         assertEquals("master", BrowserSource.fileName("master", "https://e.org/master.m3u8"))
     }

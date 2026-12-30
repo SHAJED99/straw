@@ -12,7 +12,7 @@ Share [Straw for Android](https://shajed99.github.io/straw/) for a preview with 
 
 ## Browser-first development preview
 
-The current source opens the browser after onboarding. The toolbar offers Back, Forward, Menu and Tabs. Use **Menu > Downloads > Active** for the queue, **Completed** for saved media and **Add link** to paste a URL. Back returns to the page. Normal page addresses are restored locally and load on selection. Private tabs are excluded.
+The current source opens the browser after onboarding. The toolbar offers Back, Forward, Home, Tabs and Menu. To save a video, hold it or use **Menu > Scan for videos**. **Menu > Downloads** lists what is in progress and what is completed; **Add link** there takes a pasted URL. Back returns to the page. Normal page addresses are restored locally and load on selection. Private tabs are excluded.
 
 Progress, failure and pause notifications open Downloads. A completed notification opens the saved file. Long-press the launcher icon for **Quick download** on supported launchers. Sharing a link opens the quality picker. Public HTTPS links opened with Straw go to the browser.
 

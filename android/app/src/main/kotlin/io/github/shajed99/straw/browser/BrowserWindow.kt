@@ -2,7 +2,6 @@ package io.github.shajed99.straw.browser
 
 import android.app.Activity
 import android.content.ClipData
-import android.content.ClipDescription
 import android.content.ClipboardManager
 import android.content.Intent
 import android.graphics.Bitmap
@@ -65,15 +64,20 @@ internal class BrowserWindow(
     @Immutable
     data class Bar(
         val host: String = "", val secret: Boolean = false, val home: Boolean = true,
-        val loading: Boolean = false, val progress: Int = 0, val media: Int = 0,
+        val loading: Boolean = false, val progress: Int = 0,
         val problem: String? = null, val unreachable: Boolean = false,
-        val canBack: Boolean = false, val canForward: Boolean = false, val tabs: Int = 1,
+        val canBack: Boolean = false, val canForward: Boolean = false, /** Of the kind shown: normal or private. */ val tabs: Int = 1,
     )
 
     /** A screen or sheet above the page. */
     enum class Layer { Tabs, Menu, History, Bookmarks, Speed, ClearData }
 
     private val prefs = owner.getSharedPreferences("browser", 0)
+    private val clipboard = owner.getSystemService(ClipboardManager::class.java)
+    /** Whatever is copied from a private page, also by the page's own text menu. See [isSecretClip]. */
+    private val clipNoted = ClipboardManager.OnPrimaryClipChangedListener {
+        if (visible && secretShown) prefs.edit().putLong(SECRET_CLIP, clipboard.primaryClipDescription?.timestamp ?: 0).apply()
+    }
     val store = BrowserStore(prefs)
     val icons = SiteIcons(java.io.File(owner.filesDir, "site_icons"))
     private val session by lazy {
@@ -127,14 +131,16 @@ internal class BrowserWindow(
     var typed by mutableStateOf("")
     /** A text to put in the address field. */
     var fill by mutableStateOf<String?>(null)
-    /** The narrow bar has no Forward button. */
-    var forwardInMenu by mutableStateOf(false)
+    /** Counts taps on Home while the start page is open: each one scrolls it to its top. */
+    var homeTaps by mutableIntStateOf(0)
+        private set
     var finding by mutableStateOf(false)
         private set
     /** Find in page: the match that is marked and how many there are. */
     var matches by mutableStateOf<Pair<Int, Int>?>(null)
         private set
-    var showVideoHint by mutableStateOf(false)
+    /** "Hold a video to download it", once for each installation. */
+    var showTip by mutableStateOf(false)
         private set
     /** The share sheet's browser asks which address to return. */
     var choices by mutableStateOf<Choices?>(null)
@@ -159,6 +165,7 @@ internal class BrowserWindow(
         setCancelable(false)
         paint()
         session.undoEnded = { undoNotice?.cancel() }
+        clipboard.addPrimaryClipChangedListener(clipNoted)
     }
     private var undoNotice: Job? = null
 
@@ -171,6 +178,7 @@ internal class BrowserWindow(
 
     override fun open(page: String?, result: (Any?) -> Unit) {
         selectedRequest = null
+        away = false
         show()
         window?.setLayout(-1, -1)
         session.start(page)
@@ -202,10 +210,16 @@ internal class BrowserWindow(
 
     override fun showCount(count: Int, first: Running?) { downloads = count; running = first }
     override fun pausePage() {
+        away = true
         session.finishClosing()
         current?.pause()
     }
-    override fun resumePage() = session.resume()
+    override fun resumePage() {
+        away = false
+        session.resume()
+    }
+    /** Another app or screen is in front, also while this window still exists. */
+    private var away = false
 
     /** Android forgets the colours of the system bars each time the window is hidden. */
     override fun onStart() {
@@ -220,6 +234,7 @@ internal class BrowserWindow(
 
     override fun dispose() {
         leave(null)
+        clipboard.removePrimaryClipChangedListener(clipNoted)
         handler.removeCallbacksAndMessages(null)
         stage.removeAllViews()
         session.dispose()
@@ -237,6 +252,8 @@ internal class BrowserWindow(
 
     /** The list of tabs shows the private group, which may be opened from a normal tab. */
     private var privateList = false
+    /** Something private is on screen: a page or the list of private tabs. */
+    val secretShown get() = bar.secret || privateList
     fun listsPrivate(on: Boolean) {
         privateList = on
         protect()
@@ -308,10 +325,16 @@ internal class BrowserWindow(
     }
 
     fun reload() { current?.listenAgain(); current?.run { if (web.progress < 100) stop() else web.reload() } }
-    fun pick() { if (SystemClock.uptimeMillis() > addedAt + 800) current?.pick() }
-    /** The second of two quick taps on Download must not land on the bar behind the sheet. */
-    private var addedAt = -1000L
-    fun home() { current?.let { session.goHome(it) } }
+    /** "Try again" on a page with an error, also while the rest of it still loads. */
+    fun tryAgain() { current?.listenAgain(); current?.web?.reload() }
+    /** "Scan for videos". A sheet that is open belongs to the page as it was. */
+    fun scan() {
+        closeDownload()
+        current?.pick()
+    }
+    fun home() {
+        if (bar.home) homeTaps++ else current?.let { session.goHome(it) }
+    }
     fun select(tab: BrowserTab) {
         if (!isOpen(tab)) return
         layer = null
@@ -477,24 +500,29 @@ internal class BrowserWindow(
         bar = Bar(
             host = if (tab.home) "" else BrowserSource.page(tab.shownUrl)?.host?.removePrefix("www.") ?: "Loading…",
             secret = tab.privateTab, home = tab.home,
-            loading = tab.loading, progress = web.progress, media = if (tab.home) 0 else tab.mediaCount,
+            loading = tab.loading, progress = web.progress,
             problem = tab.error.takeIf { !tab.home }, unreachable = !tab.home && tab.loadFailed,
             canBack = !tab.home || tab.returnFromHome,
             canForward = if (tab.home) tab.pageAhead else tab.canGoForward,
-            tabs = tabs.size,
+            tabs = tabs.count { it.privateTab == tab.privateTab },
         )
         // Hides Android's own error page, also from screen readers.
         stage.visibility = if (bar.unreachable || tab.home) View.INVISIBLE else View.VISIBLE
         changes++
-        if (bar.media > 0 && !videoHintGiven) {
-            videoHintGiven = true
-            prefs.edit().putBoolean("video_hint", true).apply()
-            showVideoHint = true
-            handler.postDelayed({ showVideoHint = false }, noticeTime(8000).toLong())
-        }
-        if (bar.media == 0) showVideoHint = false
     }
-    private var videoHintGiven = prefs.getBoolean("video_hint", false)
+
+    /** The first page the user really sees explains how to download from it. */
+    private fun giveTip(tab: BrowserTab) {
+        if (tipGiven || channel == null || !isShown(tab) || away || tab.error != null || busy || typing || finding || pageTyping || fullscreen != null) return
+        tipGiven = true
+        prefs.edit().putBoolean("scan_tip", true).apply()
+        showTip = true
+        handler.postDelayed(::endTip, noticeTime(8000).toLong())
+    }
+    fun endTip() { showTip = false }
+    /** The page's own keyboard is open, and the bar is hidden. */
+    var pageTyping = false
+    private var tipGiven = prefs.getBoolean("scan_tip", false)
 
     private var travelled = 0
     private var finger = false
@@ -536,7 +564,10 @@ internal class BrowserWindow(
         settleSoon()
     }
 
+    /** The sheet disappears at once; the second tap of a double tap on Download must not reach what is behind it. */
+    private var addedAt = -1000L
     override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+        if (event.actionMasked == MotionEvent.ACTION_DOWN && SystemClock.uptimeMillis() < addedAt + 500) return true
         if (event.actionMasked == MotionEvent.ACTION_DOWN && fullscreen != null) touches++
         return super.dispatchTouchEvent(event)
     }
@@ -579,7 +610,7 @@ internal class BrowserWindow(
 
     // What the tabs ask for
 
-    override val visible get() = isShowing
+    override val visible get() = isShowing && !away
     override fun isShown(tab: BrowserTab) = current === tab && !tab.home && isShowing
     override fun isCurrent(tab: BrowserTab) = current === tab
     override fun isOpen(tab: BrowserTab) = tab in tabs
@@ -597,7 +628,10 @@ internal class BrowserWindow(
         showPill()
         refresh()
     }
-    override fun visited(tab: BrowserTab, url: String) = session.visited(tab, url)
+    override fun visited(tab: BrowserTab, url: String) {
+        session.visited(tab, url)
+        giveTip(tab)
+    }
     override fun close(tab: BrowserTab) = session.close(tab)
     override fun lost(tab: BrowserTab) {
         val shown = current === tab
@@ -627,9 +661,10 @@ internal class BrowserWindow(
 
     fun copyLink(url: String) {
         val clip = ClipData.newPlainText("Link", url)
-        // Keeps the address out of the clipboard's preview on Android 13 and later.
-        if (bar.secret && Build.VERSION.SDK_INT >= 33) clip.description.extras = PersistableBundle().apply { putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true) }
-        context.getSystemService(ClipboardManager::class.java).setPrimaryClip(clip)
+        // Keeps the address out of the clipboard's preview on Android 13 and later, and out of Straw's
+        // own "Download copied link?", which would store it.
+        if (bar.secret) markSecret(clip)
+        clipboard.setPrimaryClip(clip)
         if (Build.VERSION.SDK_INT < 33) message("Link copied")
     }
     fun shareLink(url: String) =
@@ -653,10 +688,8 @@ internal class BrowserWindow(
             // A closed sheet that was still being added must not cancel the lookup of the next one.
             { method, args, answer -> if (method == "cancelLookup" && download != null && download !== panel) answer(null) else ask(method, args, answer) },
             onSource = { selectedRequest = tab.playlist(it) }) {
-            if (download === panel) {
-                download = null
-                addedAt = SystemClock.uptimeMillis()
-            }
+            if (download === panel) download = null
+            addedAt = SystemClock.uptimeMillis()
             message("Added to downloads", "View") { leave("downloads") }
         }
         // The video stays paused; the page itself goes on.
@@ -679,7 +712,7 @@ internal class BrowserWindow(
     }
 
     fun pickFolder(panel: DownloadPanel) = folderPicker { result ->
-        result.getOrNull()?.let { panel.folder = it; panel.result = null }
+        result.getOrNull()?.let { panel.folder = it }
         if (result.isFailure) message("Cannot access folder")
     }
 
@@ -703,5 +736,28 @@ internal class BrowserWindow(
         }
         if (page != null && files.isEmpty()) return choose(0)
         choices = Choices(listOfNotNull(page?.let { "Video on this page" }) + BrowserSource.labels(files), tab.privateTab, ::choose)
+    }
+
+    companion object {
+        /** ClipDescription.EXTRA_IS_SENSITIVE, which has a name only since Android 13. */
+        const val SENSITIVE = "android.content.extra.IS_SENSITIVE"
+        private const val SECRET_CLIP = "secret_clip"
+
+        fun markSecret(clip: ClipData) {
+            clip.description.extras = PersistableBundle().apply { putBoolean(SENSITIVE, true) }
+        }
+
+        /** What was copied last, or null when it is private or no text. */
+        fun clipText(context: android.content.Context): String? {
+            // Read once: another app may copy something else between two looks.
+            val clip = context.getSystemService(ClipboardManager::class.java).primaryClip ?: return null
+            return if (clip.itemCount == 0 || isSecretClip(context, clip.description)) null else clip.getItemAt(0).coerceToText(context)?.toString()
+        }
+
+        /** Marked by the app it was copied in, or copied in a private tab. */
+        fun isSecretClip(context: android.content.Context, clip: android.content.ClipDescription): Boolean {
+            return clip.extras?.getBoolean(SENSITIVE) == true ||
+                clip.timestamp > 0 && clip.timestamp == context.getSharedPreferences("browser", 0).getLong(SECRET_CLIP, 0)
+        }
     }
 }
