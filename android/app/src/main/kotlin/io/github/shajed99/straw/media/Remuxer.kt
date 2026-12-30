@@ -50,6 +50,8 @@ object Remuxer {
                 val fmt = ex.getTrackFormat(idx)
                 if (fmt.containsKey(MediaFormat.KEY_DURATION)) durationUs = maxOf(durationUs, fmt.getLong(MediaFormat.KEY_DURATION))
                 val cap = if (fmt.containsKey(MediaFormat.KEY_MAX_INPUT_SIZE)) fmt.getInteger(MediaFormat.KEY_MAX_INPUT_SIZE) else 0
+                // Streamed AAC comes with a header on every frame; write() takes those off.
+                if (fmt.getString(MediaFormat.KEY_MIME) == MediaFormat.MIMETYPE_AUDIO_AAC) fmt.setInteger(MediaFormat.KEY_IS_ADTS, 0)
                 sources += Source(ex, muxer.addTrack(fmt), ByteBuffer.allocateDirect(maxOf(cap, 2 shl 20)), input.mimePrefix == "audio/")
             }
             check(sources.isNotEmpty()) { "no tracks to copy" }
@@ -65,12 +67,12 @@ object Remuxer {
                 val n = s.ex.readSampleData(s.buf, 0)
                 if (n < 0) { s.done = true; continue }
                 info.set(0, n, s.timeUs, toCodecFlags(s.ex.sampleFlags))
-                muxer.writeSampleData(s.track, s.buf, info)
+                write(muxer, s, info)
                 if (durationUs > 0 && info.presentationTimeUs - lastReport > 1_000_000) {
                     lastReport = info.presentationTimeUs
                     onProgress((info.presentationTimeUs.toDouble() / durationUs).coerceIn(0.0, 1.0))
                 }
-                s.writtenUs = maxOf(s.writtenUs, s.timeUs)
+                s.writtenUs = maxOf(s.writtenUs, info.presentationTimeUs)
                 s.ex.advance()
                 clock.next(s)
             }
@@ -80,6 +82,26 @@ object Remuxer {
             sources.forEach { it.ex.release() }
             // release() stops a started muxer, which throws when the copy did not finish.
             runCatching { muxer.release() }
+        }
+    }
+
+    /**
+     * Writes the sample the source is at. MPEG-TS hands over many AAC frames as one sample, but an
+     * MP4 holds one frame per sample; other players play only the first one.
+     */
+    private fun write(muxer: MediaMuxer, s: Source, info: MediaCodec.BufferInfo) {
+        val frames = if (s.audio) AdtsFrame.split(s.buf, info.size) else emptyList()
+        if (frames.isEmpty()) return muxer.writeSampleData(s.track, s.buf, info)
+        val flags = info.flags
+        var sinceUs = 0L
+        for (frame in frames) {
+            // Blocks may overlap by a rounding error; the time must still move forward.
+            val at = maxOf(s.timeUs + sinceUs, s.writtenUs + if (s.wrote) 1 else 0)
+            info.set(frame.offset, frame.size, at, flags)
+            muxer.writeSampleData(s.track, s.buf, info)
+            s.writtenUs = at
+            s.wrote = true
+            sinceUs += frame.durationUs
         }
     }
 
@@ -111,6 +133,7 @@ object Remuxer {
         var timeUs = 0L
         /** Latest output time written so far. */
         var writtenUs = 0L
+        var wrote = false
         var newestUs = Long.MIN_VALUE
         /** How many times this track's clock has started again. */
         var restarts = 0

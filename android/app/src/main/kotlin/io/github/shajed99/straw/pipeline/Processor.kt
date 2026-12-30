@@ -9,6 +9,7 @@ import io.github.shajed99.straw.errors.ErrorMapper
 import io.github.shajed99.straw.errors.StrawError
 import io.github.shajed99.straw.media.AudioTranscoder
 import io.github.shajed99.straw.media.Remuxer
+import io.github.shajed99.straw.media.TsJoins
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
@@ -47,6 +48,12 @@ class Processor {
                 ?: throw StrawError(ErrorCode.E99, "a plan without processing needs exactly one part")
         }
         finishedOutput(plan, workDir)?.let { return it }
+
+        val job = coroutineContext.job
+        withContext(Dispatchers.IO) { 
+            // A part that cannot be changed is saved as it is.
+            parts.media.values.forEach { part -> runCatching { TsJoins.close(part) { !job.isActive } } }
+        }
 
         val out = File(workDir, "out.${plan.outputExt}")
         val percent: (Double) -> Unit = { onPercent(it * 100.0) }

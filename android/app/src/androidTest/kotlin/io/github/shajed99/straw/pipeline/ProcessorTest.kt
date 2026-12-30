@@ -161,6 +161,41 @@ class ProcessorTest {
         } finally { ex.release() }
     }
 
+    /** Each piece numbers its packets from the start; nothing may get lost where two pieces meet. */
+    @Test fun joinedPiecesLoseNoPictureOrSound() = runBlocking<Unit> {
+        val clip = fixture("test-hls-packed.ts", "one.ts")
+        fun samples(file: File) = MediaExtractor().run {
+            try {
+                setDataSource(file.absolutePath)
+                (0 until trackCount).associate { track ->
+                    val mime = getTrackFormat(track).getString(MediaFormat.KEY_MIME)!!
+                    selectTrack(track)
+                    seekTo(0, MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
+                    val times = mutableListOf<Long>()
+                    while (sampleTime >= 0) { times += sampleTime; advance() }
+                    unselectTrack(track)
+                    mime to times.toList()
+                }
+            } finally { release() }
+        }
+        suspend fun saved(bytes: ByteArray): Map<String, List<Long>> {
+            val src = File(dir, "s.ts").apply { writeBytes(bytes) }
+            File(dir, "out.mp4").delete()
+            return samples(processor.process(plan(Processing.Rewrap, "mp4").copy(kind = MediaKind.VIDEO), parts(PartRole.SINGLE to src), dir))
+        }
+        val one = saved(clip.readBytes())
+        val three = saved(clip.readBytes() + clip.readBytes() + clip.readBytes())
+        val video = MediaFormat.MIMETYPE_VIDEO_AVC
+        val audio = MediaFormat.MIMETYPE_AUDIO_AAC
+        // Android keeps the very last picture of a file to itself; at a join nothing may be missing.
+        assertEquals(
+            listOf(30 - 1, 95, 3 * 30 - 1, 3 * 95),
+            listOf(one.getValue(video).size, one.getValue(audio).size, three.getValue(video).size, three.getValue(audio).size),
+        )
+        // One frame per sample: the sound never pauses longer than a frame, also at a join.
+        one.getValue(audio).zipWithNext { a, b -> assertTrue("$a to $b", b - a in 1..30_000) }
+    }
+
     /** SoundCloud, Mixcloud, Twitch: AAC over HLS, planned by the resolver as an AUDIO part. */
     @Test fun savesStreamedAacAsM4a() = runBlocking {
         val info = YtInfo(formats = listOf(YtFormat("hls", "mp4", vcodec = "none", acodec = "mp4a.40.2", protocol = "m3u8_native")))

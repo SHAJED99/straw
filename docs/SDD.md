@@ -1,6 +1,6 @@
 # Straw — Software Design Document
 
-Dec 30, 2026 · Version 0.20 (draft)
+Dec 30, 2026 · Version 0.21 (draft)
 
 ## 1. Introduction
 
@@ -1655,6 +1655,17 @@ object Remuxer {
             onProgress: (Double) -> Unit = {}, cancelled: () -> Boolean = { false })
 }
 
+// media/TsJoins.kt — see "Pieces of a stream" in 8.7.
+object TsJoins {
+    /** Renumbers the packets of an MPEG-TS file in place; other files stay as they are.
+     *  Returns how many jumps it closed. Safe to run again. */
+    fun close(file: File, cancelled: () -> Boolean = { false }): Int
+}
+// media/AdtsFrame.kt — one AAC frame inside a streamed block, without its header.
+internal data class AdtsFrame(val offset: Int, val size: Int, val durationUs: Long) {
+    companion object { fun split(b: ByteBuffer, size: Int): List<AdtsFrame> }  // empty when not ADTS
+}
+
 // media/AudioTranscoder.kt
 object AudioTranscoder {
     /** First audio track → 16-bit interleaved PCM. Opus WebM: WebmAudioReader + OpusDecoder in
@@ -2179,6 +2190,10 @@ All outputs go to `workDir/out.<ext>.part` through a `RandomAccessFile` descript
 | `ConvertAudio(MP3_192)` | `AudioTranscoder.toMp3(a, out.mp3, 192)`; quality 3. |
 | `ConvertAudio(AAC_128)` | `AudioTranscoder.toAac(a, out.m4a, 128)`. |
 
+**Pieces of a stream.** yt-dlp puts the MPEG-TS pieces of an HLS stream one after the other, and many sites number the packets of each piece from the start again. MediaExtractor takes the jump for lost data and drops the block it holds: the last picture and up to 0.7 s of sound of every piece (a 187 s video lost 17 s of sound). `Processor` therefore first runs `TsJoins.close` on every part. It changes only the packet numbers, only where a new block begins, so real data loss is still noticed. It also ends every stream with an empty padding block, because MediaExtractor hands over a block only when the next one begins. The very last picture of a file is still lost.
+
+**Streamed AAC.** MediaExtractor returns a whole MPEG-TS block (16 to 24 AAC frames with ADTS headers) as one sample. `Remuxer` writes each frame as its own sample without the header, as MP4 requires.
+
 **Joined clips.** Some streams put an intro or advert in front, and the clock starts again at the join. MediaMuxer refuses times that go back, so `Remuxer` treats a jump back of more than 1 s as a join (reordered frames differ by much less) and continues from where the output is. All tracks use the same shift for the same join, which keeps picture and sound together.
 
 Progress comes from the presentation time of the samples written against the duration. Cancel and system stops set the `cancelled` flag; the step stops between samples and deletes `out.<ext>.part`, keeping the parts. Pause is not offered while processing (PRD task states). Measured on the test phone (Android 15) with real downloads: 720p H.264 + AAC → MP4 (171 MB), 1440p VP9 + Opus → WebM (532 MB), Opus → MP3 192 kbps; all read back with both tracks and full duration. Container support measured in S-09 (Android 15): MP4 takes H.264, AV1 and AAC, but not VP9 or Opus; WebM takes VP9 and Opus, but not AV1.
@@ -2344,7 +2359,8 @@ sequenceDiagram
 | `FormatResolverTest.kt` | Kotlin unit, JSON fixtures | SRS-FMT-01…09, DL-20 |
 | `YtDlpArgsTest.kt` | Kotlin unit | 8.5 |
 | `WebmAudioReaderTest.kt`, `SubtitleConverterTest.kt` | Kotlin unit; the WebM is built in the test | D-11 |
-| `ProcessorTest.kt` | Android instrumented; the source is a WAV written by the test, so no fixtures | 8.7 audio rows: ConvertAudio to MP3 and AAC, audio-only Rewrap, streamed AAC to M4A, unnamed Opus, joined clips, a video without a picture (E10), reuse of `out.<ext>`, cancel within 2 s with the part kept, a broken part is E10. Video merges are checked with real downloads (PROGRESS.md). |
+| `TsJoinsTest.kt` | Kotlin unit; the packets are built in the test | 8.7 pieces of a stream, streamed AAC |
+| `ProcessorTest.kt` | Android instrumented; the source is a WAV written by the test, so no fixtures | 8.7 audio rows: ConvertAudio to MP3 and AAC, audio-only Rewrap, streamed AAC to M4A, unnamed Opus, joined clips, exact picture and sound counts across joined pieces, a video without a picture (E10), reuse of `out.<ext>`, cancel within 2 s with the part kept, a broken part is E10. Video merges are checked with real downloads (PROGRESS.md). |
 | `EngineUpdaterTest.kt` | Kotlin unit, temp folder, fake `HttpsClient` | SRS-ENG-04: install, checksum mismatch, engine that does not run, wrong version; release and checksum parsing; version order; SRS-COM-03 host rules |
 | `EngineManagerTest.kt` | Kotlin unit, in-memory SharedPreferences | SRS-ENG-02, 03, 05: due rule, forced check, update waits for an idle queue, failure keeps the version, `syncBundled` |
 | `EngineGateTest.kt` | Kotlin unit | SRS-ENG-05: swap waits for running processes, new ones wait for the swap |
