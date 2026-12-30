@@ -1411,6 +1411,7 @@ val StrawApiPigeonMethodCodec = StandardMethodCodec(StrawApiPigeonCodec())
 /** Generated interface from Pigeon that represents a handler of messages from Flutter. */
 interface StrawHostApi {
   fun getBrowserInfo(url: String, durationSec: Long?, isPrivate: Boolean, callback: (Result<MediaInfo>) -> Unit)
+  fun cancelBrowserLookup()
   fun getInfo(url: String, callback: (Result<MediaInfo>) -> Unit)
   fun getEntries(url: String, offset: Long, limit: Long, isPrivate: Boolean, callback: (Result<EntryPage>) -> Unit)
   fun enqueue(requests: List<EnqueueRequest>, callback: (Result<List<Long>>) -> Unit)
@@ -1473,6 +1474,22 @@ interface StrawHostApi {
                 reply.reply(StrawApiPigeonUtils.wrapResult(data))
               }
             }
+          }
+        } else {
+          channel.setMessageHandler(null)
+        }
+      }
+      run {
+        val channel = BasicMessageChannel<Any?>(binaryMessenger, "dev.flutter.pigeon.straw.StrawHostApi.cancelBrowserLookup$separatedMessageChannelSuffix", codec)
+        if (api != null) {
+          channel.setMessageHandler { _, reply ->
+            val wrapped: List<Any?> = try {
+              api.cancelBrowserLookup()
+              listOf(null)
+            } catch (exception: Throwable) {
+              StrawApiPigeonUtils.wrapError(exception)
+            }
+            reply.reply(wrapped)
           }
         } else {
           channel.setMessageHandler(null)

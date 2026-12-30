@@ -26,10 +26,12 @@ internal fun BrowserScreen(w: BrowserWindow) {
         val keyboard = WindowInsets.ime.getBottom(density)
         // A keyboard that closes ends typing: Back reaches the keyboard before it reaches the browser.
         var opened by remember { mutableStateOf(false) }
-        LaunchedEffect(w.typing, keyboard > 0) {
-            if (!w.typing) opened = false
+        // Another app in front also closes it, and must not lose what was typed.
+        val focused = androidx.compose.ui.platform.LocalWindowInfo.current.isWindowFocused
+        LaunchedEffect(w.typing, keyboard > 0, focused) {
+            if (!w.typing || !focused) opened = false
             else if (keyboard > 0) opened = true
-            else if (opened) w.typing = false
+            else if (opened) { kotlinx.coroutines.delay(300); w.typing = false }
         }
         val pageTyping = keyboard > 0 && !w.typing && !w.finding && !bar.home && w.layer == null
         // A screen reader must not reach what a full screen hides.
@@ -65,7 +67,7 @@ internal fun BrowserScreen(w: BrowserWindow) {
                 w.choices?.let { ChoiceDialog(it) { w.choices = null } }
                 w.fullscreen?.let { FullScreen(w, it) }
                 // Above the bar, or above the button of the tab list.
-                val lift = with(density) { if (w.layer != null) 84.dp + WindowInsets.navigationBars.getBottom(density).toDp() else bottom.toDp() }
+                val lift = with(density) { if (w.layer != null) 84.dp + WindowInsets.navigationBars.getBottom(density).toDp() else (if (w.typing) size.typing else bottom).toDp() }
                 SnackbarHost(w.snackbars, Modifier.align(Alignment.BottomCenter).windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal)).padding(bottom = lift))
             }
         }

@@ -90,6 +90,30 @@ ThemeData strawTheme(Brightness brightness) {
       errorBorder: field(BorderSide(color: colors.error)),
       focusedErrorBorder: field(BorderSide(color: colors.error, width: 2)),
     ),
+    // Selection never relies on the pale colour alone.
+    navigationBarTheme: NavigationBarThemeData(
+      backgroundColor: colors.surfaceContainer,
+      indicatorColor: colors.secondaryContainer,
+      indicatorShape: StadiumBorder(
+        side: BorderSide(color: colors.secondary, width: 2),
+      ),
+      iconTheme: WidgetStateProperty.resolveWith(
+        (states) => IconThemeData(
+          color: states.contains(WidgetState.selected)
+              ? colors.onSecondaryContainer
+              : colors.onSurfaceVariant,
+        ),
+      ),
+      labelTextStyle: WidgetStateProperty.resolveWith(
+        (states) => states.contains(WidgetState.selected)
+            ? TextStyle(
+                fontSize: 12,
+                color: colors.onSurface,
+                fontWeight: FontWeight.w700,
+              )
+            : TextStyle(fontSize: 12, color: colors.onSurfaceVariant),
+      ),
+    ),
     switchTheme: SwitchThemeData(
       trackColor: WidgetStateProperty.resolveWith(
         (states) =>

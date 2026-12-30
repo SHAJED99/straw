@@ -119,6 +119,7 @@ internal class BrowserSession(
             tab.deferredPage = null
             select(tab, false)
         }
+        tab.listenAgain()
         tab.web.loadUrl(url)
     }
 
@@ -130,12 +131,15 @@ internal class BrowserSession(
 
     fun close(tab: BrowserTab) {
         val next = tab.opener?.takeIf { it in open }
-        if (drop(listOf(tab))) select(current ?: next ?: open.last())
+        // A closed background tab changes nothing for the page on screen.
+        if (drop(listOf(tab))) current?.let { host.changed(it) } ?: select(next ?: open.last())
     }
 
     /** A closed normal tab that Undo can bring back as it was, and the tab that filled its place. */
     private class Closed(var tab: BrowserTab, val at: Int, val shown: Boolean, val filler: BrowserTab?)
     private var closed: Closed? = null
+    /** Called when Undo is no longer possible. */
+    var undoEnded: () -> Unit = {}
 
     /** Closes [tab]. True when [undo] can bring it back; private tabs go at once. */
     fun closeWithUndo(tab: BrowserTab): Boolean {
@@ -183,21 +187,23 @@ internal class BrowserSession(
         closed = null
         open.forEach { if (it.opener === tab) it.opener = null }
         tab.destroy()
+        undoEnded()
     }
 
     /**
      * The process that drew [tab] is gone, often together with those of the other tabs. A normal tab
      * stays in the list and loads again when the user asks for it, so a page that crashes cannot
-     * crash in a loop.
+     * crash in a loop. False when the tab is closed.
      */
-    fun lost(tab: BrowserTab) {
-        val url = tab.deferredPage ?: tab.sessionUrl
+    fun lost(tab: BrowserTab): Boolean {
+        val url = tab.lostPage
         val at = open.indexOf(tab)
         if (at < 0) {
-            if (closed?.tab === tab) { if (url == null) return finishClosing() else closed!!.tab = tab.replacement(url) }
-            return tab.destroy()
+            if (closed?.tab === tab) { if (url == null) { finishClosing(); return false } else closed!!.tab = tab.replacement(url) }
+            tab.destroy()
+            return true
         }
-        if (tab.privateTab || url == null) return close(tab)
+        if (tab.privateTab || url == null) { close(tab); return false }
         val next = tab.replacement(url)
         open[at] = next
         open.forEach { if (it.opener === tab) it.opener = next }
@@ -208,9 +214,11 @@ internal class BrowserSession(
             select(next, true)
         }
         tab.destroy()
+        return true
     }
     private fun BrowserTab.replacement(url: String) = tab(false).also {
-        it.sessionUrl = url
+        // As it was: Clear history may have removed it.
+        it.sessionUrl = sessionUrl
         it.deferredPage = url
         it.home = home
         it.returnFromHome = returnFromHome
@@ -220,7 +228,7 @@ internal class BrowserSession(
     /** Closes a group without opening its other tabs on the way: restored pages must not load. */
     fun closeAll(group: List<BrowserTab>) {
         if (!drop(group.toList())) return
-        current?.let { return select(it) }
+        current?.let { return host.changed(it) }
         val next = open.last()
         if (!next.home) next.returnFromHome = true
         select(next, true)

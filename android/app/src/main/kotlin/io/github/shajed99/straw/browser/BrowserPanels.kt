@@ -7,6 +7,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
@@ -93,13 +94,10 @@ private fun TabsPanel(w: BrowserWindow) {
         val all = remember(w.changes) { w.tabs.toList() }
         val group = all.filter { it.privateTab == secret }
         val found = group.filter { search.isBlank() || w.titleOf(it).contains(search.trim(), true) || it.url.orEmpty().contains(search.trim(), true) }
-        Panel {
-            Row(Modifier.padding(start = 16.dp, end = 4.dp, top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text("Tabs", Modifier.weight(1f).semantics { heading() }, style = MaterialTheme.typography.titleLarge)
-                if (group.isNotEmpty()) TextButton({ closing = true }, Modifier.heightIn(min = 48.dp)) { Text("Close all", color = MaterialTheme.colorScheme.secondary) }
-                IconButton({ w.layer = null }, Modifier.size(48.dp)) { Glyph("close", "Return to page") }
-            }
-            SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(16.dp, 8.dp)) {
+        DisposableEffect(secret) { w.listsPrivate(secret); onDispose { w.listsPrivate(false) } }
+        val add = if (secret) "New private tab" else "New tab"
+        val switch = @Composable { modifier: Modifier ->
+            SingleChoiceSegmentedButtonRow(modifier.fillMaxWidth()) {
                 for ((i, name) in listOf("Normal", "Private").withIndex()) {
                     val count = all.count { it.privateTab == (i == 1) }
                     SegmentedButton(secret == (i == 1), { secret = i == 1; search = "" }, SegmentedButtonDefaults.itemShape(i, 2),
@@ -108,19 +106,45 @@ private fun TabsPanel(w: BrowserWindow) {
                             activeContentColor = MaterialTheme.colorScheme.onSecondaryContainer)) { Text(if (largeText()) name else "$name ($count)", maxLines = 1) }
                 }
             }
-            if (group.size > 1) SearchLine(search, "Search tabs", Modifier.padding(16.dp, 4.dp)) { search = it }
+        }
+        val none: (Pair<String, String>)? = when {
+            group.isEmpty() -> if (secret) "No private tabs" to "Pages in private tabs are not remembered." else "No open tabs" to "Open a tab to start browsing."
+            found.isEmpty() -> "No matching tabs" to "No open tab has “${search.trim()}” in its name or address."
+            else -> null
+        }
+        // On a low screen everything but the title scrolls, else no room is left for the tabs.
+        val low = androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp < 480
+        val typing = WindowInsets.ime.getBottom(androidx.compose.ui.platform.LocalDensity.current) > 0
+        val above = if (!low) 0 else if (group.size > 1) 2 else 1
+        Panel {
+            Row(Modifier.padding(start = 16.dp, end = 4.dp, top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("Tabs", Modifier.weight(1f).semantics { heading() }, style = MaterialTheme.typography.titleLarge)
+                if (group.isNotEmpty()) TextButton({ closing = true }, Modifier.heightIn(min = 48.dp)) { Text("Close all", color = MaterialTheme.colorScheme.secondary) }
+                if (low) IconButton({ w.newTab(secret) }, Modifier.size(48.dp)) { Glyph("plus", add) }
+                IconButton({ w.layer = null }, Modifier.size(48.dp)) { Glyph("close", "Return to page") }
+            }
+            if (!low) switch(Modifier.padding(16.dp, 8.dp))
+            if (!low && group.size > 1) SearchLine(search, "Search tabs", Modifier.padding(16.dp, 4.dp)) { search = it }
             Box(Modifier.weight(1f).fillMaxWidth()) {
-                if (group.isEmpty()) Empty(if (secret) "No private tabs" else "No open tabs",
-                    if (secret) "Pages in private tabs are not remembered." else "Open a tab to start browsing.")
-                else if (found.isEmpty()) Empty("No matching tabs", "No open tab has “${search.trim()}” in its name or address.")
+                if (!low && none != null) Empty(none.first, none.second)
                 else LazyVerticalGrid(GridCells.Adaptive(160.dp), Modifier.fillMaxSize(),
-                    state = rememberLazyGridState(maxOf(0, found.indexOfFirst { it === w.current })), contentPadding = PaddingValues(16.dp),
+                    state = rememberLazyGridState(found.indexOfFirst { it === w.current }.let { if (it < 0) 0 else it + above }), contentPadding = PaddingValues(16.dp),
                     horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    if (low) {
+                        item("switch", { GridItemSpan(maxLineSpan) }) { switch(Modifier) }
+                        if (group.size > 1) item("search", { GridItemSpan(maxLineSpan) }) { SearchLine(search, "Search tabs") { search = it } }
+                        if (none != null) item("none", { GridItemSpan(maxLineSpan) }) {
+                            Column(Modifier.padding(16.dp), Arrangement.spacedBy(8.dp), Alignment.CenterHorizontally) {
+                                Text(none.first, style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center)
+                                Text(none.second, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
+                            }
+                        }
+                    }
                     items(found, key = { it.id }) { tab -> TabCard(w, tab, group.indexOf(tab) + 1) }
                 }
             }
-            Button({ w.newTab(secret) }, Modifier.fillMaxWidth().padding(16.dp).heightIn(min = 52.dp)) {
-                Glyph("plus", size = 20.dp); Spacer(Modifier.width(8.dp)); Text(if (secret) "New private tab" else "New tab")
+            if (!low && !typing) Button({ w.newTab(secret) }, Modifier.fillMaxWidth().padding(16.dp).heightIn(min = 52.dp)) {
+                Glyph("plus", size = 20.dp); Spacer(Modifier.width(8.dp)); Text(add)
             }
             if (closing) Confirm(if (secret) "Close all private tabs?" else "Close all normal tabs?",
                 if (group.size == 1) "1 tab will close." else "${group.size} tabs will close.", "Close all", { closing = false }) { w.closeAll(secret) }
@@ -143,7 +167,7 @@ private fun TabCard(w: BrowserWindow, tab: BrowserTab, number: Int) {
                 IconButton({ w.closeTab(tab) }, Modifier.size(48.dp)) { Glyph("close", "Close $title", size = 18.dp) }
             }
             val picture = tab.preview
-            Box(Modifier.fillMaxWidth().aspectRatio(160f / 180f).clickable { w.select(tab) }.clearAndSetSemantics {}
+            Box(Modifier.fillMaxWidth().aspectRatio(160f / 180f).clearAndSetSemantics {}.clickable { w.select(tab) }
                 .background(MaterialTheme.colorScheme.surfaceContainerHigh), contentAlignment = Alignment.Center) {
                 if (picture != null && !tab.home) Image(picture.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop, alignment = Alignment.TopCenter)
                 else Glyph(if (tab.privateTab) "shield" else if (tab.home) "home" else "globe", size = 44.dp, tint = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -348,7 +372,7 @@ internal fun QuestionDialog(w: BrowserWindow, q: PageQuestion) {
     var text by remember { mutableStateOf(q.initial) }
     val leave = q.kind == PageQuestion.Kind.Leave
     fun close(yes: Boolean) { if (yes) q.yes(text) else q.no(); w.answered() }
-    AlertDialog({ close(q.kind == PageQuestion.Kind.Alert) }, title = { Text(if (leave) "Leave this page?" else "${w.bar.host} says") }, text = {
+    AlertDialog({ close(q.kind == PageQuestion.Kind.Alert) }, title = { Text(if (leave) "Leave this page?" else "${q.site ?: "An embedded page"} says") }, text = {
         Column(Modifier.verticalScroll(rememberScrollState())) {
             Text(q.text, color = MaterialTheme.colorScheme.onSurface, style = MaterialTheme.typography.bodyLarge)
             q.silence?.let { TextButton({ it(); close(false) }, Modifier.heightIn(min = 48.dp)) { Text("Stop messages from this page") } }

@@ -35,6 +35,7 @@ class StrawApiImpl(activity: BridgeActivity, messenger: BinaryMessenger) : Andro
     }
 
     private var browserLookup: Job? = null
+    override fun cancelBrowserLookup() { synchronized(enqueueLock) { browserLookup.also { browserLookup = null } }?.cancel() }
     /** The user moved on to another source, so the engine stops working on the previous one. */
     private suspend fun <T> onlyLatest(work: suspend () -> T): T = supervisorScope {
         val next = async(start = CoroutineStart.LAZY) { work() }

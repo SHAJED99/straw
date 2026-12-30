@@ -257,7 +257,11 @@ class DownloadController extends GetxController
     error.value = e is PlatformException ? (e.message ?? e.code) : e.toString();
   }
 
-  Future<String> errorLog({TaskSnapshot? task, bool includeSite = true}) async {
+  Future<String> errorLog({
+    TaskSnapshot? task,
+    bool includeSite = true,
+    Uri? site,
+  }) async {
     final device = await api.deviceInfo();
     final raw =
         task?.rawError ?? lastFailure?.details?.toString() ?? error.value;
@@ -267,7 +271,7 @@ class DownloadController extends GetxController
       device: device,
       code: ErrorCode.fromCode(task?.errorCode ?? lastFailure?.code),
       failingUrl: includeSite
-          ? UrlExtractor.firstHttpUrl(task?.sourceUrl ?? link.text)
+          ? site ?? UrlExtractor.firstHttpUrl(task?.sourceUrl ?? link.text)
           : null,
       raw: raw
           .replaceAll(RegExp(r'https?://\S+'), '[link]')
@@ -351,10 +355,13 @@ class DownloadController extends GetxController
     var request = _request;
     browsing.value = true;
     bool pending = false;
+    Uri? looked;
     void clearLookup() {
       if (!pending || isClosed || request != _request) return;
       pending = false;
       request = ++_request;
+      // The engine would go on for up to a minute.
+      unawaited(api.cancelBrowserLookup().catchError((_) {}));
       info.value = null;
       busy.value = false;
       fromBrowser = false;
@@ -372,8 +379,10 @@ class DownloadController extends GetxController
         }
         switch (call.method) {
           case 'confirm':
+            final asked = _request;
             final reply = await confirmFromBrowser(call.arguments as Map);
-            if (reply['status'] == 'added') {
+            // The next sheet may already have its own lookup.
+            if (reply['status'] == 'added' && asked == _request) {
               pending = false;
               info.value = null;
             }
@@ -391,7 +400,9 @@ class DownloadController extends GetxController
             }
             return null;
           case 'copyLog':
-            await Clipboard.setData(ClipboardData(text: await errorLog()));
+            await Clipboard.setData(
+              ClipboardData(text: await errorLog(site: looked)),
+            );
             return null;
           case 'updateEngine':
             return _updateEngineForBrowser();
@@ -406,6 +417,7 @@ class DownloadController extends GetxController
           return null;
         }
         pending = true;
+        looked = uri;
         final future = inspect(
           browserSource: uri,
           browserUrl: args['url'] as String,

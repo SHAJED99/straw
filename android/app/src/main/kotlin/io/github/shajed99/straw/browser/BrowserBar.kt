@@ -230,7 +230,7 @@ private fun CentreButton(w: BrowserWindow, words: String, count: String, icon: B
     if (found) Box(modifier) {
         Button(click, base, contentPadding = pad, content = inside)
         if (badge) Badge(Modifier.align(Alignment.TopEnd).offset(6.dp, (-2).dp).clearAndSetSemantics {}, containerColor = MaterialTheme.colorScheme.tertiary,
-            contentColor = MaterialTheme.colorScheme.onSurface.takeIf { !w.palette.dark } ?: MaterialTheme.colorScheme.onTertiary) { Text("${bar.media}") }
+            contentColor = if (w.palette.dark || bar.secret) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface) { Text("${bar.media}") }
     } else OutlinedButton(click, modifier.then(base), contentPadding = pad, border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
         colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.onSurface), content = inside)
 }

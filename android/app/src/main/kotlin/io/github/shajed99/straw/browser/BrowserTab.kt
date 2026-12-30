@@ -26,6 +26,8 @@ internal class Offer(val page: String?, val files: List<BrowserSource>, val seco
 
 /** alert(), confirm(), prompt() or "leave this page?" of a page. Exactly one of the answers must be given. */
 internal class PageQuestion(
+    /** Null for a frame without an address of its own. */
+    val site: String?,
     val text: String, val kind: Kind, val initial: String, private val result: JsResult,
     /** Ends all further messages of this page. Offered when it keeps asking. */
     val silence: (() -> Unit)?,
@@ -103,9 +105,14 @@ internal class BrowserTab(context: Context, val privateTab: Boolean, profile: St
     /** The address the page itself was asked from last. */
     @Volatile private var asked: String? = null
     private var refused = 0
-    private var questionsOf = 0
-    /** How often this page asked something; negative when the user wants no more. */
+    /** Questions since the user last touched the page; negative when they want no more from [silenced]. */
     private var questions = 0
+    private var questionsAt = 0L
+    private var silenced: String? = null
+    /** The user went somewhere: the next page may ask again. */
+    fun listenAgain() { questions = 0 }
+    /** One sheet for each touch, so a page cannot open it again and again. */
+    private var offeredFor = -1L
     /** Where the last full load ended, after redirects. */
     private var landedUrl: String? = null
     private val seenAt = mutableMapOf<String, Long>()
@@ -122,7 +129,12 @@ internal class BrowserTab(context: Context, val privateTab: Boolean, profile: St
     private var y = 0f
 
     val url: String? get() = deferredPage ?: web.url
-    val title: String? get() = web.title?.takeIf { it.isNotBlank() && deferredPage == null }
+    /** The address of what is on screen, not of a page that is still on its way. */
+    val shownUrl: String? get() = deferredPage ?: if (loadFailed) web.url else pageUrl ?: web.url
+    /** What to load again when the page's process is gone. Its WebView is not asked any more. */
+    val lostPage: String? get() = deferredPage ?: pageUrl?.takeIf { BrowserSource.page(it) != null } ?: sessionUrl
+    /** Null for a page that could not load: its title would be that of Android's error page. */
+    val title: String? get() = web.title?.takeIf { it.isNotBlank() && deferredPage == null && !loadFailed }
     val loading get() = !home && web.progress < 100
     /** How many videos the main button may announce. */
     val mediaCount get() = if (BrowserSource.videoPage(web.url) != null) 1 else BrowserSource.choices(sources.values).size
@@ -200,7 +212,7 @@ internal class BrowserTab(context: Context, val privateTab: Boolean, profile: St
             else if (file == null) host.message("Straw can't save this file. It saves videos and their sound.")
             else {
                 add(generation, file)
-                if (host.canOffer(this)) offer(null, listOf(file), null, generation)
+                if (host.canOffer(this) && offeredFor != lastTouch) { offeredFor = lastTouch; offer(null, listOf(file), null, generation) }
             }
         }
     }
@@ -247,19 +259,24 @@ internal class BrowserTab(context: Context, val privateTab: Boolean, profile: St
             refuse(Uri.parse(origin).host, "your location")
         }
 
-        private fun ask(text: String?, kind: PageQuestion.Kind, result: JsResult, initial: String? = null): Boolean {
-            if (questionsOf != generation) { questionsOf = generation; questions = 0 }
-            if (!host.isShown(this@BrowserTab) || questions < 0) { result.cancel(); return true }
-            val id = generation
-            val silence = if (++questions > 2) ({ if (id == generation) questions = -1 }) else null
-            return host.asks(this@BrowserTab, PageQuestion(text.orEmpty().take(2000), kind, initial.orEmpty(), result, silence))
+        private fun ask(url: String?, text: String?, kind: PageQuestion.Kind, result: JsResult, initial: String? = null): Boolean {
+            val here = BrowserSource.page(pageUrl)?.host
+            // Not reset by a new document: a page that asks and reloads itself would never offer to stop.
+            if (questionsAt != lastTouch && (questions >= 0 || here != silenced)) questions = 0
+            questionsAt = lastTouch
+            val leave = kind == PageQuestion.Kind.Leave
+            // Silence must not keep the user on the page.
+            if (!host.isShown(this@BrowserTab) || questions < 0) { if (leave) result.confirm() else result.cancel(); return true }
+            val silence = if (!leave && ++questions > 2) ({ questions = -1; silenced = here }) else null
+            return host.asks(this@BrowserTab, PageQuestion(BrowserSource.page(url)?.host?.removePrefix("www."),
+                text.orEmpty().take(2000), kind, initial.orEmpty(), result, silence))
         }
-        override fun onJsAlert(view: WebView, url: String?, text: String?, result: JsResult) = ask(text, PageQuestion.Kind.Alert, result)
-        override fun onJsConfirm(view: WebView, url: String?, text: String?, result: JsResult) = ask(text, PageQuestion.Kind.Confirm, result)
+        override fun onJsAlert(view: WebView, url: String?, text: String?, result: JsResult) = ask(url, text, PageQuestion.Kind.Alert, result)
+        override fun onJsConfirm(view: WebView, url: String?, text: String?, result: JsResult) = ask(url, text, PageQuestion.Kind.Confirm, result)
         override fun onJsPrompt(view: WebView, url: String?, text: String?, initial: String?, result: JsPromptResult) =
-            ask(text, PageQuestion.Kind.Prompt, result, initial)
+            ask(url, text, PageQuestion.Kind.Prompt, result, initial)
         override fun onJsBeforeUnload(view: WebView, url: String?, text: String?, result: JsResult) =
-            ask("What you entered on this page may be lost.", PageQuestion.Kind.Leave, result)
+            ask(url, "What you entered on this page may be lost.", PageQuestion.Kind.Leave, result)
         override fun onHideCustomView() = host.exitFullScreen(this@BrowserTab)
     }
 
@@ -435,15 +452,25 @@ internal class BrowserTab(context: Context, val privateTab: Boolean, profile: St
 
     /** The main button: offers the page's video, or loads a failed page again. */
     fun pick() {
-        if (error != null) web.reload() else scan(true)
+        if (error != null) return web.reload()
+        // Nothing has arrived yet. A sheet opened now would close again when the page appears.
+        if (pageUrl == null) return host.message("The page is still loading. Try again in a moment.")
+        val id = generation
+        var answered = false
+        scan(true) { answered = true }
+        // A page that is busy answers nothing, and a tap must never seem lost.
+        main.postDelayed({
+            if (!answered && id == generation && host.isShown(this)) host.message("The page is still loading. Try again in a moment.")
+        }, 1500)
     }
 
-    private fun scan(choose: Boolean = false, pressed: Boolean = false) {
+    private fun scan(choose: Boolean = false, pressed: Boolean = false, answered: () -> Unit = {}) {
         val id = generation
         val video = part
         val px = x / web.width.coerceAtLeast(1)
         val py = y / web.height.coerceAtLeast(1)
         web.evaluateJavascript(mediaProbe(pressed, px, py)) { json ->
+            answered()
             if (!host.isOpen(this) || id != generation || video != part || error != null) return@evaluateJavascript
             val data = runCatching { JSONArray(json) }.getOrNull() ?: JSONArray()
             val scope = data.optString(0)

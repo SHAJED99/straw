@@ -110,7 +110,11 @@ internal class DownloadPanel(
             updating = false
             val data = reply as? Map<*, *>
             when {
-                data?.get("changed") == true -> { done(null); if (!closed) retry() }
+                data?.get("changed") == true -> {
+                    done(null)
+                    // The user may have gone on with another file meanwhile.
+                    if (!closed && state is DownloadFlow.Failed) retry()
+                }
                 else -> done(data?.get("error") as? String ?: "Engine is up to date")
             }
         }
@@ -121,7 +125,7 @@ internal class DownloadPanel(
 
     companion object {
         fun advice(f: DownloadFlow.Failed, secret: Boolean): Advice {
-            val unknown = f.reason == null && f.code != "E99"
+            val unknown = f.reason == null && f.code !in setOf("E12", "E99")
             val text = when {
                 f.code == "QUEUED" -> "Already in downloads"
                 f.found.isNotEmpty() && f.reason == null -> "Straw could not read this page's video by itself."

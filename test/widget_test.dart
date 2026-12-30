@@ -15,6 +15,9 @@ import 'package:straw/data/models/app_settings.dart';
 import 'package:straw/data/models/library_models.dart';
 
 class FakeApi extends StrawHostApi {
+  int cancelledLookups = 0;
+  @override
+  Future<void> cancelBrowserLookup() async => cancelledLookups++;
   @override
   Future<void> configure(DownloadConfig config) async {}
   @override
@@ -187,7 +190,9 @@ void main() {
         await tester.pump();
         expect(find.byType(FormatPicker), findsNothing);
         expect((response['labels'] as List).first, contains('720p'));
+        final before = api.cancelledLookups;
         await incoming('cancelLookup');
+        expect(api.cancelledLookups, before + 1);
         expect(c.info.value, isNull);
         expect(api.queued, isEmpty);
         await incoming('lookup');
@@ -297,6 +302,98 @@ void main() {
     Get.delete<DownloadController>();
     await tester.pumpAndSettle();
   });
+  for (final theme in [ThemeChoice.light, ThemeChoice.dark]) {
+    testWidgets('screens hold at 320 dp and 200% text (${theme.name})', (
+      tester,
+    ) async {
+      tester.view.physicalSize = const Size(320, 640);
+      tester.view.devicePixelRatio = 1;
+      tester.platformDispatcher.textScaleFactorTestValue = 2;
+      addTearDown(tester.view.reset);
+      addTearDown(tester.platformDispatcher.clearAllTestValues);
+      TaskSnapshot task(int id, TaskStatus status) => TaskSnapshot(
+        id: id,
+        sourceUrl: 'https://example.org/$id',
+        normalisedUrl: 'https://example.org/$id',
+        title: 'A rather long title for download number $id',
+        choice: FormatChoice(kind: MediaKind.video),
+        status: status,
+        percent: 42,
+        speedBps: 3250586,
+        etaSec: 75,
+        downloadedBytes: 12345678,
+        errorCode: status == TaskStatus.failed ? 'E99' : null,
+        createdAtMs: 0,
+      );
+      final api = FakeApi()
+        ..shown = [
+          task(1, TaskStatus.downloading),
+          task(2, TaskStatus.paused),
+          task(3, TaskStatus.failed),
+          task(4, TaskStatus.waitingForNetwork),
+        ];
+      final db = AppDatabase(NativeDatabase.memory());
+      final c = Get.put(DownloadController(api, db, const Stream.empty()));
+      final messenger = tester.binding.defaultBinaryMessenger;
+      const channel = DownloadController.browserChannel;
+      messenger.setMockMethodCallHandler(channel, (_) async => null);
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+      await tester.pumpWidget(const StrawApp());
+      // The running download keeps moving, so nothing here ever settles.
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pump(const Duration(seconds: 1));
+      await tester.ensureVisible(find.text('I agree'));
+      await tester.tap(find.text('I agree'));
+      await tester.pump(const Duration(seconds: 1));
+      await c.saveSettings(c.settings.value!.copyWith(theme: theme));
+      for (final file in [1, 2]) {
+        await db
+            .into(db.savedFiles)
+            .insert(
+              SavedFilesCompanion.insert(
+                nativeTaskId: file,
+                contentUri: 'content://$file',
+                displayName: 'A saved file with a long name $file.mp4',
+                title: 'Title',
+                mimeType: 'video/mp4',
+                kind: MediaKind.video,
+                sizeBytes: 5000000,
+                sourceUrl: 'https://example.org/$file',
+                normalisedUrl: 'https://example.org/$file',
+                choiceKey: 'video',
+                formatLabel: '1080p · H.264 · MP4',
+                createdAtMs: file,
+              ),
+            );
+      }
+      for (final tab in [0, 1, 2]) {
+        c.tab.value = tab;
+        await tester.pump(const Duration(seconds: 1));
+        for (var i = 0; i < 8; i++) {
+          await tester.drag(
+            find.byType(Scrollable).first,
+            const Offset(0, -400),
+          );
+          await tester.pump(const Duration(milliseconds: 300));
+          expect(tester.takeException(), isNull, reason: 'screen $tab, $i');
+        }
+        // The end of each screen was reached.
+        expect(
+          find.text(
+            const [
+              'Waiting for network',
+              'A saved file with a long name 1',
+              'On unmetered networks',
+            ][tab],
+          ),
+          findsOneWidget,
+        );
+      }
+      await tester.pumpWidget(const SizedBox());
+      Get.delete<DownloadController>();
+      await tester.pump(const Duration(seconds: 1));
+    }, timeout: const Timeout(Duration(seconds: 30)));
+  }
   test('the start page names the download that is furthest on', () {
     TaskSnapshot task(String title, TaskStatus status, {int? speed}) =>
         TaskSnapshot(

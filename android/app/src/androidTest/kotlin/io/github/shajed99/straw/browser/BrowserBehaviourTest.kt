@@ -536,6 +536,23 @@ class NewBrowserTest : BrowserBehaviour() {
         waitFor("a picture of the open page") { main { browser.current!!.preview != null } }
     }
 
+    @Test fun aSlowPageAnswersATapAndAMissingOneHasNoTitle() {
+        open("/one")
+        val pagesOnly = BrowserFixture.answer
+        BrowserFixture.answer = { url ->
+            if (url.endsWith("/slow")) Thread.sleep(6000)
+            if ("missing.example.org" in url) null else pagesOnly!!(url)
+        }
+        main { browser.route("$site/slow") }
+        SystemClock.sleep(500)
+        find(findVideo).click()
+        assertTrue(shown(written("The page is still loading.*")))
+        main { browser.route("https://missing.example.org/") }
+        assertTrue(shown(written("Could not load this page")))
+        find(said("3 tabs.*")).click()
+        assertTrue(shown(said("Close missing\\.example\\.org")))
+    }
+
     @Test fun aCrashedPageWaitsForForward() {
         open("/one")
         main { web()!!.loadUrl("chrome://crash") }
@@ -568,6 +585,76 @@ class NewBrowserTest : BrowserBehaviour() {
         for (i in 0..1) { assertTrue(shown(written("Hello $i"))); find(written("OK")).click(); gone(written("Hello $i")) }
         find(written("Stop messages from this page")).click()
         waitFor("no more") { main { web()!!.title } == "over" }
+    }
+
+    @Test fun aSilencedPageCanStillBeLeft() {
+        page("/one", "<p id=c onclick='window.onbeforeunload=e=>{e.preventDefault();return 1};for(let i=0;i<9;i++)alert(\"Hello \"+i)' style='padding:40px'>Nag</p>")
+        open("/one")
+        tapPage("#c")
+        for (i in 0..1) { assertTrue(shown(written("Hello $i"))); find(written("OK")).click(); gone(written("Hello $i")) }
+        find(written("Stop messages from this page")).click()
+        gone(written("Hello 2"))
+        js("location.href='$site/two'")
+        waitFor("left") { url() == "$site/two" && loaded() }
+    }
+
+    @Test fun aPageThatAsksAndReloadsCanBeStopped() {
+        page("/nag", "<script>alert('Again '+(sessionStorage.n=+(sessionStorage.n||0)+1));if(sessionStorage.n<20)location.reload()</script>")
+        open("/one")
+        js("location.href='$site/nag'")
+        for (i in 1..2) { assertTrue(shown(written("Again $i"))); find(written("OK")).click(); gone(written("Again $i")) }
+        find(written("Stop messages from this page")).click()
+        waitFor("quiet") { js("sessionStorage.n") == "\"20\"" }
+    }
+
+    @Test fun escapeActsLikeBack() {
+        open("/one")
+        find(said("Menu.*")).click()
+        assertTrue(shown(written("Settings")))
+        device.pressKeyCode(android.view.KeyEvent.KEYCODE_ESCAPE)
+        gone(written("Settings"))
+        device.pressKeyCode(android.view.KeyEvent.KEYCODE_ESCAPE)
+        SystemClock.sleep(500)
+        assertTrue("the window never closes on its own", main { browser.isShowing() })
+        assertTrue(results.isEmpty())
+    }
+
+    @Test fun aCrashAfterClearingHistoryKeepsTheTab() {
+        open("/one")
+        main { (browser as BrowserWindow).clearSaved(true) }
+        main { web()!!.loadUrl("chrome://crash") }
+        assertTrue(device.wait(Until.hasObject(written("Search or enter address")), 25000) == true)
+        val prefs = activity.getSharedPreferences("browser", 0)
+        assertFalse("not stored again", prefs.getString("session", "[]")!!.contains("one"))
+        find(said("Forward")).click()
+        waitFor("loaded again") { url() == "$site/one" && loaded() }
+    }
+
+    @Test fun aBackgroundTabThatClosesKeepsTheOpenSheet() {
+        page("/one", video.format("first") + "<a id=a target=_blank href='$site/pop' style='display:block;padding:40px'>Open</a>")
+        page("/pop", "<script>setTimeout(()=>window.close(),4000)</script>")
+        open("/one")
+        tapPage("#a")
+        tabs(2)
+        find(said("2 tabs")).click()
+        find(written("Title /one")).click()
+        waitFor("first tab") { url() == "$site/one" }
+        hold(spot("video"))
+        assertTrue(shown(written("Harbour ferries")))
+        waitFor("pop-up is gone", 9000) { main { (browser as BrowserWindow).tabs.size } == 1 }
+        SystemClock.sleep(300)
+        assertTrue("the sheet stays", device.hasObject(written("Harbour ferries")))
+    }
+
+    @Test fun thePrivateListBlocksCapture() {
+        open("/one")
+        find(said("1 tab.*")).click()
+        fun secure() = main { (browser as Dialog).window!!.attributes.flags and android.view.WindowManager.LayoutParams.FLAG_SECURE != 0 }
+        assertFalse(secure())
+        find(said("Private tabs, 0")).click()
+        waitFor("blocked") { secure() }
+        device.pressBack()
+        waitFor("page can be captured") { !secure() }
     }
 
     @Test fun cameraAndPlaceAreRefusedWithAReason() {

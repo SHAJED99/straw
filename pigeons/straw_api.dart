@@ -202,6 +202,7 @@ class FolderPick {
 abstract class StrawHostApi {
   // Info (SRS-INF)
   @async MediaInfo getBrowserInfo(String url, int? durationSec, bool isPrivate);
+  void cancelBrowserLookup();                                 // the sheet closed: stops its engine process
   @async MediaInfo getInfo(String url);                       // 30 s timeout → E99 'timeout'
   @async EntryPage getEntries(String url, int offset, int limit, bool isPrivate);
 

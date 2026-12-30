@@ -154,9 +154,12 @@ internal class BrowserWindow(
         onBackPressedDispatcher.addCallback(object : OnBackPressedCallback(true) { override fun handleOnBackPressed() = back() })
         setContentView(ComposeView(context).apply { setContent { BrowserScreen(this@BrowserWindow) } })
         setCanceledOnTouchOutside(false)
+        // Escape would close the window behind our back; Android's Back comes through the callback above.
+        setCancelable(false)
         paint()
-        session
+        session.undoEnded = { undoNotice?.cancel() }
     }
+    private var undoNotice: Job? = null
 
     // The app's side
 
@@ -227,8 +230,16 @@ internal class BrowserWindow(
         tabs.forEach { it.web.dispatchConfigurationChanged(context.resources.configuration) }
     }
 
+    /** The list of tabs shows the private group, which may be opened from a normal tab. */
+    private var privateList = false
+    fun listsPrivate(on: Boolean) {
+        privateList = on
+        protect()
+        paint()
+    }
+
     override fun protect() {
-        val secret = current?.privateTab == true
+        val secret = current?.privateTab == true || privateList
         window?.blockCapture(secret && !showPrivate())
         // Android saves a picture for the recent apps list. Private pages never belong there.
         if (Build.VERSION.SDK_INT >= 33) owner.setRecentsScreenshotEnabled(!secret)
@@ -236,7 +247,7 @@ internal class BrowserWindow(
 
     @Suppress("DEPRECATION")
     private fun paint() {
-        val secret = current?.privateTab == true
+        val secret = current?.privateTab == true || privateList
         val light = !palette.dark && !secret
         window?.apply {
             WindowCompat.setDecorFitsSystemWindows(this, false)
@@ -275,7 +286,7 @@ internal class BrowserWindow(
             held != null -> held = null
             layer != null -> layer = null
             tab.home && tab.returnFromHome -> session.select(tab, false)
-            !tab.home && tab.web.canGoBack() -> tab.web.goBack()
+            !tab.home && tab.web.canGoBack() -> { tab.listenAgain(); tab.web.goBack() }
             !tab.home -> session.select(tab, true)
             channel == null -> leave(null)
             else -> owner.moveTaskToBack(true)
@@ -285,21 +296,25 @@ internal class BrowserWindow(
     fun forward() {
         val tab = current ?: return
         if (tab.home && tab.returnFromHome) session.select(tab, false)
-        else if (!tab.home && tab.web.canGoForward()) tab.web.goForward()
+        else if (!tab.home && tab.web.canGoForward()) { tab.listenAgain(); tab.web.goForward() }
     }
 
-    fun reload() { current?.web?.run { if (progress < 100) stopLoading() else reload() } }
+    fun reload() { current?.listenAgain(); current?.web?.run { if (progress < 100) stopLoading() else reload() } }
     fun pick() { if (SystemClock.uptimeMillis() > addedAt + 800) current?.pick() }
     /** The second of two quick taps on Download must not land on the bar behind the sheet. */
     private var addedAt = -1000L
     fun home() { current?.let { session.goHome(it) } }
-    fun select(tab: BrowserTab) { layer = null; session.select(tab) }
+    fun select(tab: BrowserTab) {
+        if (!isOpen(tab)) return
+        layer = null
+        session.select(tab)
+    }
     fun newTab(secret: Boolean = current?.privateTab == true) { layer = null; session.add(secret) }
     /** The tab beside this one in its group. */
     fun swipe(step: Int) { session.beside(step)?.let { session.select(it) } }
 
     /** The full address, for the address field. */
-    val address: String get() = current?.takeIf { !it.home }?.url.orEmpty()
+    val address: String get() = current?.takeIf { !it.home }?.shownUrl.orEmpty()
 
     /** False when [text] is no address that can be opened. */
     fun go(text: String): Boolean {
@@ -349,6 +364,7 @@ internal class BrowserWindow(
         handler.removeCallbacks(forget)
         if (!undo) return
         message("Tab closed", "Undo") { handler.removeCallbacks(forget); keepLayer { session.undo() } }
+        undoNotice = notice
         handler.postDelayed(forget, noticeTime(5000) + 300L)
     }
     private val forget = Runnable { session.finishClosing() }
@@ -443,7 +459,7 @@ internal class BrowserWindow(
         val tab = current ?: return
         val web = tab.web
         bar = Bar(
-            host = if (tab.home) "" else BrowserSource.page(tab.url)?.host?.removePrefix("www.") ?: "Loading…",
+            host = if (tab.home) "" else BrowserSource.page(tab.shownUrl)?.host?.removePrefix("www.") ?: "Loading…",
             secret = tab.privateTab, home = tab.home,
             loading = tab.loading, progress = web.progress, media = if (tab.home) 0 else tab.mediaCount,
             problem = tab.error.takeIf { !tab.home }, unreachable = !tab.home && tab.loadFailed,
@@ -513,6 +529,7 @@ internal class BrowserWindow(
 
     override fun enterFullScreen(tab: BrowserTab, view: View, callback: WebChromeClient.CustomViewCallback) {
         if (fullscreen != null) return callback.onCustomViewHidden()
+        endFinding()
         fullCallback = callback
         fullscreen = view
         window?.let {
@@ -553,7 +570,14 @@ internal class BrowserWindow(
     override fun changed(tab: BrowserTab) { if (current === tab) refresh() }
     override fun replaced(tab: BrowserTab) {
         if (current !== tab) return
-        closeSheets()
+        // What belongs to the page goes with it. Lists stay: a page that keeps loading must not close them.
+        held = null
+        question?.no()
+        question = null
+        choices = null
+        endFinding()
+        closeDownload()
+        if (layer == Layer.Speed) layer = null
         showPill()
         refresh()
     }
@@ -561,8 +585,9 @@ internal class BrowserWindow(
     override fun close(tab: BrowserTab) = session.close(tab)
     override fun lost(tab: BrowserTab) {
         val shown = current === tab
-        session.lost(tab)
-        if (shown) message(if (tab.privateTab) "This page stopped working, so its tab was closed." else "This page stopped working. Tap Forward to load it again.")
+        val kept = session.lost(tab)
+        changes++
+        if (shown) message(if (kept) "This page stopped working. Tap Forward to load it again." else "This page stopped working, so its tab was closed.")
     }
     override fun held(tab: BrowserTab, link: String): Boolean {
         val url = BrowserSource.secure(link) ?: link.takeIf { BrowserSource.page(it) != null } ?: return false
@@ -579,7 +604,7 @@ internal class BrowserWindow(
     }
     fun answered() { question = null }
     override fun icon(tab: BrowserTab, picture: Bitmap) {
-        val host = BrowserSource.page(tab.url)?.host ?: return
+        val host = BrowserSource.page(tab.shownUrl)?.host ?: return
         icons.keep(host, picture)
         changes++
     }
@@ -607,15 +632,21 @@ internal class BrowserWindow(
         closeSheets()
         tab.pause()
         selectedRequest = null
-        download = DownloadPanel(BrowserSource.page(tab.url)?.host?.removePrefix("www.").orEmpty(), tab.web.title.orEmpty(), tab.privateTab,
-            ::ask, onSource = { selectedRequest = tab.playlist(it) }) {
-            download = null
-            addedAt = SystemClock.uptimeMillis()
+        lateinit var panel: DownloadPanel
+        panel = DownloadPanel(BrowserSource.page(tab.url)?.host?.removePrefix("www.").orEmpty(), tab.web.title.orEmpty(), tab.privateTab,
+            // A closed sheet that was still being added must not cancel the lookup of the next one.
+            { method, args, answer -> if (method == "cancelLookup" && download != null && download !== panel) answer(null) else ask(method, args, answer) },
+            onSource = { selectedRequest = tab.playlist(it) }) {
+            if (download === panel) {
+                download = null
+                addedAt = SystemClock.uptimeMillis()
+            }
             message("Added to downloads", "View") { leave("downloads") }
         }
         // The video stays paused; the page itself goes on.
         tab.web.onResume()
-        download!!.start(offer, tab.askedAddress)
+        download = panel
+        panel.start(offer, tab.askedAddress)
     }
 
     private fun ask(method: String, args: Any?, answer: (Any?) -> Unit) {

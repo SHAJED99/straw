@@ -205,7 +205,7 @@ internal class DownloadFlow(
         val known = if (code == "E05") "Straw's downloader could not reach this site. Check your internet connection, then try again."
             else reason?.takeIf { it.isNotBlank() && code != null && code !in VAGUE } ?: clearReason
         val more = code != PROTECTED && (left.isNotEmpty() || page != null && page !in failedUrls)
-        show(Failed(code, known, if (code in FINAL) emptyList() else left, (listed || more) && again != null, said?.takeIf { code != null && it.isNotBlank() }, canUpdate))
+        show(Failed(code, known, if (code == PROTECTED) emptyList() else left, (listed || more) && again != null, said?.takeIf { code != null && it.isNotBlank() }, canUpdate))
     }
 
     /** The answer for Flutter, or null while the name cannot be used. */

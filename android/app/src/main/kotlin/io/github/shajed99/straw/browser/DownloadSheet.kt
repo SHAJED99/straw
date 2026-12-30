@@ -154,6 +154,21 @@ private fun ColumnScope.Formats(w: BrowserWindow, p: DownloadPanel, state: Downl
     val valid = DownloadFlow.validName(p.name)
     val videos = state.rows.filter { !it.audio }
     val sounds = state.rows.filter { it.audio }
+    val end = @Composable {
+        Outcome(w, p)
+        val row = state.rows.firstOrNull { it.position == p.choice }
+        Button({ p.download() }, Modifier.fillMaxWidth().padding(top = 12.dp).heightIn(min = 52.dp).semantics {
+            if (row != null) contentDescription = "Download ${row.name}" + (row.size?.let { ", $it" } ?: "")
+        }, enabled = !p.sending && p.choice != null) {
+            if (p.sending) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp, color = LocalContentColor.current)
+            else Glyph("down", size = 20.dp)
+            Spacer(Modifier.width(8.dp))
+            Text(if (p.sending) "Adding…" else "Download")
+        }
+    }
+    // On a low screen with the keyboard open there is no room for a fixed button.
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    val tight = androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp.dp - with(density) { WindowInsets.ime.getBottom(density).toDp() } < 300.dp
     // Only this part scrolls: Download stays in reach with many qualities or the keyboard open.
     Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()), Arrangement.spacedBy(12.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -186,17 +201,9 @@ private fun ColumnScope.Formats(w: BrowserWindow, p: DownloadPanel, state: Downl
         if (!valid) Text("Enter a valid file name.", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
         if (state.canGoBack) TextButton({ p.back() }, Modifier.heightIn(min = 48.dp)) { Text("Not this one? Choose another", color = MaterialTheme.colorScheme.secondary) }
         if (p.secret) Note("Saved files remain in Downloads, Library and the destination folder.")
+        if (tight) end()
     }
-    Outcome(w, p)
-    val row = state.rows.firstOrNull { it.position == p.choice }
-    Button({ p.download() }, Modifier.fillMaxWidth().padding(top = 12.dp).heightIn(min = 52.dp).semantics {
-        if (row != null) contentDescription = "Download ${row.name}" + (row.size?.let { ", $it" } ?: "")
-    }, enabled = !p.sending && p.choice != null) {
-        if (p.sending) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp, color = LocalContentColor.current)
-        else Glyph("down", size = 20.dp)
-        Spacer(Modifier.width(8.dp))
-        Text(if (p.sending) "Adding…" else "Download")
-    }
+    if (!tight) end()
     if (tracks) Subtitles(p, state) { tracks = false }
 }
 
@@ -303,8 +310,12 @@ private suspend fun loadPicture(address: String): Bitmap? = withContext(Dispatch
                 val data = bytes.toByteArray()
                 val size = BitmapFactory.Options().apply { inJustDecodeBounds = true }
                 BitmapFactory.decodeByteArray(data, 0, data.size, size)
+                if (size.outWidth <= 0 || size.outHeight <= 0) return@runCatching null
+                // By pixels, not by width: a tall picture can be tiny as a file and huge in memory.
+                var part = 1
+                while ((size.outWidth / part).toLong() * (size.outHeight / part) > 600_000) part *= 2
                 return@runCatching BitmapFactory.decodeByteArray(data, 0, data.size, BitmapFactory.Options().apply {
-                    inSampleSize = maxOf(1, size.outWidth / 480)
+                    inSampleSize = part
                 })
             } finally {
                 connection.disconnect()

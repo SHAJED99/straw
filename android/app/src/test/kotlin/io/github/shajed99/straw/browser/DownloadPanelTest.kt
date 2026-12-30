@@ -102,6 +102,23 @@ class DownloadPanelTest {
         assertEquals("lookup", calls.last().method)
     }
 
+    @Test fun aLateEngineUpdateLeavesOpenFormatsAlone() {
+        val file = BrowserSource.detect("https://cdn.example.org/a.mp4")!!
+        val p = panel()
+        p.start(Offer(page, listOf(file), null, pageFirst = true), null)
+        calls.last().answer(mapOf("code" to "E99", "error" to "Failed", "engineUpdate" to true))
+        while (p.state is DownloadFlow.Looking) calls.last().answer(mapOf("code" to "E99", "error" to "Failed", "engineUpdate" to true))
+        p.updateEngine {}
+        val update = calls.last()
+        p.retry()
+        calls.last().answer(formats())
+        p.name = "Mine"
+        val lookups = calls.count { it.method == "lookup" }
+        update.answer(mapOf("changed" to true))
+        assertEquals(lookups, calls.count { it.method == "lookup" })
+        assertEquals("Mine", p.name)
+    }
+
     @Test fun adviceFollowsTheErrorTable() {
         fun advice(code: String?, reason: String? = null, secret: Boolean = false, found: List<BrowserSource> = emptyList()) =
             DownloadPanel.advice(DownloadFlow.Failed(code, reason, found, false, reason, canUpdate = true), secret)
@@ -110,6 +127,10 @@ class DownloadPanelTest {
         for (code in listOf("E05", "E06", "E09", "E99")) assertTrue(code, advice(code, "x").retry)
         assertTrue(advice("E07", "x").update)
         assertFalse("an old error cannot be fixed by an update", advice("E03", "x").update)
+        val other = DownloadPanel.advice(DownloadFlow.Failed("E12", null, emptyList(), false, "It shows another video now."), false)
+        assertEquals("It shows another video now.", other.text)
+        assertFalse(other.retry)
+        assertNull(other.detail)
         assertTrue(advice("QUEUED").view && !advice("QUEUED").log)
         assertFalse("the log could name a private video", advice("E99", "x", secret = true).log)
         assertFalse(advice(null, found = listOf(BrowserSource.detect("https://cdn.example.org/a.mp4")!!)).text.startsWith("No video"))
