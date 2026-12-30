@@ -23,12 +23,16 @@ object TsJoins {
 
     /** Renumbers [file] when it is MPEG-TS. Returns how many jumps it closed. Safe to run again. */
     fun close(file: File, cancelled: () -> Boolean = { false }): Int {
+        val numbers = Numbers()
+        val buffer = ByteArray(PACKET * 8192)
+        // Where a stopped run got to. Not beside the part's name, which marks it as downloaded.
+        val stop = File(file.parentFile, "joins-${file.name}.txt")
+        val resumed = numbers.resume(stop, file)
+        stop.delete()
+        var base = resumed ?: 0L // place of the buffer in the file
         RandomAccessFile(file, "rw").use { raf ->
-            val numbers = Numbers()
-            val buffer = ByteArray(PACKET * 8192)
-            var base = 0L // place of the buffer in the file
             var held = 0 // bytes left from the previous round
-            var known = false
+            var known = resumed != null
             while (!cancelled()) {
                 raf.seek(base + held)
                 val n = raf.read(buffer, held, buffer.size - held)
@@ -59,14 +63,15 @@ object TsJoins {
                         raf.seek(base + at)
                         tail.forEach(raf::write)
                     }
-                    break
+                    return numbers.closed
                 }
                 held = end - at
                 buffer.copyInto(buffer, 0, at, end)
                 base += at
             }
-            return numbers.closed
         }
+        numbers.save(stop, file, base)
+        return numbers.closed
     }
 
     /** Five packets in a row near the start; an MP4 or WebM never has them. */
@@ -82,7 +87,26 @@ object TsJoins {
         private val next = IntArray(8192) { -1 }
         private val shift = IntArray(8192)
         private val open = sortedSetOf<Int>()
+        private val starts = arrayOfNulls<ByteArray>(8192)
         var closed = 0
+
+        /** Half of the file has new numbers after a stop, so the next run must go on with this state. */
+        fun save(to: File, part: File, base: Long) = to.writeText(buildString {
+            appendLine("${part.length()} ${part.lastModified()} $base $closed")
+            next.indices.filter { next[it] >= 0 }.forEach { appendLine("$it ${next[it]} ${shift[it]} ${it in open}") }
+        })
+        fun resume(from: File, part: File): Long? = runCatching {
+            val lines = from.takeIf { it.isFile }?.readLines() ?: return null
+            val (size, time, base, joins) = lines.first().split(' ').map { it.toLong() }
+            if (size != part.length() || time != part.lastModified()) return null
+            for (line in lines.drop(1)) line.split(' ').let { (pid, number, moved, isOpen) ->
+                next[pid.toInt()] = number.toInt()
+                shift[pid.toInt()] = moved.toInt()
+                if (isOpen.toBoolean()) open += pid.toInt()
+            }
+            closed = joins.toInt()
+            base
+        }.getOrNull()
 
         /** One padding packet for every stream that ends with a real block. */
         fun closers(): List<ByteArray> = open.map { pid ->
@@ -105,7 +129,12 @@ object TsJoins {
             // Filler packets and packets without data do not count.
             if (pid == 0x1fff || flags and 0x10 == 0) return false
             val was = flags and 0x0f
-            if (next[pid] >= 0 && (was + shift[pid]) and 0x0f != next[pid] && head and 0x40 != 0) {
+            // A packet may be sent twice in a row; the copy keeps the number of the first.
+            val copy = head and 0x40 != 0 && b.copyOfRange(at, at + PACKET).let { packet ->
+                (starts[pid]?.contentEquals(packet) == true).also { starts[pid] = packet }
+            }
+            if (head and 0x40 == 0) starts[pid] = null
+            if (!copy && next[pid] >= 0 && (was + shift[pid]) and 0x0f != next[pid] && head and 0x40 != 0) {
                 shift[pid] = (next[pid] - was) and 0x0f
                 closed++
             }

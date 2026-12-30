@@ -196,6 +196,28 @@ class ProcessorTest {
         one.getValue(audio).zipWithNext { a, b -> assertTrue("$a to $b", b - a in 1..30_000) }
     }
 
+    /** An advert whose sound runs a second longer than its picture must not delay the sound of the video. */
+    @Test fun soundStaysWithThePictureAfterALongAdvert() = runBlocking<Unit> {
+        val clip = fixture("test-hls-packed.ts", "one.ts").readBytes()
+        val packets = clip.toList().chunked(188).map { it.toByteArray() }
+        var pictures = 0
+        val advert = packets.filter {
+            val picture = it[1].toInt() and 0x1f == 1 && it[2].toInt() == 0
+            if (picture && it[1].toInt() and 0x40 != 0) pictures++
+            !picture || pictures <= 20
+        }.fold(java.io.ByteArrayOutputStream()) { out, p -> out.apply { write(p) } }.toByteArray()
+        val src = File(dir, "s.ts").apply { writeBytes(advert + clip) }
+        val out = processor.process(plan(Processing.Rewrap, "mp4").copy(kind = MediaKind.VIDEO), parts(PartRole.SINGLE to src), dir)
+        val ends = MediaExtractor().run {
+            try {
+                setDataSource(out.absolutePath)
+                (0 until trackCount).associate { getTrackFormat(it).getString(MediaFormat.KEY_MIME)!!.substringBefore('/') to getTrackFormat(it).getLong(MediaFormat.KEY_DURATION) / 1e6 }
+            } finally { release() }
+        }
+        assertTrue("$ends", ends.getValue("video") in 2.5..3.6)
+        assertEquals("$ends", ends.getValue("video"), ends.getValue("audio"), 0.15)
+    }
+
     /** SoundCloud, Mixcloud, Twitch: AAC over HLS, planned by the resolver as an AUDIO part. */
     @Test fun savesStreamedAacAsM4a() = runBlocking {
         val info = YtInfo(formats = listOf(YtFormat("hls", "mp4", vcodec = "none", acodec = "mp4a.40.2", protocol = "m3u8_native")))

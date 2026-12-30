@@ -64,6 +64,30 @@ class TsJoinsTest {
         assertArrayEquals(out, file.readBytes())
     }
 
+    @Test fun aStoppedRunGoesOnWhereItEnded() {
+        val one = piece(700)
+        val bytes = java.io.ByteArrayOutputStream().apply { repeat(9) { write(one) } }.toByteArray()
+        val (_, whole) = closed(bytes)
+        assertTrue("several rounds", bytes.size > 4 * 188 * 8192)
+        for (rounds in 1..4) {
+            val file = folder.newFile().apply { writeBytes(bytes) }
+            var asked = 0
+            TsJoins.close(file) { ++asked > rounds }
+            assertFalse(file.readBytes().contentEquals(whole))
+            TsJoins.close(file)
+            assertArrayEquals("stopped after $rounds", whole, file.readBytes())
+            assertTrue("nothing left over", file.parentFile!!.listFiles()!!.none { it.name.startsWith("joins-") })
+        }
+    }
+
+    @Test fun aPacketSentTwiceIsNotANewPiece() {
+        val first = packet(256, 0, true) + packet(256, 1) + packet(256, 2)
+        val twice = packet(256, 3, true) + packet(256, 3, true) + packet(256, 4) + packet(256, 5, true)
+        val (jumps, out) = closed(first + twice + first + twice)
+        assertEquals(1, jumps)
+        assertEquals(listOf(0, 1, 2, 3, 3, 4, 5, 6, 7, 8, 9, 9, 10, 11), numbers(out, 256))
+    }
+
     @Test fun lostDataInsideABlockStaysVisible() {
         val lost = packet(256, 0, true) + packet(256, 1) + packet(256, 4) + packet(256, 5) + packet(256, 6, true) + packet(256, 7) + packet(256, 8)
         val (jumps, out) = closed(lost)

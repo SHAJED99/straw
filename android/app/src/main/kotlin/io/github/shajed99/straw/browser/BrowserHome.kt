@@ -19,6 +19,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -39,12 +40,15 @@ internal fun HomePage(w: BrowserWindow) {
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 12.dp),
         horizontalAlignment = Alignment.CenterHorizontally) {
         Column(Modifier.widthIn(max = 720.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            // The button moves to its own line when both do not fit.
+            FlowRow(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, itemVerticalAlignment = Alignment.CenterVertically) {
                 val context = LocalContext.current
                 val logo = remember { requireNotNull(context.getDrawable(R.mipmap.ic_launcher)).toBitmap(144, 144).asImageBitmap() }
-                Image(logo, null, Modifier.size(40.dp).clip(CircleShape))
-                Text(if (secret) "Private" else "Straw", Modifier.weight(1f).padding(start = 12.dp).semantics { heading() },
-                    style = MaterialTheme.typography.titleLarge)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Image(logo, null, Modifier.size(40.dp).clip(CircleShape))
+                    Text(if (secret) "Private" else "Straw", Modifier.padding(horizontal = 12.dp).semantics { heading() },
+                        maxLines = 1, style = MaterialTheme.typography.titleLarge)
+                }
                 FilledTonalButton(onClick = { if (secret) w.layer = BrowserWindow.Layer.Tabs else w.newTab(true) },
                     Modifier.heightIn(min = 48.dp).semantics { contentDescription = if (secret) "Private tabs" else "New private tab" }) {
                     Glyph("shield", size = 18.dp); Spacer(Modifier.width(8.dp)); Text(if (secret) "Private tabs" else "Private")
@@ -58,12 +62,16 @@ internal fun HomePage(w: BrowserWindow) {
                     Text(if (editing) "Done" else "Edit", color = MaterialTheme.colorScheme.secondary)
                 }
             }
-            val columns = if (androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp >= 600) 8 else 4
+            val width = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp
+            // "Bookmarks" is the longest fixed name. It needs 66 dp and must not break in the middle.
+            val fit = ((width.coerceAtMost(752) - 32) / (66 * textScale().coerceAtLeast(1f))).toInt()
+            val columns = fit.coerceIn(2, if (width >= 600) 8 else 4)
             val sites: List<@Composable (Modifier) -> Unit> = shown.map { url -> { m ->
                 SiteTile(w, url, editing, m, open = { if (editing) form = url else w.go(url) }, change = { form = url })
             } }
-            val actions = listOf<@Composable (Modifier) -> Unit>(
-                { m -> ActionTile("Downloads", "down", m) { w.leave("downloads") } },
+            // The share sheet's browser has no Downloads to go to.
+            val actions = (if (w.hasDownloads) listOf<@Composable (Modifier) -> Unit>({ m -> ActionTile("Downloads", "down", m) { w.leave("downloads") } })
+                else emptyList()) + listOf<@Composable (Modifier) -> Unit>(
                 { m -> ActionTile("Bookmarks", "book", m) { w.layer = BrowserWindow.Layer.Bookmarks } },
                 { m -> ActionTile("History", "clock", m) { w.layer = BrowserWindow.Layer.History } },
             ) + if (shown.size < BrowserStore.MAX_FAVOURITES) listOf<@Composable (Modifier) -> Unit>({ m -> ActionTile("Add site", "plus", m) { form = "" } }) else emptyList()
@@ -126,7 +134,7 @@ private fun SiteTile(w: BrowserWindow, url: String, editing: Boolean, modifier: 
     TileFrame(name, modifier.combinedClickable(role = Role.Button, onClickLabel = if (editing) "Edit" else "Open",
         onLongClickLabel = "Edit", onLongClick = change, onClick = open), MaterialTheme.colorScheme.secondaryContainer) {
         if (editing) Glyph("edit", size = 22.dp, tint = MaterialTheme.colorScheme.onSecondaryContainer)
-        else SiteIcon(w, BrowserSource.page(url)?.host, 28.dp) { Text(name.take(1), color = MaterialTheme.colorScheme.onSecondaryContainer, style = MaterialTheme.typography.titleLarge) }
+        else SiteIcon(w, BrowserSource.page(url)?.host, 28.dp) { Text(name.take(1), Modifier.clearAndSetSemantics {}, color = MaterialTheme.colorScheme.onSecondaryContainer, style = MaterialTheme.typography.titleLarge) }
     }
 }
 
@@ -173,7 +181,7 @@ private fun FavouriteForm(w: BrowserWindow, url: String, close: () -> Unit) {
     AlertDialog(onDismissRequest = close, title = { Text(if (url.isEmpty()) "Add site" else "Edit favourite") },
         text = {
             NoLearning {
-                OutlinedTextField(text, { text = it; wrong = false }, Modifier.fillMaxWidth(), singleLine = true, isError = wrong,
+                OutlinedTextField(text, { text = it; wrong = false }, Modifier.fillMaxWidth().noAutofill(), singleLine = true, isError = wrong,
                     label = { Text("Website address") }, supportingText = { if (wrong) Text("Enter a public HTTPS website.") },
                     keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(autoCorrectEnabled = false,
                         keyboardType = androidx.compose.ui.text.input.KeyboardType.Uri, imeAction = androidx.compose.ui.text.input.ImeAction.Done),

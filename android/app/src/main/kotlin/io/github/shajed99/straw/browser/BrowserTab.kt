@@ -110,7 +110,12 @@ internal class BrowserTab(context: Context, val privateTab: Boolean, profile: St
     private var questionsAt = 0L
     private var silenced: String? = null
     /** The user went somewhere: the next page may ask again. */
-    fun listenAgain() { questions = 0 }
+    fun listenAgain() {
+        questions = 0
+        offeredFor = -1
+    }
+    /** Only the start page, with no page to lose. */
+    val isEmpty get() = home && !returnFromHome && deferredPage == null && !web.canGoBack()
     /** One sheet for each touch, so a page cannot open it again and again. */
     private var offeredFor = -1L
     /** Where the last full load ended, after redirects. */
@@ -213,6 +218,7 @@ internal class BrowserTab(context: Context, val privateTab: Boolean, profile: St
             else {
                 add(generation, file)
                 if (host.canOffer(this) && offeredFor != lastTouch) { offeredFor = lastTouch; offer(null, listOf(file), null, generation) }
+                else if (host.canOffer(this)) host.message("Straw found a file. Tap Download to save it.")
             }
         }
     }
@@ -454,8 +460,12 @@ internal class BrowserTab(context: Context, val privateTab: Boolean, profile: St
     fun pick() {
         if (error != null) return web.reload()
         // Nothing has arrived yet. A sheet opened now would close again when the page appears.
-        if (pageUrl == null) return host.message("The page is still loading. Try again in a moment.")
         val id = generation
+        if (pageUrl == null) {
+            // The address was a file, so no page will ever arrive.
+            if (sources.isNotEmpty()) return offer(null, BrowserSource.choices(sources.values), null, id)
+            if (loading) return host.message("The page is still loading. Try again in a moment.")
+        }
         var answered = false
         scan(true) { answered = true }
         // A page that is busy answers nothing, and a tap must never seem lost.

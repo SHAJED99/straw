@@ -72,7 +72,7 @@ object Remuxer {
                     lastReport = info.presentationTimeUs
                     onProgress((info.presentationTimeUs.toDouble() / durationUs).coerceIn(0.0, 1.0))
                 }
-                s.writtenUs = maxOf(s.writtenUs, info.presentationTimeUs)
+                if (!s.wrote) s.writtenUs = maxOf(s.writtenUs, s.timeUs)
                 s.ex.advance()
                 clock.next(s)
             }
@@ -93,17 +93,24 @@ object Remuxer {
         val frames = if (s.audio) AdtsFrame.split(s.buf, info.size) else emptyList()
         if (frames.isEmpty()) return muxer.writeSampleData(s.track, s.buf, info)
         val flags = info.flags
-        var sinceUs = 0L
+        var trueUs = s.trueUs
         for (frame in frames) {
-            // Blocks may overlap by a rounding error; the time must still move forward.
-            val at = maxOf(s.timeUs + sinceUs, s.writtenUs + if (s.wrote) 1 else 0)
-            info.set(frame.offset, frame.size, at, flags)
-            muxer.writeSampleData(s.track, s.buf, info)
-            s.writtenUs = at
-            s.wrote = true
-            sinceUs += frame.durationUs
+            // Sound of the next clip that would play before the end of this one is left out: moved
+            // to a later time it would stay behind the picture. Nobody hears a small overlap.
+            val late = s.restarts > 0 && s.wrote && trueUs < s.writtenUs - LATE_US
+            if (!late) {
+                // Blocks may overlap by a rounding error; the time must still move forward.
+                val at = maxOf(trueUs, s.writtenUs + if (s.wrote) 1 else 0)
+                info.set(frame.offset, frame.size, at, flags)
+                muxer.writeSampleData(s.track, s.buf, info)
+                s.writtenUs = at
+                s.wrote = true
+            }
+            trueUs += frame.durationUs
         }
     }
+
+    private const val LATE_US = 30_000L
 
     /** The MIME type of the first track of [file] with this prefix, or null when it has none. */
     fun trackMime(file: File, mimePrefix: String): String? {
@@ -131,6 +138,8 @@ object Remuxer {
         var done = false
         /** Output time of the sample the extractor is at. */
         var timeUs = 0L
+        /** The same before it was moved behind the end of the clip before. */
+        var trueUs = 0L
         /** Latest output time written so far. */
         var writtenUs = 0L
         var wrote = false
@@ -158,6 +167,7 @@ object Remuxer {
             }
             s.newestUs = maxOf(s.newestUs, raw)
             s.timeUs = raw + shifts[s.restarts]
+            s.trueUs = s.timeUs
             // The sound of one clip may run a little past its picture; it must still move forward.
             if (s.audio && s.restarts > 0) s.timeUs = maxOf(s.timeUs, s.writtenUs + 1)
         }

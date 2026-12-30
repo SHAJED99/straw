@@ -49,6 +49,9 @@ class DownloadController extends GetxController
   bool fromPrivate = false;
   final browserFallback = false.obs;
   final browsing = false.obs;
+
+  /// True until the first screen is known. Downloads must not flash up before the browser.
+  final starting = true.obs;
   final error = ''.obs;
   final notice = ''.obs;
   final busy = false.obs;
@@ -109,9 +112,13 @@ class DownloadController extends GetxController
               .listen(files.assignAll, onError: report);
       refreshTasks();
       guard(() async {
-        final uri = await api.takeLaunchUri();
-        if (!isClosed) onLaunchUri(_pendingLaunch ?? uri ?? 'browser');
-        _pendingLaunch = null;
+        try {
+          final uri = await api.takeLaunchUri();
+          if (!isClosed) onLaunchUri(_pendingLaunch ?? uri ?? 'browser');
+          _pendingLaunch = null;
+        } finally {
+          if (!isClosed && !browsing.value) starting.value = false;
+        }
       });
       updates.check(auto: current.appUpdateAutoCheck);
       guard(checkClipboard);
@@ -547,7 +554,7 @@ class DownloadController extends GetxController
     } finally {
       if (!sharing) browserChannel.setMethodCallHandler(null);
       clearLookup();
-      if (!isClosed) browsing.value = false;
+      if (!isClosed) browsing.value = starting.value = false;
       if (resume && !isClosed) unawaited(openBrowser(home: true));
     }
   }

@@ -226,7 +226,11 @@ class StrawApp extends GetView<DownloadController> {
         builder: (context, child) =>
             SystemBars(Theme.of(context).colorScheme.surface, child: child!),
         home: Obx(
-          () => controller.accepted.value ? const Home() : const Notice(),
+          () => !controller.accepted.value
+              ? const Notice()
+              : controller.starting.value && !controller.sharing
+              ? const Scaffold()
+              : const Home(),
         ),
       ),
     );
@@ -261,46 +265,54 @@ class Home extends GetView<DownloadController> {
     final c = controller;
     final colors = Theme.of(context).colorScheme;
     if (c.sharing) {
+      // Flutter does not move this sheet above the keyboard by itself.
+      final keyboard = MediaQuery.viewInsetsOf(context).bottom;
       return Material(
         color: Colors.black38,
         child: SafeArea(
-          child: Column(
-            children: [
-              Expanded(
-                child: GestureDetector(
-                  behavior: HitTestBehavior.opaque,
-                  onTap: c.api.closeShareSheet,
-                  child: const SizedBox.expand(),
-                ),
-              ),
-              Container(
-                constraints: BoxConstraints(
-                  maxHeight: MediaQuery.sizeOf(context).height * .8,
-                ),
-                decoration: BoxDecoration(
-                  color: colors.surface,
-                  borderRadius: const BorderRadius.vertical(
-                    top: Radius.circular(28),
+          child: Padding(
+            padding: EdgeInsets.only(bottom: keyboard),
+            child: Column(
+              children: [
+                Expanded(
+                  child: GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    // The sheet has its own Close button for screen readers.
+                    excludeFromSemantics: true,
+                    onTap: c.api.closeShareSheet,
+                    child: const SizedBox.expand(),
                   ),
                 ),
-                child: ListView(
-                  shrinkWrap: true,
-                  padding: const EdgeInsets.all(18),
-                  children: [
-                    ListTile(
-                      title: const Text('Save with Straw'),
-                      leading: const Icon(Icons.download_rounded),
-                      trailing: IconButton(
-                        tooltip: 'Close',
-                        onPressed: c.api.closeShareSheet,
-                        icon: const Icon(Icons.close),
-                      ),
+                Container(
+                  constraints: BoxConstraints(
+                    maxHeight:
+                        (MediaQuery.sizeOf(context).height - keyboard) * .8,
+                  ),
+                  decoration: BoxDecoration(
+                    color: colors.surface,
+                    borderRadius: const BorderRadius.vertical(
+                      top: Radius.circular(28),
                     ),
-                    const Composer(),
-                  ],
+                  ),
+                  child: ListView(
+                    shrinkWrap: true,
+                    padding: const EdgeInsets.all(18),
+                    children: [
+                      ListTile(
+                        title: const Text('Save with Straw'),
+                        leading: const Icon(Icons.download_rounded),
+                        trailing: IconButton(
+                          tooltip: 'Close',
+                          onPressed: c.api.closeShareSheet,
+                          icon: const Icon(Icons.close),
+                        ),
+                      ),
+                      const Composer(),
+                    ],
+                  ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
         ),
       );
@@ -329,7 +341,15 @@ class Home extends GetView<DownloadController> {
             ),
             title: Text(c.tab.value == 2 ? 'Settings' : 'Downloads'),
             actions: [
-              if (c.tab.value != 2)
+              // Beside large words the title would be cut off.
+              if (c.tab.value != 2 &&
+                  MediaQuery.textScalerOf(context).scale(14) > 18)
+                IconButton(
+                  tooltip: 'Add link',
+                  onPressed: c.busy.value ? null : c.addLink,
+                  icon: const Icon(Icons.add),
+                )
+              else if (c.tab.value != 2)
                 TextButton.icon(
                   onPressed: c.busy.value ? null : c.addLink,
                   icon: const Icon(Icons.add),

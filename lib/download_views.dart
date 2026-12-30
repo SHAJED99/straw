@@ -98,14 +98,19 @@ class ErrorNotice extends GetView<DownloadController> {
         title: Text(controller.error.value),
         subtitle: Wrap(
           children: [
-            TextButton(
-              onPressed: () => copyLog(controller),
-              child: const Text('Copy error log'),
-            ),
-            TextButton(
-              onPressed: () => reportIssue(controller),
-              child: const Text('Report a problem'),
-            ),
+            for (final (label, run) in [
+              ('Copy error log', copyLog),
+              ('Report a problem', reportIssue),
+            ])
+              TextButton(
+                style: TextButton.styleFrom(
+                  foregroundColor: Theme.of(
+                    context,
+                  ).colorScheme.onErrorContainer,
+                ),
+                onPressed: () => run(controller),
+                child: Text(label),
+              ),
           ],
         ),
         trailing: IconButton(

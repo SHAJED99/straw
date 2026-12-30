@@ -40,7 +40,7 @@ internal class SiteIcons(private val folder: File) {
         val name = key(host ?: return null)
         memory[name]?.let { return it }
         if (name in missing) return null
-        val icon = runCatching { BitmapFactory.decodeFile(file(host).path) }.getOrNull()?.asImageBitmap()
+        val icon = runCatching { file(host).takeIf { it.isFile }?.let { BitmapFactory.decodeFile(it.path) } }.getOrNull()?.asImageBitmap()
         if (icon == null) missing += name else memory.put(name, icon)
         return icon
     }

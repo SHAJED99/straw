@@ -35,6 +35,7 @@ import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.PlatformTextInputMethodRequest
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDataType
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.onClick
@@ -58,7 +59,8 @@ private const val SEARCH = "Search or enter address"
 @Composable
 internal fun BottomBar(w: BrowserWindow, size: BarSize) {
     val bar = w.bar
-    val wide = LocalConfiguration.current.screenWidthDp >= 600
+    // Large words leave no room for the address beside them.
+    val wide = LocalConfiguration.current.screenWidthDp.dp >= 600.dp * (textScale() / 1.15f).coerceAtLeast(1f)
     val sides = WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal)
     Surface(color = MaterialTheme.colorScheme.surfaceContainer, modifier = Modifier.fillMaxWidth()) {
         Box {
@@ -98,7 +100,8 @@ internal fun BottomBar(w: BrowserWindow, size: BarSize) {
 private fun Hint(w: BrowserWindow) {
     val problem = w.bar.problem?.takeIf { !w.bar.unreachable }
     val text = problem ?: if (w.showVideoHint) "Straw found a video. Tap to download it." else return
-    Text(text, Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 10.dp),
+    Text(text, Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 10.dp)
+        .semantics { liveRegion = androidx.compose.ui.semantics.LiveRegionMode.Polite },
         style = MaterialTheme.typography.bodyMedium, textAlign = androidx.compose.ui.text.style.TextAlign.Center,
         color = if (problem != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
 }
@@ -252,7 +255,7 @@ private fun AddressField(w: BrowserWindow, modifier: Modifier) {
             Glyph(if (w.bar.secret) "shield" else "search", size = 20.dp, tint = muted)
             NoLearning {
                 BasicTextField(value, { value = it }, Modifier.weight(1f).padding(horizontal = 12.dp, vertical = 12.dp).focusRequester(focus)
-                    .semantics { contentDescription = SEARCH }, singleLine = true,
+                    .noAutofill().semantics { contentDescription = SEARCH }, singleLine = true,
                     textStyle = MaterialTheme.typography.bodyLarge.copy(color = MaterialTheme.colorScheme.onSurface),
                     cursorBrush = SolidColor(MaterialTheme.colorScheme.secondary),
                     keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, keyboardType = KeyboardType.Uri, imeAction = ImeAction.Go),
@@ -275,6 +278,15 @@ internal fun NoLearning(content: @Composable () -> Unit) = InterceptPlatformText
     })
 }, content = content)
 
+/** Password managers and other autofill services must not see it either. */
+internal fun Modifier.noAutofill() = semantics { contentDataType = androidx.compose.ui.autofill.ContentDataType.None }
+
+/** How much larger than usual the text is. Android 14 enlarges small text more than large text. */
+@Composable
+internal fun textScale() = with(LocalDensity.current) { 14.sp.toDp() / 14.dp }
+@Composable
+internal fun largeText() = textScale() >= 1.4f
+
 /** Find in page, in place of the bar. */
 @Composable
 private fun FindBar(w: BrowserWindow, modifier: Modifier) {
@@ -283,27 +295,33 @@ private fun FindBar(w: BrowserWindow, modifier: Modifier) {
     LaunchedEffect(Unit) { focus.requestFocus() }
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
     val some = (w.matches?.second ?: 0) > 0
+    val number = @Composable {
+        if (text.isNotEmpty()) w.matches?.let { (at, count) ->
+            Text(if (count == 0) "None" else "$at/$count", Modifier.semantics {
+                contentDescription = if (count == 0) "No matches" else "Match $at of $count"
+                liveRegion = androidx.compose.ui.semantics.LiveRegionMode.Polite
+            }, color = if (count == 0) MaterialTheme.colorScheme.error else muted, style = MaterialTheme.typography.bodyMedium)
+        }
+    }
+    // Beside large words the number would leave no room for what is typed.
+    val below = largeText()
     Row(modifier.fillMaxWidth().padding(12.dp, 8.dp, 4.dp, 8.dp), verticalAlignment = Alignment.CenterVertically) {
-        Surface(Modifier.weight(1f), shape = CircleShape, color = MaterialTheme.colorScheme.surfaceContainerHigh) {
+        Surface(Modifier.weight(1f), shape = RoundedCornerShape(24.dp), color = MaterialTheme.colorScheme.surfaceContainerHigh) { Column {
             Row(Modifier.heightIn(min = 48.dp).padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
                 if (w.bar.secret) Glyph("shield", "Private", Modifier.padding(end = 8.dp), size = 18.dp)
                 NoLearning {
                     BasicTextField(text, { text = it; w.find(it) }, Modifier.weight(1f).padding(vertical = 12.dp).focusRequester(focus)
-                        .semantics { contentDescription = "Find in page" }, singleLine = true,
+                        .noAutofill().semantics { contentDescription = "Find in page" }, singleLine = true,
                         textStyle = MaterialTheme.typography.bodyLarge.copy(color = MaterialTheme.colorScheme.onSurface),
                         cursorBrush = SolidColor(MaterialTheme.colorScheme.secondary),
                         keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, imeAction = ImeAction.Search),
                         keyboardActions = KeyboardActions(onSearch = { w.findNext(true) }),
                         decorationBox = { field -> Box { if (text.isEmpty()) Text("Find in page", color = muted, maxLines = 1); field() } })
                 }
-                if (text.isNotEmpty()) w.matches?.let { (at, count) ->
-                    Text(if (count == 0) "None" else "$at/$count", Modifier.semantics {
-                        contentDescription = if (count == 0) "No matches" else "Match $at of $count"
-                        liveRegion = androidx.compose.ui.semantics.LiveRegionMode.Polite
-                    }, color = if (count == 0) MaterialTheme.colorScheme.error else muted, style = MaterialTheme.typography.bodyMedium)
-                }
+                if (!below) number()
             }
-        }
+            if (below) Box(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 8.dp)) { number() }
+        } }
         IconButton({ w.findNext(false) }, Modifier.size(48.dp), enabled = some) { Glyph("up", "Previous match") }
         IconButton({ w.findNext(true) }, Modifier.size(48.dp), enabled = some) { Glyph("below", "Next match") }
         IconButton(w::endFinding, Modifier.size(48.dp)) { Glyph("close", "Close find in page") }

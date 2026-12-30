@@ -147,11 +147,12 @@ internal class BrowserWindow(
     private var fullCallback: WebChromeClient.CustomViewCallback? = null
     private var complete: ((Any?) -> Unit)? = null
     private var notice: Job? = null
+    private val goBack = object : OnBackPressedCallback(true) { override fun handleOnBackPressed() = back() }
 
     init {
         window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
         // Not tied to the lifecycle, which ends each time the window is hidden.
-        onBackPressedDispatcher.addCallback(object : OnBackPressedCallback(true) { override fun handleOnBackPressed() = back() })
+        onBackPressedDispatcher.addCallback(goBack)
         setContentView(ComposeView(context).apply { setContent { BrowserScreen(this@BrowserWindow) } })
         setCanceledOnTouchOutside(false)
         // Escape would close the window behind our back; Android's Back comes through the callback above.
@@ -209,6 +210,10 @@ internal class BrowserWindow(
     /** Android forgets the colours of the system bars each time the window is hidden. */
     override fun onStart() {
         super.onStart()
+        // Each time the window is shown it has a new back dispatcher, and only a change makes the
+        // callback register again. Android 15 also works without this; later ones may not.
+        goBack.isEnabled = false
+        goBack.isEnabled = true
         paint()
         protect()
     }
@@ -252,13 +257,13 @@ internal class BrowserWindow(
         window?.apply {
             WindowCompat.setDecorFitsSystemWindows(this, false)
             statusBarColor = Color.TRANSPARENT
-            // Before Android 8.1 the buttons of a light bar can only be white.
+            // Android 8.0 cannot be trusted with dark buttons: a black bar with white ones.
             navigationBarColor = if (light && Build.VERSION.SDK_INT < 27) Color.BLACK else Color.TRANSPARENT
             if (Build.VERSION.SDK_INT >= 29) isNavigationBarContrastEnforced = false
             setBackgroundDrawable(android.graphics.drawable.ColorDrawable(if (secret) palette.privateBar else palette.page))
             WindowCompat.getInsetsController(this, decorView).apply {
                 isAppearanceLightStatusBars = light
-                isAppearanceLightNavigationBars = light
+                isAppearanceLightNavigationBars = light && Build.VERSION.SDK_INT >= 27
             }
         }
     }
@@ -474,7 +479,7 @@ internal class BrowserWindow(
             videoHintGiven = true
             prefs.edit().putBoolean("video_hint", true).apply()
             showVideoHint = true
-            handler.postDelayed({ showVideoHint = false }, 8000)
+            handler.postDelayed({ showVideoHint = false }, noticeTime(8000).toLong())
         }
         if (bar.media == 0) showVideoHint = false
     }

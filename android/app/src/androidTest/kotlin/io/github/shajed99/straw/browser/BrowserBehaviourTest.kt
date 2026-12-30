@@ -536,6 +536,74 @@ class NewBrowserTest : BrowserBehaviour() {
         waitFor("a picture of the open page") { main { browser.current!!.preview != null } }
     }
 
+    /** Android 16 and later, and earlier ones with the new back behaviour, give each window its own dispatcher. */
+    @Test fun backStillWorksAfterDownloads() {
+        open("/one")
+        main { (browser as BrowserWindow).go("$site/two") }
+        waitFor("second page") { url() == "$site/two" && loaded() }
+        repeat(2) {
+            main { browser.route("downloads") }
+            waitFor("Downloads") { !main { browser.isShowing() } }
+            open(null)
+        }
+        find(said("1 tab.*")).click()
+        assertTrue(shown(written("New tab")))
+        device.pressBack()
+        assertTrue("Tabs closed", device.wait(Until.gone(written("New tab")), 4000) == true)
+        device.pressBack()
+        waitFor("first page") { url() == "$site/one" }
+        assertTrue(main { browser.isShowing() })
+    }
+
+    @Test fun aLinkNeverReplacesATabThatStillHasToLoad() {
+        val saved = (1..12).map { "$site/two?$it" }
+        activity.getSharedPreferences("browser", 0).edit().putString("session", JSONArray(saved).toString()).commit()
+        open(null)
+        tabs(12)
+        main { browser.route("$site/one") }
+        SystemClock.sleep(1500)
+        assertEquals(saved, main { (browser as BrowserWindow).tabs.map { it.deferredPage ?: it.sessionUrl } })
+        assertFalse("$site/one" in requests)
+    }
+
+    @Test fun aTabWhoseAddressIsAFileCanOfferItAgain() {
+        val pagesOnly = BrowserFixture.answer
+        BrowserFixture.answer = { url ->
+            if (!url.endsWith(".mp4")) pagesOnly!!(url)
+            else WebResourceResponse("application/octet-stream", null, 200, "OK", mapOf("Content-Disposition" to "attachment"), ByteArray(64).inputStream())
+        }
+        open("/one")
+        main { browser.route("$site/harbour.mp4") }
+        assertTrue(shown(written("Harbour ferries")))
+        device.pressBack()
+        assertTrue(device.wait(Until.gone(written("Harbour ferries")), 4000) == true)
+        find(said("Download")).click()
+        assertTrue("offered again", shown(written("Harbour ferries")))
+        device.pressBack()
+        assertTrue(device.wait(Until.gone(written("Harbour ferries")), 4000) == true)
+        // Typed into the same tab, without touching a page.
+        main { (browser as BrowserWindow).go("$site/second.mp4") }
+        assertTrue("a second file opens its own sheet", shown(written("Harbour ferries")))
+    }
+
+    @Test fun autofillServicesSeeNoTextField() {
+        fun fields(view: android.view.View): List<Any?> {
+            val own = (view as? androidx.compose.ui.node.RootForTest)?.semanticsOwner?.unmergedRootSemanticsNode?.let { root ->
+                fun walk(n: androidx.compose.ui.semantics.SemanticsNode): List<androidx.compose.ui.semantics.SemanticsNode> = listOf(n) + n.children.flatMap(::walk)
+                walk(root).filter { androidx.compose.ui.semantics.SemanticsActions.SetText in it.config }
+                    .map { it.config.getOrElseNullable(androidx.compose.ui.semantics.SemanticsProperties.ContentDataType) { null } }
+            }.orEmpty()
+            return own + ((view as? android.view.ViewGroup)?.let { g -> (0 until g.childCount).flatMap { fields(g.getChildAt(it)) } }.orEmpty())
+        }
+        val none = listOf<Any?>(androidx.compose.ui.autofill.ContentDataType.None)
+        val decor = main { (browser as Dialog).window!!.decorView }
+        open("/one")
+        find(said(".*Search or enter address")).click()
+        waitFor("address field") { main { fields(decor) } == none }
+        main { (browser as BrowserWindow).run { typing = false; startFinding() } }
+        waitFor("find field") { main { fields(decor) } == none }
+    }
+
     @Test fun aSlowPageAnswersATapAndAMissingOneHasNoTitle() {
         open("/one")
         val pagesOnly = BrowserFixture.answer

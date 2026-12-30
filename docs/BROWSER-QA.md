@@ -161,6 +161,16 @@ This check found that videos saved from HLS lost sound and pictures at every pie
 | Test release, arm64-v8a | 40.0 MB |
 | Test release, armeabi-v7a | 37.4 MB |
 
+## Numbers with the new browser, December 30
+
+| Measure | Value |
+|---|---|
+| Cold start of the release build on the Android 15 emulator until the start page is drawn, six times, from the log | 0.60 to 0.76 s, median 0.66 s. Not yet measured on a phone |
+| Test release, arm64-v8a | 41.3 MB |
+| Test release, armeabi-v7a | 38.7 MB |
+
+The start before the redesign was measured on a debug build, so the two times cannot be compared.
+
 ## Acceptance checks
 
 - [ ] **B01 Launch routes.** Test first launch and upgrade, launcher during a transfer, progress and completion notifications, Quick download, external HTTPS, Android Share, Back and session restoration. Check that no private tabs return after process death.

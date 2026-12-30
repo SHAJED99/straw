@@ -59,13 +59,16 @@ private fun Panel(content: @Composable ColumnScope.() -> Unit) =
 @Composable
 private fun SearchLine(value: String, hint: String, modifier: Modifier = Modifier, change: (String) -> Unit) {
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
+    val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
     Surface(modifier.fillMaxWidth(), shape = CircleShape, color = MaterialTheme.colorScheme.surfaceContainer) {
         Row(Modifier.heightIn(min = 48.dp).padding(start = 16.dp), verticalAlignment = Alignment.CenterVertically) {
             Glyph("search", size = 20.dp, tint = muted)
             NoLearning {
-                BasicTextField(value, change, Modifier.weight(1f).padding(12.dp).semantics { contentDescription = hint }, singleLine = true,
+                BasicTextField(value, change, Modifier.weight(1f).padding(12.dp).noAutofill().semantics { contentDescription = hint }, singleLine = true,
                     textStyle = MaterialTheme.typography.bodyLarge.copy(color = MaterialTheme.colorScheme.onSurface),
                     cursorBrush = SolidColor(MaterialTheme.colorScheme.secondary), keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, imeAction = ImeAction.Search),
+                    // The list is already filtered; this makes room to see it.
+                    keyboardActions = androidx.compose.foundation.text.KeyboardActions(onSearch = { keyboard?.hide() }),
                     decorationBox = { field -> Box { if (value.isEmpty()) Text(hint, color = muted, maxLines = 1); field() } })
             }
             if (value.isNotEmpty()) IconButton({ change("") }, Modifier.size(48.dp)) { Glyph("close", "Clear search", size = 20.dp) }
@@ -213,7 +216,7 @@ private fun MenuSheet(w: BrowserWindow) {
             Sheet {
                 if (!bar.home) MenuRow("Playback speed", "speed", { w.layer = Layer.Speed }, tab.speed?.let { "$it×" })
                 if (!bar.secret) MenuRow("Clear site data", "clear", { w.layer = Layer.ClearData })
-                MenuRow("Settings", "settings", run { w.leave("settings") })
+                if (w.hasDownloads) MenuRow("Settings", "settings", run { w.leave("settings") })
             }
         }
     }
@@ -221,9 +224,6 @@ private fun MenuSheet(w: BrowserWindow) {
 
 @Composable
 private fun Sheet(content: @Composable ColumnScope.() -> Unit) = Group(content = content)
-
-@Composable
-private fun largeText() = androidx.compose.ui.platform.LocalDensity.current.fontScale >= 1.4f
 
 /** [on] is null for an action and tells the state of a toggle. */
 @Composable
@@ -282,13 +282,20 @@ private fun SavedPanel(w: BrowserWindow, history: Boolean) {
             Text(name, Modifier.weight(1f).padding(start = 8.dp).semantics { heading() }, style = MaterialTheme.typography.titleLarge)
             if (all.isNotEmpty()) TextButton({ clearing = true }, Modifier.heightIn(min = 48.dp)) { Text("Clear", color = MaterialTheme.colorScheme.secondary) }
         }
-        if (all.isNotEmpty()) SearchLine(search, if (history) "Search history" else "Search bookmarks", Modifier.padding(16.dp, 4.dp)) { search = it }
+        // On a low screen the search scrolls away with the list, else the keyboard hides all results.
+        val low = androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp < 480
+        val line = @Composable { modifier: Modifier -> SearchLine(search, if (history) "Search history" else "Search bookmarks", modifier) { search = it } }
+        if (all.isNotEmpty() && !low) line(Modifier.padding(16.dp, 4.dp))
         if (all.isEmpty()) Empty(if (history) "No history yet" else "No bookmarks yet",
             if (history) "Pages you open in normal tabs appear here." else "Open the menu on a page and tap Bookmark.")
-        else if (found.isEmpty()) Empty("Nothing found", "No page has “${search.trim()}” in its name or address.")
+        else if (found.isEmpty() && !low) Empty("Nothing found", "No page has “${search.trim()}” in its name or address.")
         else {
             val groups = if (history) SavedDays.group(found) else listOf(null to found)
             LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp, 8.dp)) {
+                if (low) item(key = "search") { line(Modifier.padding(bottom = 4.dp)) }
+                if (found.isEmpty()) item(key = "nothing") {
+                    Text("No page has “${search.trim()}” in its name or address.", Modifier.padding(16.dp), style = MaterialTheme.typography.bodyLarge)
+                }
                 for ((day, pages) in groups) {
                     if (day != null) item(key = day) { Text(day, Modifier.padding(4.dp, 16.dp, 4.dp, 8.dp).semantics { heading() }, style = MaterialTheme.typography.titleSmall) }
                     items(pages.size, key = { pages[it].url }) { i ->
@@ -327,7 +334,7 @@ private fun Entry(w: BrowserWindow, page: SavedPage, history: Boolean, rename: (
 private fun RenameForm(w: BrowserWindow, page: SavedPage, close: () -> Unit) {
     var text by remember { mutableStateOf(w.store.nameOf(page)) }
     AlertDialog(close, title = { Text("Rename bookmark") }, text = {
-        OutlinedTextField(text, { text = it }, Modifier.fillMaxWidth(), label = { Text("Name") }, singleLine = true)
+        NoLearning { OutlinedTextField(text, { text = it }, Modifier.fillMaxWidth().noAutofill(), label = { Text("Name") }, singleLine = true) }
     }, confirmButton = { TextButton({ w.rename(page, text); close() }, enabled = text.isNotBlank()) { Text("Save") } },
         dismissButton = { TextButton(close) { Text("Cancel") } })
 }
@@ -376,7 +383,7 @@ internal fun QuestionDialog(w: BrowserWindow, q: PageQuestion) {
         Column(Modifier.verticalScroll(rememberScrollState())) {
             Text(q.text, color = MaterialTheme.colorScheme.onSurface, style = MaterialTheme.typography.bodyLarge)
             q.silence?.let { TextButton({ it(); close(false) }, Modifier.heightIn(min = 48.dp)) { Text("Stop messages from this page") } }
-            if (q.kind == PageQuestion.Kind.Prompt) NoLearning { OutlinedTextField(text, { text = it }, Modifier.fillMaxWidth().padding(top = 12.dp)) }
+            if (q.kind == PageQuestion.Kind.Prompt) NoLearning { OutlinedTextField(text, { text = it }, Modifier.fillMaxWidth().padding(top = 12.dp).noAutofill()) }
         }
     }, confirmButton = { TextButton({ close(true) }) { Text(if (leave) "Leave" else "OK") } },
         dismissButton = if (q.kind == PageQuestion.Kind.Alert) null else ({ TextButton({ close(false) }) { Text(if (leave) "Stay" else "Cancel") } }))

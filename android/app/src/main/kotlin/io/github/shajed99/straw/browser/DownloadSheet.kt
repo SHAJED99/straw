@@ -166,9 +166,10 @@ private fun ColumnScope.Formats(w: BrowserWindow, p: DownloadPanel, state: Downl
             Text(if (p.sending) "Adding…" else "Download")
         }
     }
-    // On a low screen with the keyboard open there is no room for a fixed button.
+    // On a low screen, with the keyboard open or with large words there is no room for a fixed button.
     val density = androidx.compose.ui.platform.LocalDensity.current
-    val tight = androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp.dp - with(density) { WindowInsets.ime.getBottom(density).toDp() } < 300.dp
+    val tight = androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp.dp - with(density) { WindowInsets.ime.getBottom(density).toDp() } <
+        (if (p.result == null) 300.dp else 440.dp) * textScale().coerceAtLeast(1f)
     // Only this part scrolls: Download stays in reach with many qualities or the keyboard open.
     Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()), Arrangement.spacedBy(12.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -217,7 +218,7 @@ private fun Outcome(w: BrowserWindow, p: DownloadPanel) {
         DownloadPanel.Queued -> "Already in downloads" to null
         is DownloadPanel.Refused -> result.text to null
     }
-    Surface(Modifier.fillMaxWidth().padding(top = 12.dp), RoundedCornerShape(16.dp), MaterialTheme.colorScheme.surfaceContainerHighest) {
+    Surface(Modifier.fillMaxWidth().padding(top = 12.dp), RoundedCornerShape(16.dp), MaterialTheme.colorScheme.surfaceContainer) {
         Column(Modifier.padding(16.dp, 12.dp, 16.dp, 4.dp).semantics { liveRegion = LiveRegionMode.Polite }) {
             Text(text, style = MaterialTheme.typography.titleSmall,
                 color = if (result is DownloadPanel.Refused) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface)
@@ -244,8 +245,9 @@ private fun Quality(row: DownloadFlow.Row, chosen: Boolean, usual: Boolean, clic
             Text(row.name, style = MaterialTheme.typography.bodyLarge)
             val detail = listOfNotNull(row.detail.ifBlank { null }, "No sound".takeIf { row.silent }, "Your default".takeIf { usual }).joinToString("  ·  ")
             if (detail.isNotEmpty()) Note(detail)
+            if (largeText()) Note(row.size ?: "Size unknown")
         }
-        Text(row.size ?: "Size unknown", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
+        if (!largeText()) Note(row.size ?: "Size unknown")
     }
 
 @Composable
@@ -254,7 +256,7 @@ private fun NameField(p: DownloadPanel, valid: Boolean, done: () -> Unit) {
     LaunchedEffect(Unit) { focus.requestFocus() }
     var field by remember { mutableStateOf(TextFieldValue(p.name, TextRange(p.name.length))) }
     NoLearning {
-        OutlinedTextField(field, { field = it; p.name = it.text }, Modifier.fillMaxWidth().padding(16.dp, 8.dp).focusRequester(focus), singleLine = true,
+        OutlinedTextField(field, { field = it; p.name = it.text }, Modifier.fillMaxWidth().padding(16.dp, 8.dp).focusRequester(focus).noAutofill(), singleLine = true,
             isError = !valid, label = { Text("File name") }, keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, imeAction = ImeAction.Done),
             keyboardActions = KeyboardActions(onDone = { if (valid) done() }))
     }

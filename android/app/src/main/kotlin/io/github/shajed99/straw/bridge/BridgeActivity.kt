@@ -207,9 +207,9 @@ abstract class BridgeActivity : FlutterActivity() {
     }
 
     companion object {
-        /** Debug builds show the new browser: `adb shell setprop debug.straw.browser old` brings the old one back. */
+        /** In debug builds `adb shell setprop debug.straw.browser old` brings the old browser back. */
         private val oldBrowser by lazy {
-            !io.github.shajed99.straw.BuildConfig.DEBUG ||
+            io.github.shajed99.straw.BuildConfig.DEBUG &&
                 Runtime.getRuntime().exec(arrayOf("getprop", "debug.straw.browser")).inputStream.bufferedReader().readText().trim() == "old"
         }
         private var engines: FlutterEngineGroup? = null

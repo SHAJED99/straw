@@ -1,6 +1,6 @@
 # Straw browser redesign
 
-Status: approved on 2026-12-30, being built. The [progress list](PROGRESS.md) shows which steps are done. The current browser stays until the new one passes the checks in [BROWSER-QA.md](BROWSER-QA.md).
+Status: approved on 2026-12-30, being built. The [progress list](PROGRESS.md) shows which steps are done. Every build uses the new browser. The old one stays in the code until the new one passes the checks in [BROWSER-QA.md](BROWSER-QA.md).
 
 The pictures are in the Stitch project "Straw Private Browser Design". They show layout and style. **This document decides behaviour**, and it wins where the two differ. Stitch cannot draw a frame lower than 884 px, so the landscape pictures are taller than a real phone; only their bar and buttons count. Requirements stay in the [SRS](SRS.md) (SRS-BRW-01 to 07) and wording in the [PRD](PRD.md).
 
@@ -215,7 +215,7 @@ Each line needs a test before the old screen is replaced.
 
 ## Build order
 
-Each step ends with a build the user can try and its own checks. The checks B01 to B08 in [BROWSER-QA.md](BROWSER-QA.md) run in full at step 8. B09 follows: its workflow check before the release is tagged, the rest after it is published. A debug switch selects the old or the new browser, one per app start.
+Each step ends with a build the user can try and its own checks. The checks B01 to B08 in [BROWSER-QA.md](BROWSER-QA.md) run in full at step 8. B09 follows: its workflow check before the release is tagged, the rest after it is published. In debug builds a switch brings the old browser back, one per app start.
 
 | Step | Work | Done when |
 |---|---|---|

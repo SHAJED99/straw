@@ -54,7 +54,7 @@ internal class BrowserSession(
             open.first().returnFromHome = true
             select(open.first(), true)
         }
-        if (current == null || page != null) add(false, page)
+        if (page != null) openLink(page) else if (current == null) add(false)
     }
 
     /** The app was opened again from its icon: a start page, without losing a tab. */
@@ -69,7 +69,7 @@ internal class BrowserSession(
 
     /** A link from another app gets its own tab, or the empty start page when no more tabs fit. */
     fun openLink(url: String) {
-        val start = open.firstOrNull { !it.privateTab && it.home && !it.web.canGoBack() }
+        val start = open.firstOrNull { !it.privateTab && it.isEmpty }
         if (open.size < MAX_TABS || start == null) add(false, url)
         else {
             select(start)

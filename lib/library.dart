@@ -222,9 +222,12 @@ class LibraryView extends GetView<DownloadController> {
                   ).colorScheme.secondaryContainer,
                   selected: c.chosen.contains(f.id),
                   leading: selection.isNotEmpty
-                      ? Checkbox(
-                          value: c.chosen.contains(f.id),
-                          onChanged: (_) => toggle(f),
+                      // The row itself says whether it is selected.
+                      ? ExcludeSemantics(
+                          child: Checkbox(
+                            value: c.chosen.contains(f.id),
+                            onChanged: (_) => toggle(f),
+                          ),
                         )
                       : _Cover(f),
                   title: Text(

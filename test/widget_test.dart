@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:straw/core/diagnostics.dart';
 import 'package:straw/preferences.dart';
 import 'package:drift/native.dart';
@@ -568,7 +570,9 @@ void main() {
   testWidgets(
     'browser rejects mismatched video without a thumbnail, formats or queue entry',
     (tester) async {
-      final api = FakeApi()..wrongVideo = true;
+      final api = FakeApi()
+        ..launch = 'downloads'
+        ..wrongVideo = true;
       final c = Get.put(
         DownloadController(
           api,
@@ -874,7 +878,7 @@ void main() {
     );
     Get.put(
       DownloadController(
-        FakeApi(),
+        FakeApi()..launch = 'downloads',
         AppDatabase(NativeDatabase.memory()),
         const Stream.empty(),
       ),
@@ -944,12 +948,41 @@ void main() {
     await tester.pumpAndSettle();
   });
 
+  testWidgets('Downloads does not flash up before the browser', (tester) async {
+    const channel = MethodChannel('straw/browser');
+    final messenger = tester.binding.defaultBinaryMessenger;
+    final closed = Completer<Object?>();
+    messenger.setMockMethodCallHandler(
+      channel,
+      (call) => call.method == 'home' ? closed.future : Future.value(),
+    );
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    Get.put(
+      DownloadController(
+        FakeApi(),
+        AppDatabase(NativeDatabase.memory()),
+        const Stream.empty(),
+      ),
+    );
+    await tester.pumpWidget(const StrawApp());
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('I agree'));
+    await tester.pumpAndSettle();
+    expect(find.byType(Home), findsNothing);
+    closed.complete('downloads');
+    await tester.pumpAndSettle();
+    expect(find.byType(Home), findsOneWidget);
+    expect(find.text('Active'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+    Get.delete<DownloadController>();
+    await tester.pumpAndSettle();
+  });
   testWidgets('home rejects missing links and switches to settings', (
     tester,
   ) async {
     Get.put(
       DownloadController(
-        FakeApi(),
+        FakeApi()..launch = 'downloads',
         AppDatabase(NativeDatabase.memory()),
         const Stream.empty(),
       ),
@@ -1132,6 +1165,7 @@ void main() {
     tester,
   ) async {
     final api = FakeApi()
+      ..launch = 'downloads'
       ..shown = [
         TaskSnapshot(
           id: 5,
