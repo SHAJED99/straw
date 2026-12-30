@@ -149,6 +149,10 @@ Checked on the old and the new browser on the same day, before a step that chang
 
 Refused on purpose: a copy-protected page shows the reason and no other source, a live page says that it is live. `BrowserBehaviourTest` covers both without the network.
 
+**New browser, December 30, Android 15 emulator.** All twelve pages offered a video or sound and saved it, and the first 40 seconds of every file decode on a PC. Differences from the table: the MDN page offered the WebM it plays, and on Khan Academy the engine's own lookup now fails, also with yt-dlp on a PC (HTTP 400), so Straw saved the page's file (original MP4, 18.8 MB) after the player had loaded.
+
+This check found that videos saved from HLS lost sound and pictures at every piece: 17.3 of 187 s of sound on Dailymotion and 21.5 of 634 s in the HLS demo. After the fix both lose nothing (SDD 8.7).
+
 ## Numbers before the redesign, December 30
 
 | Measure | Value |

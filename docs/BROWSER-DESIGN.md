@@ -85,7 +85,7 @@ Always in the same place and always with words. It is never shown as an icon alo
 
 - **The count never decides what is downloaded.** One detected file can be an advert. As today, only a pressed video, the one playing video with its own file, or a known video page goes straight to its formats. Everything else looks up the page first and offers the files found as alternatives (SRS-BRW-03, `Tab.scan`).
 - A lookup belongs to its sheet. Closing the sheet cancels it.
-- The count is the number of detected media, grouped as today. It never counts qualities or running downloads. TalkBack reads "Download, 3 media found on this page".
+- The count is the number of detected media, grouped as today. It never counts qualities or running downloads: files whose names differ only in quality, codec or container are one (`BrowserSource.count`). TalkBack reads "Download, 3 media found on this page".
 - Running downloads are shown only on Home, on the Menu entry and in the notification.
 - The first time a page has media, a one-line hint above the button says "Straw found a video. Tap to download it." It is shown once.
 - Long press on a video and the full-screen Download button open the same flow.

@@ -162,11 +162,14 @@ internal data class BrowserSource(val url: String, val format: String, val label
             """(?:master|index|main|playlist|manifest|video|media|stream|file|output|chunklist|hls|dash|\d+p?)(?:[-_.]?\d+)?""",
             RegexOption.IGNORE_CASE,
         )
-        /** Files called "master" or a long code get the page's title instead. */
+        private val shortCode = Regex("""(?!.*[Ss]\d+[Ee]\d)(?=.*\d[A-Za-z])[A-Za-z0-9]{8,12}""")
+        /** Files called "master" or a code get the page's title instead. */
         fun fileName(title: String, pageTitle: String): String {
             val name = title.trim()
             val code = name.length >= 16 && name.none { it.isWhitespace() } &&
-                name.split('-', '_', '.').any { p -> p.length >= 16 && p.any { it.isDigit() } && p.any { it.isLetter() } }
+                name.split('-', '_', '.').any { p -> p.length >= 16 && p.any { it.isDigit() } && p.any { it.isLetter() } } ||
+                // Short codes like "FlIG3TvQCBQ": mixed letters with a digit between them.
+                shortCode.matches(name) && name.count { it.isUpperCase() } >= 3 && name.any { it.isLowerCase() }
             val page = pageTitle.trim().take(100)
             return if ((code || emptyName.matches(name)) && page.isNotEmpty() && "://" !in page) page else name
         }
@@ -220,6 +223,22 @@ internal data class BrowserSource(val url: String, val format: String, val label
             return unique.filterNot { it.url in children }
                 .sortedByDescending { it.format == "HLS" || it.format == "DASH" }
         }
+
+        private val version = Regex(
+            """(?<=^|[-_. ])(?:\d{3,4}p\d{0,2}|\d{3,4}x\d{3,4}|\d{2,3}fps|[248]k|u?hd|sd|h\.?26[45]|hevc|avc|vp[89]|av1|mp4|webm)(?=[-_. ]|$)""",
+            RegexOption.IGNORE_CASE,
+        )
+
+        private val inFolder = Regex("""/(?:\d{3,4}p\d{0,2}|\d{3,4}x\d{3,4}|u?hd|sd|mp4|webm)(?=/|$)""", RegexOption.IGNORE_CASE)
+
+        /** How many media the button shows. Files that differ only in quality or format are one. */
+        fun count(candidates: Collection<BrowserSource>): Int = choices(candidates).distinctBy { item ->
+            val path = page(item.url)?.path ?: return@distinctBy item.url
+            if (item.format == "HLS" || item.format == "DASH") return@distinctBy item.url
+            val name = path.substringAfterLast('/').replace(version, "").trim('-', '_', '.', ' ').lowercase()
+            // A long name says enough. Short ones like "video" repeat, so their folder counts too.
+            if (name.length >= 16) name else path.substringBeforeLast('/').replace(inFolder, "/").lowercase() + "/" + name
+        }.size
 
         fun detect(raw: String): BrowserSource? {
             val url = raw.substringBefore('#')

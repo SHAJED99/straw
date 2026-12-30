@@ -25,6 +25,21 @@ class BrowserSourceTest {
         assertEquals(listOf(root, other), BrowserSource.choices(listOf(root, other) + variants))
         assertEquals(4, BrowserSource.choices(listOf(root, link("movie/second.m3u8")) + variants).size)
     }
+    @Test fun theCountLeavesOutQualitiesOfOneVideo() {
+        fun count(vararg paths: String) =
+            BrowserSource.count(paths.map { BrowserSource.detect("https://cdn.example.org/$it")!! })
+        val name = "Die_Temperaturkurve_(ZDF)_720p_HD_50FPS.webm"
+        assertEquals(1, count("a/$name", "transcoded/a/$name/$name.240p.vp9.webm", "transcoded/a/$name/$name.1080p.vp9.webm",
+            "transcoded/a/$name/$name.480p.webm"))
+        assertEquals(1, count("v/flower.webm", "v/flower.mp4", "v/flower-1280x720.mp4"))
+        assertEquals(1, count("v/12/1080p/video.mp4", "v/12/480p/video.mp4"))
+        assertEquals(2, count("v/12/720p.mp4", "v/12/360p.mp4", "v/13/720p.mp4"))
+        assertEquals(2, count("v/12/video.mp4", "v/13/video.mp4"))
+        assertEquals(3, count("v/lesson-1.mp4", "v/lesson-2.mp4", "v/lesson-10.mp4"))
+        assertEquals(2, count("v/2160.mp4", "v/2161.mp4"))
+        assertEquals(2, count("a/one.m3u8", "b/two.m3u8"))
+        assertEquals(0, count())
+    }
     @Test fun groupsOnlyClearHlsSiblings() {
         fun source(path: String) = BrowserSource.detect("https://cdn.example.org/$path")!!
         val main = source("one/210896.m3u8")
@@ -116,6 +131,9 @@ class BrowserSourceTest {
             "31c9291ab41fac05471db4e73aa11717", "02-fallback-205ee8e097b99d0525eab0a0dd9b7bb0-1200k"))
             assertEquals(name, "Sea and sky", BrowserSource.fileName(name, " Sea and sky "))
         for (name in listOf("flower", "mov_bbb", "big_buck_bunny_720p_surround", "Office Christmas Party Review 2016"))
+            assertEquals(name, BrowserSource.fileName(name, "Sea and sky"))
+        assertEquals("Sea and sky", BrowserSource.fileName("FlIG3TvQCBQ", "Sea and sky"))
+        for (name in listOf("MyShow-S01E02", "ShowS01E02", "Episode1234", "Trailer2024", "GOPR0042"))
             assertEquals(name, BrowserSource.fileName(name, "Sea and sky"))
         assertEquals("master", BrowserSource.fileName("master", ""))
         assertEquals("master", BrowserSource.fileName("master", "https://e.org/master.m3u8"))

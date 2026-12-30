@@ -41,7 +41,8 @@ Last updated: 2026-12-30
   - [x] Fix the 30 findings of our own review of the new browser.
   - [ ] Codex reviews the new browser and the restyled screens.
   - [ ] Private tabs of the new browser on the Redmi. The emulator's WebView is too old for them.
-  - [ ] The fixed site list, the start within 2 seconds and the release size with the new browser.
+  - [x] The fixed site list with the new browser. See [results](BROWSER-QA.md).
+  - [ ] The start within 2 seconds and the release size with the new browser.
   - [ ] Step 8: landscape, tablet, large text, TalkBack, all Android versions; remove the old browser.
 - [ ] Next download fixes: update the engine by itself, and tell the user when pieces of a stream are missing.
 - [ ] Install this build on the Redmi and repeat a few downloads there.
@@ -200,6 +201,7 @@ Legend: `[x]` done · `[ ]` outstanding · *(Should)* may slip to v1.1
 
 | Date | What changed |
 | --- | --- |
+| 2026-12-30 | Ran the fixed site list in the new browser. It showed that videos saved from HLS lost a picture and up to 0.7 s of sound at every piece, and that their sound was packed in a way MP4 does not allow. Both fixed and measured on Dailymotion and the HLS demo. The Download button no longer counts qualities, short codes are no longer file names, and a link uses the empty start page when 12 tabs are open. 71 Flutter, 199 JVM and 124 device tests pass; one needs a newer WebView. SDD 0.21. |
 | 2026-12-30 | Fixed the 30 findings of our own review of the new browser. Among them: a page could keep the user in with questions, the list of private tabs could be captured from a normal tab, a late answer could change another sheet, and Find video did nothing on a page that hangs. The Tabs screen fits low screens. 71 Flutter and 190 JVM tests pass, and 37 device tests of the new browser. Not yet reviewed by Codex. |
 | 2026-12-30 | Browser redesign steps 3 to 7. The browser's screens are new and use the logo's colours; Downloads, Completed and Settings match them. New: Undo after closing a tab, a menu on links, file uploads, questions of a page under its site's name, site icons, a progress card on Home, and "Already downloaded" inside the sheet. A crash of one page no longer closes the other normal tabs. 69 Flutter and 189 JVM tests pass, and on the Android 15 emulator 30 tests of the new browser and 23 of the old one. Not yet reviewed by Codex. SDD 0.20. |
 | 2026-12-30 | Browser redesign steps 1 and 2. The tabs, storage and save-sheet logic are separate parts with their own tests; the browser looks the same. The Codex review found two new faults, a sheet that could reopen while closing and a hidden browser that could load a page, and older ones, all fixed: a sheet that stayed after its tab closed itself, a probe answer for the previous video, and private lookups that relied on the open tab. 66 Flutter and 180 JVM tests pass. On the Android 15 emulator 84 device tests pass and 1 is skipped. SDD 0.19. |

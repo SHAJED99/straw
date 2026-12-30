@@ -182,7 +182,7 @@ internal class BrowserWindow(
         typing = false
         when {
             destination == "browser" -> session.startPage()
-            BrowserSource.page(destination) != null -> session.add(false, destination)
+            BrowserSource.page(destination) != null -> session.openLink(destination)
             else -> leave(mapOf("route" to destination))
         }
     }

@@ -137,7 +137,7 @@ internal class BrowserTab(context: Context, val privateTab: Boolean, profile: St
     val title: String? get() = web.title?.takeIf { it.isNotBlank() && deferredPage == null && !loadFailed }
     val loading get() = !home && web.progress < 100
     /** How many videos the main button may announce. */
-    val mediaCount get() = if (BrowserSource.videoPage(web.url) != null) 1 else BrowserSource.choices(sources.values).size
+    val mediaCount get() = if (BrowserSource.videoPage(web.url) != null) 1 else BrowserSource.count(sources.values)
     /** The page's address before a redirect. After a move inside the page it may be the previous video's. */
     val askedAddress get() = if (web.url == landedUrl) BrowserSource.lookupPage(web.originalUrl) else null
     fun playlist(url: String) = playlists[url]

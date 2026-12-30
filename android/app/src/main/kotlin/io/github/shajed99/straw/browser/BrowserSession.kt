@@ -67,6 +67,16 @@ internal class BrowserSession(
         }
     }
 
+    /** A link from another app gets its own tab, or the empty start page when no more tabs fit. */
+    fun openLink(url: String) {
+        val start = open.firstOrNull { !it.privateTab && it.home && !it.web.canGoBack() }
+        if (open.size < MAX_TABS || start == null) add(false, url)
+        else {
+            select(start)
+            navigate(url)
+        }
+    }
+
     fun add(secret: Boolean, page: String? = null): BrowserTab? {
         if (secret && !canBePrivate) {
             message("Private tabs need a newer Android System WebView. Update it in your app store.")

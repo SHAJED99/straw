@@ -619,6 +619,15 @@ class NewBrowserTest : BrowserBehaviour() {
         assertTrue(results.isEmpty())
     }
 
+    @Test fun aLinkUsesTheEmptyStartPageWhenTabsAreFull() {
+        open("/one")
+        main { repeat(10) { browser.route("$site/two") }; browser.route("browser") }
+        tabs(12)
+        main { browser.route("$site/one") }
+        waitFor("link opened") { url() == "$site/one" }
+        tabs(12)
+    }
+
     @Test fun aCrashAfterClearingHistoryKeepsTheTab() {
         open("/one")
         main { (browser as BrowserWindow).clearSaved(true) }
