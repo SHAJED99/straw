@@ -198,20 +198,20 @@ private fun MenuSheet(w: BrowserWindow) {
                     { Quick(if (saved) "Remove bookmark" else "Bookmark", "book", saved, run { w.toggleBookmark() }) },
                     { Quick("Share", "share", null, run { w.sharePage() }) })) + listOf<@Composable RowScope.() -> Unit>(
                     { Quick("Find in page", "find", null, run { w.startFinding() }) },
-                    { Quick("Desktop site", "desktop", tab.desktop, run { tab.setDesktop(!tab.desktop) }) })
+                    { Quick("Desktop site", "desktop", tab.showsDesktop, run { tab.setDesktop(!tab.showsDesktop) }) })
                 // Two in a row when the words are large, so none breaks in the middle.
                 for (line in quick.chunked(if (largeText()) 2 else 4)) Row(Modifier.fillMaxWidth()) { line.forEach { it() } }
             }
             // A page with an error has nothing to scan. It offers Try again itself.
             if (!bar.home && bar.problem == null) Sheet { MenuRow("Scan for videos", "scan", run { w.scan() }, below = "Look for videos on this page") }
             // The share sheet's browser has no Downloads, so its private start page would have an empty menu.
-            if (w.hasDownloads) Sheet {
-                MenuRow("Downloads", "down", run { w.leave("downloads") }, if (w.downloads > 0) "${w.downloads} active" else null)
-                MenuRow("Add link", "plus", run { w.leave("add") })
-            } else Sheet { MenuRow(if (bar.secret) "New private tab" else "New tab", "plus", run { w.newTab() }) }
-            if (!bar.secret) Sheet {
-                MenuRow("Bookmarks", "book", { w.layer = Layer.Bookmarks })
-                MenuRow("History", "clock", { w.layer = Layer.History })
+            Sheet {
+                if (w.hasDownloads) MenuRow("Downloads", "down", run { w.leave("downloads") }, if (w.downloads > 0) "${w.downloads} active" else null)
+                else MenuRow(if (bar.secret) "New private tab" else "New tab", "plus", run { w.newTab() })
+                if (!bar.secret) {
+                    MenuRow("Bookmarks", "book", { w.layer = Layer.Bookmarks })
+                    MenuRow("History", "clock", { w.layer = Layer.History })
+                }
             }
             if (!bar.home || !bar.secret || w.hasDownloads) Sheet {
                 if (!bar.home) MenuRow("Playback speed", "speed", { w.layer = Layer.Speed }, tab.speed?.let { "$it×" })

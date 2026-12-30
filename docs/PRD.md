@@ -105,7 +105,7 @@ Straw is only distributed on GitHub Releases, so the app tells users about new v
 - The download is checked against the SHA-256 checksum published in the release. A mismatch deletes the file and shows "The update file is damaged. Try again later."
 - After the check passes, Straw opens the Android installer. The first time, Android asks the user to allow Straw to install apps; the sheet explains why before sending them to that setting.
 - Android only installs the update if it is signed with the same release key, so a tampered APK cannot replace Straw.
-- Settings → App updates shows the installed version, **Check now**, and an auto-check switch (on by default).
+- Settings → Updates shows the installed version, **Check for updates**, and an auto-check switch (on by default).
 - Active downloads are not interrupted: if the queue is busy, **Update** asks "Install after downloads finish?" and installs when the queue is empty.
 
 ## Screens
@@ -270,8 +270,9 @@ A link can hold more than one video. Straw handles all of these with the same Mu
 | Clipboard link detection | On / Off | Off (on Android 12+ every clipboard read shows a system message) |
 | Theme | System / Light / Dark | System |
 | Show private tabs in screenshots | On / Off | Off |
+| Desktop site | On / Off; the browser menu changes it for one tab | Off |
 | Download engine | Version, Check for updates, auto-check on/off | Auto-check on |
-| App updates | Installed version, Check now, auto-check on/off | Auto-check on |
+| App updates | Installed version, Check for updates, auto-check on/off | Auto-check on |
 | About | Opens About screen | — |
 
 ## Error messages (FR-09)

@@ -180,6 +180,28 @@ class DownloadFlowTest {
         assertEquals("the place Flutter knows", 1, state<DownloadFlow.Formats>().rows.single().position)
     }
 
+    @Test fun tryAgainRepeatsTheWholePage() {
+        flow.choose(listOf(a, b), page)
+        flow.checkPageInstead()
+        asks[0].answer(mapOf("error" to "No connection.", "code" to "E05"))
+        flow.retry()
+        assertEquals(2, asks.size)
+        assertEquals(page, asks[1].url)
+    }
+
+    /** A page that lists one video leads to it every time, however often the user tries. */
+    @Test fun tryAgainReachesTheOnlyVideoOfAPageEveryTime() {
+        flow.choose(listOf(a, b), page)
+        flow.checkPageInstead()
+        repeat(4) {
+            assertEquals("try $it", page, asks.last().url)
+            asks.last().answer(mapOf("entries" to listOf(listOf("Clip", "https://example.org/clip", 5))))
+            assertEquals("try $it", "https://example.org/clip", asks.last().url)
+            asks.last().answer(mapOf("error" to "No connection.", "code" to "E05"))
+            flow.retry()
+        }
+    }
+
     @Test fun nothingStartsOnAClosedSheet() {
         flow.choose(listOf(a, b), page)
         flow.close()

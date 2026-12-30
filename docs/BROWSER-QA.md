@@ -174,7 +174,7 @@ The start before the redesign was measured on a debug build, so the two times ca
 ## Acceptance checks
 
 - [ ] **B01 Launch routes.** Test first launch and upgrade, launcher during a transfer, progress and completion notifications, Quick download, external HTTPS, Android Share, Back and session restoration. Check that no private tabs return after process death.
-- [ ] **B02 Navigation.** Open a URL and submit a search. Check favorites, bookmarks, history deletion, back, forward, reload, home, find, desktop view and popup handling. Create, switch and close tabs. Visit Downloads and return to the same page.
+- [ ] **B02 Navigation.** Open a URL and submit a search. Check favorites, bookmarks, history deletion, back, forward, reload, home, find, desktop view from the menu and from Settings, and popup handling. Create, switch and close tabs. Visit Downloads and return to the same page.
 - [ ] **B03 Video actions.** Test the MDN demo before and after playback. Compare long press, full screen and **Menu > Scan for videos**. Check that nothing is announced before that. Rotate and exit full screen. Check that ordinary text selection still works.
 - [ ] **B04 Source accuracy.** Use permitted samples with two videos, an embedded player and an overlay. Verify the selected video or an explicit choice. Change pages or tabs during lookup. No stale candidate may appear.
 - [ ] **B05 Confirmation.** Test Quick download on and off, single files, multiple qualities, unknown sizes, rename, invalid names, folder cancellation, duplicate filenames and repeated taps. Verify the chosen name and folder survive retry.

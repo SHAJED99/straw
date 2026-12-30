@@ -3,7 +3,6 @@ package io.github.shajed99.straw.browser
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
-import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
@@ -186,11 +185,10 @@ private fun Buttons(w: BrowserWindow, wide: Boolean) {
     }
 }
 
-/** Marked while the start page is open; a tap then leads to its top. */
+/** A solid green house while the start page is open; a tap then leads to its top. */
 @Composable
 private fun HomeButton(w: BrowserWindow) {
     val here = w.bar.home
-    val colours = MaterialTheme.colorScheme
     Box(Modifier.size(56.dp, 48.dp).clip(CircleShape).clickable(role = Role.Button, onClick = w::home)
         .clearAndSetSemantics {
             contentDescription = "Home"
@@ -198,9 +196,7 @@ private fun HomeButton(w: BrowserWindow) {
             role = Role.Button
             onClick(if (here) "Go to the top" else "Open the start page") { w.home(); true }
         }, contentAlignment = Alignment.Center) {
-        // The outline too: the pale colour alone is hard to see.
-        Box(Modifier.size(56.dp, 32.dp).then(if (here) Modifier.background(colours.secondaryContainer, CircleShape).border(2.dp, colours.secondary, CircleShape) else Modifier),
-            contentAlignment = Alignment.Center) { Glyph("home", size = 22.dp, tint = if (here) colours.onSecondaryContainer else LocalContentColor.current) }
+        Glyph("home", size = 22.dp, tint = if (here) MaterialTheme.colorScheme.secondary else LocalContentColor.current, solid = here)
     }
 }
 
@@ -232,8 +228,9 @@ private fun TabsButton(w: BrowserWindow) {
 @Composable
 private fun AddressField(w: BrowserWindow, modifier: Modifier) {
     val focus = remember { FocusRequester() }
-    var value by remember { mutableStateOf(w.address.let { TextFieldValue(it, TextRange(0, it.length)) }) }
-    SideEffect { w.typed = value.text }
+    var value by remember { mutableStateOf(w.address.let { w.typed = it; TextFieldValue(it, TextRange(0, it.length)) }) }
+    // Not a SideEffect: typing draws only the field again, not this function.
+    LaunchedEffect(Unit) { androidx.compose.runtime.snapshotFlow { value.text }.collect { w.typed = it } }
     // A suggestion's arrow puts its text here.
     LaunchedEffect(w.fill) { w.fill?.let { value = TextFieldValue(it, TextRange(it.length)); w.fill = null } }
     LaunchedEffect(Unit) { focus.requestFocus() }

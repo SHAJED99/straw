@@ -89,7 +89,7 @@ The address pill can move to the top in Settings later. It is not part of the fi
 
 ### Home, Scan and Tabs
 
-**Home** is always in the exact centre. On the start page it carries the selection: the pale colour, a 2 dp outline and "selected" for TalkBack. A tap there scrolls the start page to the top. On a page it opens the start page over the page.
+**Home** is always in the exact centre. On the start page it is a solid house in the colour of links, with nothing around it, and "selected" for TalkBack; elsewhere it is an outline. A tap there scrolls the start page to the top. On a page it opens the start page over the page.
 
 **Scan.** Straw never searches a page by itself and never says that it found something. It only remembers, in memory, the media addresses the page requested. A search starts in one of three ways, and all of them open the same sheet:
 
@@ -168,7 +168,7 @@ Technical rules:
 
 **Tabs.** Two columns, more on wide screens. Normal and Private groups, search in the shown group, Close all, New tab. Close all asks first and names the group and the number of tabs; a search does not change what it closes. The title gets the full width beside the site icon, and close has its own area. Closing a normal tab offers Undo for 5 seconds. Its WebView is paused, silent and cut off from the bar, history and downloads, and is destroyed when the time ends, another tab opens or the app leaves the screen. Undo shows the same WebView again. If its page process died meanwhile, the address loads again. A page may have changed in those seconds; Undo does not promise the exact state. Private tabs close at once without Undo. The limit stays 12 tabs, with the current message. Restored tabs load only when selected, and never to make a preview.
 
-**Menu.** Quick actions: Bookmark, Share, Find in page, Desktop site (a toggle). On a page, **Scan for videos** stands on top. List: Downloads with the active count, Add link, Bookmarks, History, Playback speed, Clear site data, Settings. Playback speed shows a value only after the player accepted one. Private tabs leave out Bookmark, Share, Bookmarks, History and Clear site data, as now. **Clear site data** keeps its current name and explanation, because history and bookmarks stay.
+**Menu.** Quick actions: Bookmark, Share, Find in page, Desktop site (a toggle for this tab). On a page, **Scan for videos** stands on top. List: Downloads with the active count, Bookmarks, History, Playback speed, Clear site data, Settings. **Add link** is on Downloads only. Playback speed shows a value only after the player accepted one. Private tabs leave out Bookmark, Share, Bookmarks, History and Clear site data, as now. **Clear site data** keeps its current name and explanation, because history and bookmarks stay.
 
 **History.** Search, groups Today, Yesterday, dates and Earlier, Clear. Each entry has a menu with Remove. Entries saved before this version have no date and go under Earlier.
 
@@ -198,7 +198,9 @@ Technical rules:
 
 The rows keep today's states, stages and wording (`lib/core/format_labels.dart`): queued, preparing, downloading, merging, converting, saving, paused, waiting for a network or for Wi-Fi, waiting to try again, failed. They also keep today's actions: Pause, Resume, Cancel, Retry, Update engine, Copy log and Remove, each only where it is allowed now. Resume is a button with the word, so it is not mistaken for Play. The picture shows a few examples. Completed rows have Play, Share, Delete and details. Back returns to the same tab and scroll position.
 
-**Settings (Flutter).** The current settings, in groups. No setting is added for a feature that does not exist.
+**Settings (Flutter).** Groups: Appearance, Browser, Downloads, Folders, Privacy, Updates, About. No setting is added for a feature that does not exist. Each row has its name, and its value or meaning below it, so large text has the whole width. The whole row can be tapped. A choice opens a list at the bottom with a check at the current value, like Playback speed. Straw and the download engine have the same kind of row: version, then **Check for updates**, and a button only when a newer version was found. Rows have no icons.
+
+**Desktop site.** The page gets the width of a computer screen and a computer's browser name, and opens with its whole width on the screen. The switch in Settings is for all tabs, from the next page each of them opens; a page that is open stays as it is, so nothing typed is lost. The menu changes one tab, and that choice stays with the tab.
 
 ## Stored data
 

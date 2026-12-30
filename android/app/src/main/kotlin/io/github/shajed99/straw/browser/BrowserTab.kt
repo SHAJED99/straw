@@ -12,7 +12,9 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.webkit.*
+import androidx.webkit.ScriptHandler
 import androidx.webkit.WebViewCompat
+import androidx.webkit.WebViewFeature
 import org.json.JSONArray
 import java.io.ByteArrayInputStream
 
@@ -42,6 +44,8 @@ internal class PageQuestion(
 internal interface TabHost {
     /** The browser is on screen, not behind Downloads. */
     val visible: Boolean
+    /** The setting for tabs in which the user chose nothing else. */
+    val desktopSites: Boolean get() = false
     /** The tab is on screen with its page, not with the start page. */
     fun isShown(tab: BrowserTab): Boolean
     fun isCurrent(tab: BrowserTab): Boolean
@@ -89,6 +93,12 @@ internal class BrowserTab(context: Context, val privateTab: Boolean, profile: St
     var deferredPage: String? = null
     var desktop = false
         private set
+    /** Whether the page now here was opened that way. */
+    private var pageDesktop = false
+    val showsDesktop get() = if (web.url == null) desktop else pageDesktop
+    /** What the user chose for this tab in the menu. Null follows the setting. */
+    private var ownDesktop: Boolean? = null
+    private var wideView: ScriptHandler? = null
     /** The playback speed the page accepted. A new page starts at the normal one. */
     var speed: String? = null
         private set
@@ -147,6 +157,17 @@ internal class BrowserTab(context: Context, val privateTab: Boolean, profile: St
         private set
     /** Counts videos inside one document, for pages that change them without loading. */
     @Volatile private var part = 0
+    /** Counts the pages asked for. [document] is the one that has started; a later one is still on its way. */
+    private val documents = java.util.concurrent.atomic.AtomicInteger()
+    private var document = 0
+    /** Asked for after a page was requested and before Android said that it started: probably its own. */
+    private class Early(val document: Int, val source: BrowserSource, val headers: Map<String, String>, val again: Boolean)
+    private val early = mutableListOf<Early>()
+    /** The site before this page. What it still asked for at the end must not count for this one. */
+    private var leftHost: String? = null
+    /** The next page to start is the same one with its other look; and the page (its [generation]) that still must be shown whole. */
+    private var fit = false
+    private var fitPage = -1
     private var overVideo = false
     private var lastTouch = 0L
     /** A finger rests on the page and has not moved. */
@@ -198,6 +219,7 @@ internal class BrowserTab(context: Context, val privateTab: Boolean, profile: St
             builtInZoomControls = true
             displayZoomControls = false
         }
+        followDesktopSetting()
         web.importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
         web.setOnScrollChangeListener { _, _, y, _, old -> if (host.isCurrent(this) && !home) host.scrolled(this, y, old) }
         web.setOnTouchListener { _, event ->
@@ -205,6 +227,7 @@ internal class BrowserTab(context: Context, val privateTab: Boolean, profile: St
             when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
                     host.touched(this)
+                    fitPage = -1
                     x = event.x
                     y = event.y
                     overVideo = false
@@ -347,11 +370,20 @@ internal class BrowserTab(context: Context, val privateTab: Boolean, profile: St
         }
 
         override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
+            pageDesktop = desktop
+            val left = pageUrl
+            leftHost = BrowserSource.page(left)?.host
             pageUrl = url
             landedUrl = url
             // The site's answer is known before its page starts. One for another address belongs to a page that never came.
             resetPage(refusal?.takeIf { it.first == url.substringBefore('#') }?.second)
             refusal = null
+            fitPage = if (fit) generation else -1
+            fit = false
+            document = documents.get()
+            // A live player of the page before asks for its list again and again.
+            early.filter { it.document == document && (!it.again || BrowserSource.sameVideoPage(left, url)) }.forEach(::fromStart)
+            early.clear()
         }
 
         override fun doUpdateVisitedHistory(view: WebView, url: String, isReload: Boolean) {
@@ -363,11 +395,10 @@ internal class BrowserTab(context: Context, val privateTab: Boolean, profile: St
                 web.clearHistory()
                 host.changed(this@BrowserTab)
             }
-            if (before != null && !BrowserSource.sameVideoPage(before, url)) {
-                // Some sites answer 404 with a page that works. The answer was about the address before.
-                if (!loadFailed) error = null
-                dropOldSources()
-            }
+            val moved = before != null && !BrowserSource.sameVideoPage(before, url)
+            // Some sites answer 404 with a page that works. The answer was about the address before.
+            if (!loadFailed && before != null && !BrowserSource.sameAddress(before, url)) error = null
+            if (moved) dropOldSources()
             // A page can add addresses without loading again; the arrows must follow.
             else host.changed(this@BrowserTab)
         }
@@ -376,6 +407,7 @@ internal class BrowserTab(context: Context, val privateTab: Boolean, profile: St
             val id = generation
             val video = part
             val raw = request.url.toString()
+            val page = if (request.isForMainFrame) documents.incrementAndGet() else documents.get()
             if (request.isForMainFrame) asked = raw
             if (BrowserSource.page(raw) == null) {
                 return WebResourceResponse("text/plain", "utf-8", ByteArrayInputStream(byteArrayOf()))
@@ -384,12 +416,15 @@ internal class BrowserTab(context: Context, val privateTab: Boolean, profile: St
                 BrowserSource.detect(raw)?.let { source ->
                     val headers = request.requestHeaders
                     main.post {
-                        add(id, source)
-                        if (id == generation && video != part) uncertain += source.url
-                        if (id == generation && source.url in sources && host.isOpen(this@BrowserTab)) {
-                            val context = PlaylistRequest.observed(source, web.url, headers, privateTab, web.title)
-                            if (context == null) playlists.remove(source.url)
-                            else playlists[source.url] = context
+                        val again = source.url in sources
+                        if (id == generation) {
+                            seen(source, headers)
+                            if (video != part) uncertain += source.url
+                        } else if (page == document && !request.isForMainFrame) fromStart(Early(page, source, headers, again))
+                        // The next page is on its way. Its start clears what was seen before.
+                        if (page > document && !request.isForMainFrame) {
+                            early.removeAll { it.document != page }
+                            if (early.size < 32) early += Early(page, source, headers, again)
                         }
                     }
                 }
@@ -397,7 +432,13 @@ internal class BrowserTab(context: Context, val privateTab: Boolean, profile: St
             return BrowserFixture.answer?.invoke(raw)
         }
 
+        override fun onPageCommitVisible(view: WebView, url: String) {
+            // An older WebView cannot run it before the page.
+            if (desktop && wideView == null) view.evaluateJavascript(WIDE_VIEW, null)
+        }
+
         override fun onPageFinished(view: WebView, url: String) {
+            showWhole()
             upgraded = null
             refusal = null
             // An error answer without a page of its own: Android put its error page there.
@@ -498,14 +539,61 @@ internal class BrowserTab(context: Context, val privateTab: Boolean, profile: St
     }
 
     fun setDesktop(value: Boolean) {
+        ownDesktop = value
+        dress(value)
+        openAgain()
+    }
+
+    /** Takes the place of [lost]: what the user chose for that tab stays. */
+    fun likeDesktop(lost: BrowserTab) {
+        ownDesktop = lost.ownDesktop
+        followDesktopSetting()
+    }
+
+    /**
+     * Applies the setting, unless the user chose something else for this tab. A page already here
+     * stays, with whatever was typed into it; the next one has the new look.
+     */
+    fun followDesktopSetting() {
+        val wanted = ownDesktop ?: host.desktopSites
+        if (wanted == desktop) return
+        dress(wanted)
+        fit = web.url != null
+    }
+
+    /**
+     * Not with loadUrl: Android ignores that for an address with a # part, and it would replace the
+     * result of a sent form. The page of a form stays as it is; the next page has the new look.
+     */
+    private fun openAgain() {
+        if (web.url == null) return
+        fit = true
+        web.reload()
+    }
+
+    /**
+     * Zooms out after [openAgain], because a page that loads again keeps the zoom of its other look.
+     * Android ignores it until the page is drawn and does not say when that is, so it is asked for a
+     * second, and only while the page is on screen. A touch ends it: the user may be zooming in.
+     */
+    fun showWhole(times: Int = 10) {
+        if (fitPage != generation || loading || !host.isOpen(this) || !host.isShown(this)) return
+        if (web.canZoomOut()) web.zoomBy(0.02f)
+        if (times > 1) main.postDelayed({ showWhole(times - 1) }, 100) else fitPage = -1
+    }
+
+    private fun dress(value: Boolean) {
         desktop = value
+        // Many sites do not ask what the browser is; they fit themselves to the width of the screen.
+        wideView?.remove()
+        wideView = if (value && WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT))
+            WebViewCompat.addDocumentStartJavaScript(web, WIDE_VIEW, setOf("*")) else null
         web.settings.apply {
             userAgentString = if (value) mobileUA.replace(Regex("Linux; Android[^)]*"), "X11; Linux x86_64")
                 .replace(" Mobile", "") else mobileUA
             useWideViewPort = value
             loadWithOverviewMode = value
         }
-        web.reload()
     }
 
     /** Sets the speed of the page's video. [done] says whether the player accepted it. */
@@ -520,6 +608,28 @@ internal class BrowserTab(context: Context, val privateTab: Boolean, profile: St
     """) {
         if (it == "true") speed = rate
         done(it == "true")
+    }
+
+    /** The page asked for [source]. */
+    private fun seen(source: BrowserSource, headers: Map<String, String>, title: String? = web.title) {
+        add(generation, source)
+        if (source.url !in sources || !host.isOpen(this)) return
+        val context = PlaylistRequest.observed(source, web.url, headers, privateTab, title)
+        if (context == null) playlists.remove(source.url) else playlists[source.url] = context
+    }
+
+    /** The page before, or a player inside it, may still have asked for it, unless the request names the new page or only its site. */
+    private fun fromStart(e: Early) {
+        // The title may still be that of the page before.
+        seen(e.source, e.headers, null)
+        val from = BrowserSource.page(e.headers.entries.firstOrNull { it.key.equals("Referer", true) }?.value)
+        val own = when {
+            from == null -> false
+            // Only the site is named; the page before must be of another one.
+            from.path.trim('/').isEmpty() && from.rawQuery == null -> from.host != leftHost && from.host == BrowserSource.page(pageUrl)?.host
+            else -> BrowserSource.sameAddress(from.toString(), pageUrl.orEmpty())
+        }
+        if (leftHost != null && !own) uncertain += e.source.url
     }
 
     private fun add(id: Int, source: BrowserSource) {
@@ -595,6 +705,18 @@ internal class BrowserTab(context: Context, val privateTab: Boolean, profile: St
         var nextId = 1
         const val PREVIEW_WIDTH = 160
         const val PREVIEW_HEIGHT = 180
+        /** Replaces the width a page asks for, now and when it asks again. */
+        const val WIDE_VIEW = """
+            (() => {
+              if (window !== top) return;
+              const wide = 'width=1024';
+              const fit = m => { if (/^viewport$/i.test(m.name) && m.content !== wide) m.content = wide; };
+              new MutationObserver(all => all.forEach(r => r.type === 'attributes' ? r.target.nodeName === 'META' && fit(r.target)
+                : r.addedNodes.forEach(n => n.nodeName === 'META' && fit(n))))
+                .observe(document, {childList: true, subtree: true, attributes: true, attributeFilter: ['content']});
+              document.querySelectorAll('meta').forEach(fit);
+            })()
+        """
         val main = android.os.Handler(android.os.Looper.getMainLooper())
     }
 }

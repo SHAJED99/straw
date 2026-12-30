@@ -89,8 +89,13 @@ class FakeApi extends StrawHostApi {
   }
 
   @override
-  Future<List<bool>> filesExist(List<String> contentUris) async =>
-      contentUris.map((_) => true).toList();
+  Future<List<bool>> filesExist(List<String> contentUris) async {
+    await slowFiles?.future;
+    return contentUris.map((_) => true).toList();
+  }
+
+  /// Open while the phone still looks at the saved files.
+  Completer<void>? slowFiles;
   final queued = <EnqueueRequest>[];
   bool closed = false;
   @override
@@ -407,7 +412,7 @@ void main() {
         // The end of each screen was reached.
         expect(
           settings
-              ? find.text('On unmetered networks')
+              ? find.text('Automatically, every 7 days on Wi-Fi')
               : find.text('A saved file with a long name 1').hitTestable(),
           findsOneWidget,
         );
@@ -1043,6 +1048,14 @@ void main() {
       scrollable: find.byType(Scrollable).first,
     );
     expect(find.text('Update engine'), findsOneWidget);
+    // A newer version may have come out since.
+    expect(
+      find.descendant(
+        of: find.byType(EnginePanel),
+        matching: find.text('Check for updates'),
+      ),
+      findsOneWidget,
+    );
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox());
     Get.delete<DownloadController>();
@@ -1228,17 +1241,19 @@ void main() {
     await tester.pumpAndSettle();
   });
 
-  TaskSnapshot item(int id, TaskStatus status, {String? code}) => TaskSnapshot(
-    id: id,
-    sourceUrl: 'https://example.org/$id',
-    normalisedUrl: 'https://example.org/$id',
-    title: 'Video $id',
-    choice: FormatChoice(kind: MediaKind.video),
-    status: status,
-    downloadedBytes: 0,
-    errorCode: code,
-    createdAtMs: id,
-  );
+  TaskSnapshot item(int id, TaskStatus status, {String? code, int? updated}) =>
+      TaskSnapshot(
+        updatedAtMs: updated,
+        id: id,
+        sourceUrl: 'https://example.org/$id',
+        normalisedUrl: 'https://example.org/$id',
+        title: 'Video $id',
+        choice: FormatChoice(kind: MediaKind.video),
+        status: status,
+        downloadedBytes: 0,
+        errorCode: code,
+        createdAtMs: id,
+      );
   Future<DownloadController> downloads(
     WidgetTester tester,
     FakeApi api,
@@ -1286,19 +1301,49 @@ void main() {
     await tester.pumpAndSettle();
   }
 
+  testWidgets('Downloads opens before every saved file was looked at', (
+    tester,
+  ) async {
+    final db = AppDatabase(NativeDatabase.memory());
+    final api = FakeApi();
+    final messenger = tester.binding.defaultBinaryMessenger;
+    const channel = DownloadController.browserChannel;
+    messenger.setMockMethodCallHandler(
+      channel,
+      (call) async => call.method == 'home' ? 'downloads' : null,
+    );
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    await save(db, 1);
+    api.slowFiles = Completer<void>();
+    Get.put(DownloadController(api, db, const Stream<TaskEvent>.empty()));
+    await tester.pumpWidget(const StrawApp());
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('I agree'));
+    await tester.pumpAndSettle();
+    expect(find.text('Downloads'), findsOneWidget);
+    expect(find.text('File 1'), findsOneWidget);
+    api.slowFiles!.complete();
+    await tester.pumpAndSettle();
+    await leave(tester);
+  });
+
   testWidgets('failures fold after three and are cleared together', (
     tester,
   ) async {
     final api = FakeApi()
       ..shown = [
         item(1, TaskStatus.paused),
-        for (var i = 2; i < 7; i++) item(i, TaskStatus.failed, code: 'E05'),
+        // The oldest download failed last, after a Retry.
+        item(2, TaskStatus.failed, code: 'E05', updated: 100),
+        for (var i = 3; i < 7; i++) item(i, TaskStatus.failed, code: 'E05'),
       ];
     await downloads(tester, api, AppDatabase(NativeDatabase.memory()));
     expect(find.text('In progress'), findsOneWidget);
     expect(find.text('Completed'), findsNothing);
     expect(find.text('Resume'), findsOneWidget);
-    expect(find.text('Video 6'), findsOneWidget, reason: 'the newest first');
+    expect(find.text('Video 2'), findsOneWidget, reason: 'it failed last');
+    expect(find.text('Video 6'), findsOneWidget);
+    expect(find.text('Video 4'), findsNothing);
     expect(find.text('Video 3'), findsNothing);
     await tester.tap(find.text('Show all (5)'));
     await tester.pumpAndSettle();
@@ -1353,6 +1398,63 @@ void main() {
     await leave(tester);
   });
 
+  testWidgets(
+    'Settings rows open a list, and Desktop site reaches the browser',
+    (tester) async {
+      tester.view.physicalSize = const Size(393, 2400);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final db = AppDatabase(NativeDatabase.memory());
+      final c = Get.put(
+        DownloadController(
+          FakeApi()..launch = 'downloads',
+          db,
+          const Stream.empty(),
+        ),
+      );
+      final desktop = <bool>[];
+      final messenger = tester.binding.defaultBinaryMessenger;
+      const channel = DownloadController.browserChannel;
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        if (call.method == 'settings') {
+          desktop.add((call.arguments as Map)['desktopSites'] as bool);
+        }
+        return null;
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+      await tester.pumpWidget(const StrawApp());
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('I agree'));
+      await tester.pumpAndSettle();
+      c.inSettings.value = true;
+      await tester.pumpAndSettle();
+
+      // Anywhere on the row, not only at its end.
+      await tester.tap(find.text('Video quality'));
+      await tester.pumpAndSettle();
+      expect(find.byIcon(Icons.check), findsOneWidget);
+      await tester.tap(find.text('Best'));
+      await tester.pumpAndSettle();
+      expect(c.settings.value!.defaultMaxHeight, isNull);
+      expect(find.text('Best'), findsOneWidget);
+
+      // Leaving the list changes nothing.
+      await tester.tap(find.text('Parallel downloads'));
+      await tester.pumpAndSettle();
+      await tester.tapAt(const Offset(200, 20));
+      await tester.pumpAndSettle();
+      expect(c.settings.value!.parallelDownloads, 2);
+
+      expect(desktop, everyElement(isFalse));
+      await tester.tap(find.text('Desktop site'));
+      await tester.pumpAndSettle();
+      expect(c.settings.value!.desktopSites, isTrue);
+      expect(desktop.last, isTrue);
+      await tester.pumpWidget(const SizedBox());
+      Get.delete<DownloadController>();
+      await tester.pumpAndSettle();
+    },
+  );
   testWidgets('a notification and Add link show the top of a long list', (
     tester,
   ) async {

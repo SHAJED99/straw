@@ -81,9 +81,9 @@ internal fun Mask(modifier: Modifier = Modifier, width: Dp = 24.dp, tint: Color 
     }
 }
 
-/** One of the icons in [BrowserGlyph]. Without [description] a screen reader skips it. */
+/** One of the icons in [BrowserGlyph], filled when [solid]. Without [description] a screen reader skips it. */
 @Composable
-internal fun Glyph(name: String, description: String? = null, modifier: Modifier = Modifier, size: Dp = 24.dp, tint: Color = LocalContentColor.current) {
+internal fun Glyph(name: String, description: String? = null, modifier: Modifier = Modifier, size: Dp = 24.dp, tint: Color = LocalContentColor.current, solid: Boolean = false) {
     if (name == "mask") return Mask(if (description == null) modifier else modifier.semantics { contentDescription = description }, size, tint)
     val path = remember(name) { PathParser().parsePathString(BrowserGlyph.data(name)).toPath() }
     val flip = name in directional && LocalLayoutDirection.current == LayoutDirection.Rtl
@@ -91,6 +91,7 @@ internal fun Glyph(name: String, description: String? = null, modifier: Modifier
     Canvas(described.size(size)) {
         scale(if (flip) -1f else 1f, 1f) {
             scale(this.size.width / 24f, androidx.compose.ui.geometry.Offset.Zero) {
+                if (solid) drawPath(path, tint)
                 drawPath(path, tint, style = Stroke(1.8f, cap = StrokeCap.Round, join = StrokeJoin.Round))
             }
         }

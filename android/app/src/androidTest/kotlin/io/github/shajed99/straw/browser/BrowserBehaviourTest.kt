@@ -7,6 +7,7 @@ import android.graphics.Point
 import android.os.SystemClock
 import android.view.View
 import android.view.ViewGroup
+import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -14,6 +15,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.uiautomator.By
 import androidx.test.uiautomator.BySelector
 import androidx.test.uiautomator.Direction
+import androidx.test.uiautomator.StaleObjectException
 import androidx.test.uiautomator.UiDevice
 import androidx.test.uiautomator.UiObject2
 import androidx.test.uiautomator.Until
@@ -93,7 +95,7 @@ abstract class BrowserBehaviour {
         page("/two", "<p>Page two</p>")
         BrowserFixture.answer = { url ->
             requests += url
-            val html = pages[url.substringBefore('?')]
+            val html = pages[url.substringBefore('#').substringBefore('?')]
             if (html != null) WebResourceResponse("text/html", "utf-8", html.byteInputStream())
             else WebResourceResponse("text/plain", "utf-8", 404, "Missing", emptyMap(), "".byteInputStream())
         }
@@ -167,6 +169,11 @@ abstract class BrowserBehaviour {
     internal fun written(words: String): BySelector = By.text(Pattern.compile(words, Pattern.DOTALL))
     internal fun find(by: BySelector): UiObject2 =
         device.wait(Until.findObject(by), 8000) ?: throw AssertionError("Not on the screen: $by")
+    /** The field may be drawn anew between finding it and typing. */
+    internal fun type(field: BySelector, words: String) {
+        repeat(4) { try { find(field).text = words; return } catch (_: StaleObjectException) { SystemClock.sleep(200) } }
+        find(field).text = words
+    }
     internal fun shown(by: BySelector) = device.wait(Until.hasObject(by), 8000) == true
     internal fun gone(by: BySelector) = device.wait(Until.gone(by), 8000) == true
     internal fun tabs(count: Int) = assertTrue("$count tabs", shown(said("$count (private )?tabs?")))
@@ -201,10 +208,11 @@ abstract class BrowserBehaviour {
         find(said(".*Search or enter address.*")).click()
         waitFor("whole address") { device.findObject(By.focused(true).clazz("android.widget.EditText"))?.text == "$site/one" }
         device.pressBack()
-        device.waitForIdle()
+        // The field closes a moment after the keyboard, not for a finger that is this fast.
+        SystemClock.sleep(1000)
         assertEquals("$site/one", url())
         find(said(".*Search or enter address.*")).click()
-        find(By.focused(true).clazz("android.widget.EditText")).text = "site.example.org/two"
+        type(By.focused(true).clazz("android.widget.EditText"), "site.example.org/two")
         device.pressEnter()
         waitFor("typed page") { url() == "$site/two" }
     }
@@ -388,6 +396,17 @@ abstract class BrowserBehaviour {
         waitFor("old media is gone") { sources().isEmpty() }
     }
 
+    /** Episodes of one page: the first one's stream must not be offered for the second. */
+    @Test fun theNextEpisodeOnTheSamePageDropsTheOldStream() {
+        page("/one", video.format("x"))
+        open("/one?part=1")
+        js("fetch('https://media.example.org/a.m3u8').catch(()=>{})")
+        waitFor("the stream") { "https://media.example.org/a.m3u8" in sources() }
+        SystemClock.sleep(2200)
+        js("history.pushState(0,'','/one?part=2')")
+        waitFor("old media is gone") { sources().isEmpty() }
+    }
+
     /** A stream seen around the change may still be the old video's. */
     @Test fun aStreamFromBeforeAChangeIsNotChosenByItself() {
         page("/one", video.format("x").replace("<video", "<video id=v").replace("src='https://media.example.org/x.mp4'", "") +
@@ -410,6 +429,76 @@ abstract class BrowserBehaviour {
         waitFor("the page is asked first") { lookups.size == 2 }
         assertEquals("$site/last", lookups[1]["url"])
         assertTrue(shown(written(".*b\\.m3u8.*")))
+    }
+
+    /** A page may ask for its video before Android has said that the page started. */
+    @Test fun aStreamAskedForAtOnceIsFound() {
+        val stream = "https://media.example.org/early.m3u8"
+        page("/early", "").also { pages["$site/early"] = "<script>fetch('$stream').catch(()=>{})</script>" + pages["$site/early"] }
+        open("/early")
+        repeat(4) {
+            // The app is busy, so it hears of the page only after the request.
+            main { web()!!.loadUrl("$site/early?$it"); SystemClock.sleep(400) }
+            waitFor("load $it") { url() == "$site/early?$it" && loaded() }
+            waitFor("the stream of load $it") { sources() == listOf(stream) }
+        }
+    }
+
+    /** Android's calls in the order that goes wrong: page asked for, stream asked for, page started. */
+    @Test fun anEarlyStreamIsKeptAndChosenOnlyWhenThePageAskedForIt() {
+        val stream = "https://media.example.org/early.m3u8"
+        page("/one", video.format("x").replace("<video", "<video id=v").replace("src='https://media.example.org/x.mp4'", "") +
+            "<script>v.src=URL.createObjectURL(new MediaSource())</script>")
+        answer = { null }
+        open("/one")
+        fun request(url: String, page: Boolean, from: String) = object : WebResourceRequest {
+            override fun getUrl() = android.net.Uri.parse(url)
+            override fun isForMainFrame() = page
+            override fun isRedirect() = false
+            override fun hasGesture() = false
+            override fun getMethod() = "GET"
+            override fun getRequestHeaders() = mapOf("Referer" to from)
+        }
+        for ((from, first) in listOf(
+            "$site/" to stream,
+            // A player inside the page before, and that page itself.
+            "https://player.example.com/" to "$site/one",
+            "$site/preview" to "$site/one",
+            "$site/one?episode=1" to "$site/one",
+            "$site/one" to stream,
+            "https://before.example.net/" to "$site/one",
+        )) {
+            lookups.clear()
+            main {
+                val web = web()!!
+                val client = web.webViewClient
+                client.onPageStarted(web, "https://before.example.net/", null)
+                client.shouldInterceptRequest(web, request("$site/one", true, from))
+                client.shouldInterceptRequest(web, request(stream, false, from))
+            }
+            main { web()!!.let { it.webViewClient.onPageStarted(it, "$site/one", null) } }
+            waitFor("the stream asked for by $from") { sources() == listOf(stream) }
+            scan()
+            waitFor("lookup") { lookups.isNotEmpty() }
+            assertEquals(from, first, lookups[0]["url"])
+            val before = cancelled.get()
+            device.pressBack()
+            waitFor("the sheet is closed") { cancelled.get() > before }
+        }
+    }
+
+    /** The live player of the page before asks for its list until the next page is there. */
+    @Test fun aRunningStreamIsNotTakenAlongToTheNextPage() {
+        val live = "https://media.example.org/live.m3u8"
+        open("/one")
+        js("setInterval(()=>fetch('$live').catch(()=>{}),50)")
+        waitFor("the stream") { sources() == listOf(live) }
+        val answers = BrowserFixture.answer!!
+        BrowserFixture.answer = { if (it == "$site/two") SystemClock.sleep(600); answers(it) }
+        js("location.href='/two'")
+        waitFor("the next page") { url() == "$site/two" && loaded() }
+        SystemClock.sleep(300)
+        assertEquals(emptyList<String>(), sources())
     }
 
     @Test fun anAnswerDuringClosingDoesNotBringTheSheetBack() {
@@ -469,7 +558,7 @@ abstract class BrowserBehaviour {
         open("/one")
         hold(spot("video"))
         if (staysOpen) find(written("File name")).click()
-        find(By.clazz("android.widget.EditText").text("Harbour ferries")).text = "a/b"
+        type(By.clazz("android.widget.EditText").text("Harbour ferries"), "a/b")
         find(confirm).click()
         assertTrue(shown(written("Enter a valid file name\\.")))
         assertTrue(results.isEmpty() && confirmed.isEmpty())
@@ -504,7 +593,7 @@ abstract class BrowserBehaviour {
         val secure = android.view.WindowManager.LayoutParams.FLAG_SECURE
         assertTrue(main { (browser as Dialog).window!!.attributes.flags and secure != 0 })
         find(written("Search or enter address")).click()
-        find(By.focused(true).clazz("android.widget.EditText")).text = "site.example.org/two"
+        type(By.focused(true).clazz("android.widget.EditText"), "site.example.org/two")
         device.pressEnter()
         waitFor("private page") { url() == "$site/two" && loaded() }
         val prefs = activity.getSharedPreferences("browser", 0)
@@ -529,7 +618,147 @@ class NewBrowserTest : BrowserBehaviour() {
         find(written("Scan for videos")).click()
     }
     override fun make(activity: Activity, dark: () -> Boolean, channel: MethodChannel?): Browser =
-        BrowserWindow(activity, dark, { false }, channel)
+        BrowserWindow(activity, dark, { false }, channel, wantsDesktop = { desktopSites })
+    private var desktopSites = false
+    private fun width() = js("innerWidth").toFloat()
+
+    @Test fun desktopSiteGivesThePageAWideScreen() {
+        open("/one")
+        val narrow = width()
+        assertTrue("$narrow", narrow < 700)
+        find(said("Menu.*")).click()
+        find(written("Desktop site")).click()
+        waitFor("the wide page") { loaded() && width() >= 1000 }
+        // The whole width is on the screen, not a corner of the page.
+        fun seen() = js("visualViewport.width").toFloat()
+        waitFor("fits: ${seen()} of ${width()}") { seen() >= 1000 }
+        val agent = js("navigator.userAgent")
+        assertTrue(agent, "X11" in agent && "Mobile" !in agent)
+        // Also the next page of the tab.
+        main { web()!!.loadUrl("$site/two") }
+        waitFor("the next page") { url() == "$site/two" && loaded() && width() >= 1000 && seen() >= 1000 }
+        // A page can ask for another width later.
+        js("document.querySelector('meta[name=viewport]').content='width=device-width'")
+        SystemClock.sleep(500)
+        assertTrue("still wide", width() >= 1000)
+        find(said("Menu.*")).click()
+        find(written("Desktop site")).click()
+        waitFor("the narrow page") { loaded() && width() == narrow && seen() in narrow - 1..narrow + 1 }
+        assertTrue("Mobile" in js("navigator.userAgent"))
+    }
+
+    /** With the page behind another screen the zoom has to wait. */
+    @Test fun desktopSiteFitsAlsoWhenThePageWasLeftMeanwhile() {
+        open("/one")
+        main { browser.current!!.setDesktop(true); (browser as BrowserWindow).leave("settings") }
+        SystemClock.sleep(2500)
+        main { browser.open(null) { results += it } }
+        waitFor("the whole page: ${js("visualViewport.width")}") { loaded() && js("visualViewport.width").toFloat() >= 1000 }
+    }
+
+    /** What the user zooms while a new tab loads stays. */
+    @Test fun desktopSiteLeavesTheZoomOfANewPageAlone() {
+        desktopSites = true
+        val answers = BrowserFixture.answer!!
+        page("/slow", "<p>Slow</p><img src='/late.png'>")
+        BrowserFixture.answer = { if (it.endsWith("late.png")) SystemClock.sleep(2500); answers(it) }
+        main { browser.open("$site/slow") { results += it } }
+        waitFor("the page") { url() == "$site/slow" && js("innerWidth+''") == "\"1024\"" }
+        SystemClock.sleep(500)
+        main { web()!!.zoomBy(3f) }
+        waitFor("zoomed") { js("visualViewport.width").toFloat() < 600 }
+        waitFor("finished") { loaded() }
+        SystemClock.sleep(1500)
+        assertTrue(js("visualViewport.width"), js("visualViewport.width").toFloat() < 600)
+    }
+
+    @Test fun desktopSiteWorksWithASectionOrRouteInTheAddress() {
+        open("/one")
+        val narrow = width()
+        for (part in listOf("part", "/watch/1")) {
+            js("location.hash='$part'")
+            waitFor("the address") { url() == "$site/one#$part" }
+            for (on in listOf(true, false)) {
+                js("window.old=1")
+                main { browser.current!!.setDesktop(on) }
+                waitFor("$part, desktop $on: ${width()}") {
+                    loaded() && js("String(window.old)") == "\"undefined\"" && js("visualViewport.width").toFloat().let { if (on) it >= 1000 else it in narrow - 1..narrow + 1 }
+                }
+                assertEquals("$site/one#$part", url())
+            }
+        }
+    }
+
+    @Test fun suggestionsFollowWhatIsTyped() {
+        open("/one")
+        main { web()!!.loadUrl("$site/two") }
+        waitFor("second page") { url() == "$site/two" && loaded() }
+        find(said(".*Search or enter address.*")).click()
+        val field = By.focused(true).clazz("android.widget.EditText")
+        waitFor("whole address") { device.findObject(field)?.text == "$site/two" }
+        type(field, "harbour")
+        assertTrue(shown(written("Search for .harbour.")))
+        type(field, "site.example.org/on")
+        assertTrue(shown(written("Open this address")))
+        assertTrue("the other search is gone", gone(written("Search for .harbour.")))
+        find(said("Clear")).click()
+        assertTrue("nothing typed", gone(written("Open this address")))
+        type(field, "nowhere-to-be-found")
+        assertTrue(shown(written("Search for .nowhere-to-be-found.")))
+        assertFalse("no page fits", device.hasObject(written("History")))
+    }
+
+    /** Opening the address again would lose what the site answered to the form. */
+    @Test fun desktopSiteKeepsTheAnswerToAForm() {
+        page("/form", "<form id=f method=post action='/one'><input name=q value=1></form>")
+        open("/form")
+        js("f.submit()")
+        waitFor("the answer") { url() == "$site/one" && loaded() }
+        js("window.old=1")
+        main { browser.current!!.setDesktop(true) }
+        SystemClock.sleep(1500)
+        assertEquals("1", js("window.old"))
+        assertEquals("$site/one", url())
+        main { web()!!.loadUrl("$site/two") }
+        waitFor("the next page is wide") { url() == "$site/two" && loaded() && width() >= 1000 }
+    }
+
+    @Test fun desktopSettingIsForAllTabsWithoutAnOwnChoice() {
+        desktopSites = true
+        open("/one")
+        waitFor("a new tab follows") { loaded() && width() >= 1000 }
+        // As when the user goes to Settings and comes back.
+        fun change(on: Boolean) {
+            main { (browser as BrowserWindow).leave("settings") }
+            desktopSites = on
+            main { browser.open(null) { results += it } }
+        }
+        // What was typed into an open page stays; the next page follows.
+        js("window.typed=1")
+        change(false)
+        SystemClock.sleep(1500)
+        assertEquals("1", js("window.typed"))
+        assertEquals("$site/one", url())
+        main { web()!!.loadUrl("$site/two") }
+        waitFor("the next page follows") { url() == "$site/two" && loaded() && width() < 700 }
+        change(true)
+        SystemClock.sleep(500)
+        find(said("Menu.*")).click()
+        find(written("Desktop site")).click()
+        waitFor("the menu changes the open page") { loaded() && width() >= 1000 && js("visualViewport.width").toFloat() >= 1000 }
+        main { browser.current!!.setDesktop(false) }
+        main { web()!!.loadUrl("$site/one") }
+        waitFor("the tab's own choice stays") { url() == "$site/one" && loaded() && width() < 700 }
+        main { (browser as BrowserWindow).openNew("$site/two", false) }
+        waitFor("another tab follows") { url() == "$site/two" && loaded() && width() >= 1000 }
+    }
+
+    @Test fun theMenuHasNoAddLink() {
+        open("/one")
+        find(said("Menu.*")).click()
+        for (row in listOf("Desktop site", "Bookmarks", "History", "Settings")) assertTrue(row, shown(written(row)))
+        assertFalse(device.hasObject(written("Add link")))
+    }
 
     @Test fun homeStandsInTheMiddleAndLeadsToTheTop() {
         open(null)
@@ -684,6 +913,23 @@ class NewBrowserTest : BrowserBehaviour() {
         waitFor("its stream") { sources().isNotEmpty() }
         scan()
         waitFor("lookup") { lookups.isNotEmpty() }
+    }
+
+    /** The same, on a site that names its pages only in the query. */
+    @Test fun anErrorAnswerGoesWithItsQuery() {
+        val answers = BrowserFixture.answer
+        BrowserFixture.answer = { url ->
+            if (url == "$site/app?route=missing") WebResourceResponse("text/html", "utf-8", 404, "Missing", emptyMap(), "<p>App</p>".byteInputStream()) else answers!!(url)
+        }
+        open(null)
+        main { (browser as BrowserWindow).go("$site/app?route=missing") }
+        assertTrue(shown(written("Page unavailable \\(HTTP 404\\)\\.")))
+        waitFor("loaded") { loaded() }
+        js("history.pushState(0,'','#top')")
+        SystemClock.sleep(500)
+        assertTrue("a place in the same page", device.hasObject(written("Page unavailable.*")))
+        js("history.pushState(0,'','/app?route=watch')")
+        assertTrue(gone(written("Page unavailable.*")))
     }
 
     @Test fun scanAgainLooksAtThePageAsItIsNow() {
@@ -1035,6 +1281,8 @@ class NewBrowserTest : BrowserBehaviour() {
 
     @Test fun aCrashAfterClearingHistoryKeepsTheTab() {
         open("/one")
+        main { browser.current!!.setDesktop(true) }
+        waitFor("the wide page") { loaded() && width() >= 1000 }
         main { (browser as BrowserWindow).clearSaved(true) }
         main { web()!!.loadUrl("chrome://crash") }
         assertTrue(device.wait(Until.hasObject(written("Search or enter address")), 25000) == true)
@@ -1042,6 +1290,7 @@ class NewBrowserTest : BrowserBehaviour() {
         assertFalse("not stored again", prefs.getString("session", "[]")!!.contains("one"))
         find(said("Forward")).click()
         waitFor("loaded again") { url() == "$site/one" && loaded() }
+        assertTrue("still the desktop site", width() >= 1000)
     }
 
     @Test fun aBackgroundTabThatClosesKeepsTheOpenSheet() {

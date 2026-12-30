@@ -84,7 +84,7 @@ internal data class BrowserSource(val url: String, val format: String, val label
             return page("https://$rest")?.toString()
         }
 
-        private val identity = setOf("v", "id", "video", "video_id", "vid", "clip", "watch", "p")
+        private val identity = setOf("v", "id", "video", "video_id", "vid", "clip", "watch", "p", "part", "episode", "ep")
         /** Whether two addresses of one tab show the same video page; seek times and tracking don't count. */
         fun sameVideoPage(a: String?, b: String?): Boolean {
             val x = page(a) ?: return a == b
@@ -94,6 +94,12 @@ internal data class BrowserSource(val url: String, val format: String, val label
             fun route(p: WebAddress) = p.url.substringAfter('#', "").takeIf { it.startsWith("/") || it.startsWith("!") }.orEmpty()
                 .let { it.substringBefore('?') to ids(it.substringAfter('?', "")) }
             return x.host.equals(y.host, true) && x.path == y.path && ids(x.rawQuery.orEmpty()) == ids(y.rawQuery.orEmpty()) && route(x) == route(y)
+        }
+
+        /** Whether two addresses differ at most in a place in the page. A route after # is part of the address. */
+        fun sameAddress(a: String, b: String): Boolean {
+            fun whole(url: String) = if (url.substringAfter('#', "").let { it.startsWith("/") || it.startsWith("!") }) url else url.substringBefore('#')
+            return whole(a) == whole(b)
         }
 
         private val otherSchemes = setOf("javascript", "data", "file", "content", "intent", "about", "blob",
@@ -148,7 +154,8 @@ internal data class BrowserSource(val url: String, val format: String, val label
             val hash = uri.url.substringAfter('#', "")
             if (!hash.startsWith("/") && !hash.startsWith("!")) return uri.url.substringBefore('#')
             val route = runCatching { java.net.URLDecoder.decode(hash, "UTF-8") }.getOrDefault(hash)
-            return uri.url.takeIf { !sensitive.containsMatchIn(route.replace('?', '&')) }
+            // Every part of a route may hold a value: #!token=…, #/watch/token=…, #/watch?token=….
+            return uri.url.takeIf { !sensitive.containsMatchIn(route.replace(Regex("[!/?#]"), "&")) }
         }
 
         /** A player from another site inside the page. The engine looks it up like a page. */

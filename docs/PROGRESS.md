@@ -35,15 +35,18 @@ Last updated: 2026-12-30
 - [ ] **Browser redesign** Follow the 8 steps in [BROWSER-DESIGN.md](BROWSER-DESIGN.md). The design is approved.
   - [x] Step 1: 23 behaviour tests, the fixed site list and the numbers before the redesign in [BROWSER-QA.md](BROWSER-QA.md).
   - [x] Step 2: move tabs, storage and the download logic out of the window.
-  - [ ] Codex checks the fixes made after its review of step 2 (its usage limit was reached).
+  - [x] Codex checks the fixes made after its review of step 2, as part of its later reviews.
   - [x] Build steps 3 to 6: new colours, Compose window and bottom bar, Home, address typing, page error, download sheet, full screen, long press, tabs with Undo, menu, find, history, bookmarks. Debug builds use the new browser.
   - [x] Build step 7: Downloads, Completed and Settings have the same flat groups, colours and letters.
   - [x] Fix the 30 findings of our own review of the new browser.
   - [x] Fix the 32 findings of our second review: screens, large text, release build, saving.
-  - [ ] Codex reviews the new browser, the restyled screens and the saving fix.
+  - [x] Codex reviews the new browser, the restyled screens and the saving fix.
   - [x] New bars and one Downloads list, as the owner chose: Home in the middle, **Scan for videos** in the menu instead of an automatic search, a mask on the Tabs button for private tabs, and **+ Add link** on Downloads.
   - [x] Fix what two Codex reviews and two of our own found in the new bars, Downloads and joined streams.
-  - [ ] Third Codex check, of the last fixes (its usage limit was reached).
+  - [x] Codex checks the last fixes, in seven rounds. The two fixes of its last findings (the Desktop site setting keeps open pages, episodes in the address) were checked by a reviewer of our own, because Codex reached its usage limit.
+  - [ ] Two small faults while a page still loads: the menu can show Desktop site as off (`showsDesktop` should look at `pageUrl`), and changing the setting makes Android load the page again (`followDesktopSetting` should wait for `onPageFinished`).
+  - [ ] Codex checks those last two fixes.
+  - [x] Solid Home icon, no Add link in the menu, a working Desktop site with a setting for all tabs, and a clearer Settings screen.
   - [ ] Private tabs of the new browser on the Redmi. The emulator's WebView is too old for them.
   - [x] The fixed site list with the new browser. See [results](BROWSER-QA.md).
   - [x] The start within 2 seconds on the emulator, and the release size. See [results](BROWSER-QA.md).
@@ -206,6 +209,7 @@ Legend: `[x]` done · `[ ]` outstanding · *(Should)* may slip to v1.1
 
 | Date | What changed |
 | --- | --- |
+| 2026-12-30 | On the start page the Home button is a solid green house with nothing around it, as the owner chose from three options. **Add link** left the browser menu; it is on Downloads. Desktop site now really gives the computer layout: before, most sites stayed narrow. It fits the screen, and a new switch in Settings turns it on for all tabs. Settings is easier to read: values under the names, whole rows to tap, Folders and Browser groups, equal update rows, and room for 200% text. Repeated reviews by Codex and by us found more, all fixed with tests: suggestions did not follow what was typed, a stream asked for at the very start of a page was missed or could belong to the page before, a token in an unusual address could reach the downloader, Try again forgot the choice of the whole page, and joined clips lost sound or got a pause when picture and sound are separate files. 83 Flutter, 210 JVM and 178 device tests pass; one needs a newer WebView. SDD 0.25. |
 | 2026-12-30 | New bottom bar and Downloads. The bar is Back, Forward, Home, Tabs, Menu on every screen. Straw no longer searches pages by itself: **Scan for videos** in the menu or a long press on a video does. Active and Completed are one Downloads list with **+ Add link**. Codex checked the design first and then the code twice; all important findings are fixed, except Home left of the address on wide screens, which the owner chose. Also fixed: a missing message for pages that answer 404, text copied in a private tab being offered as a link, and videos that failed to save or lost step with their sound after a short advert. 81 Flutter, 206 JVM and 153 device tests pass; one needs a newer WebView. Dark theme, 200% text and a 320 dp screen looked at on the emulator. SDD 0.24. |
 | 2026-12-30 | Back and Forward in the browser follow one set of rules: the arrows are grey where they lead nowhere, the Back arrow never closes the app, Forward returns to a page left with Back, and Back in a tab opened from a link returns to that link. 72 Flutter, 201 JVM and 135 device tests pass; one needs a newer WebView. Installed on the Pixel 8 Pro (Android 17). SDD 0.23. |
 | 2026-12-30 | Fixed the 32 findings of a second review of our own. Release builds use the new browser. Renumbering a stream goes on after a stop, sound stays with the picture after an advert, text fields are hidden from autofill, and screens fit 200% text on a narrow phone. Downloads no longer shows for a moment at the start. 72 Flutter, 201 JVM and 129 device tests pass; one needs a newer WebView. Not yet reviewed by Codex. SDD 0.22. |

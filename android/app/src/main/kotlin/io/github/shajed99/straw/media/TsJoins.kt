@@ -42,12 +42,13 @@ object TsJoins {
                     renumber(from, numbers, cancelled) { upTo ->
                         // What needs no change is not copied, unless something after it does.
                         to ?: FileOutputStream(copy).also { to = it; copyStart(from, it, upTo, cancelled) }
-                    }.also { if (it) to?.fd?.sync() } && to != null
+                    }.also { if (it && !cancelled()) to?.fd?.sync() } && to != null
                 } finally {
                     to?.close()
                 }
             }
             if (!done) return 0
+            if (cancelled()) throw Remuxer.Cancelled()
             Files.move(copy.toPath(), file.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
             return numbers.closed
         } catch (_: Remuxer.Cancelled) {

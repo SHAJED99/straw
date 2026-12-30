@@ -113,20 +113,12 @@ class Preferences extends GetView<DownloadController> {
       List<T> values,
       String Function(T) label,
       AppSettings Function(T) apply,
-    ) => ListTile(
-      title: Text(title),
-      trailing: DropdownButtonHideUnderline(
-        child: DropdownButton<T>(
-          value: value,
-          items: [
-            for (final item in values)
-              DropdownMenuItem(value: item, child: Text(label(item))),
-          ],
-          onChanged: (v) {
-            if (v != null) c.saveSettings(apply(v));
-          },
-        ),
-      ),
+    ) => ChoiceRow<T>(
+      title,
+      value: value,
+      values: values,
+      label: label,
+      onChosen: (v) => c.saveSettings(apply(v)),
     );
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -138,6 +130,16 @@ class Preferences extends GetView<DownloadController> {
             ThemeChoice.values,
             (v) => v.name.capitalizeFirst!,
             (v) => s.copyWith(theme: v),
+          ),
+        ]),
+        Section('Browser', [
+          SwitchListTile(
+            title: const Text('Desktop site'),
+            subtitle: const Text(
+              'Open pages as on a computer. The browser menu changes one tab.',
+            ),
+            value: s.desktopSites,
+            onChanged: (v) => c.saveSettings(s.copyWith(desktopSites: v)),
           ),
         ]),
         Section('Downloads', [
@@ -173,14 +175,6 @@ class Preferences extends GetView<DownloadController> {
               (v) => v.name.toUpperCase(),
               (v) => s.copyWith(defaultAudioFormat: v),
             ),
-          SwitchListTile(
-            title: const Text('Quick download'),
-            subtitle: const Text(
-              'Skip the picker for pasted single links when possible',
-            ),
-            value: s.quickDownload,
-            onChanged: (v) => c.saveSettings(s.copyWith(quickDownload: v)),
-          ),
           ListTile(
             title: const Text('Preferred subtitles'),
             subtitle: Text(s.subtitleLang ?? 'None'),
@@ -218,8 +212,17 @@ class Preferences extends GetView<DownloadController> {
               }
             },
           ),
+          SwitchListTile(
+            title: const Text('Quick download'),
+            subtitle: const Text(
+              'Start pasted links without asking for a format',
+            ),
+            value: s.quickDownload,
+            onChanged: (v) => c.saveSettings(s.copyWith(quickDownload: v)),
+          ),
           const QueueSettings(),
         ]),
+        const Section('Folders', [FolderSettings()]),
         Section('Privacy', [
           SwitchListTile(
             title: const Text('Detect copied links'),
@@ -230,7 +233,7 @@ class Preferences extends GetView<DownloadController> {
           SwitchListTile(
             title: const Text('Show private tabs in screenshots'),
             subtitle: const Text(
-              'Also in screen recording and mirroring. Other apps that capture the screen can see them too.',
+              'Also in recordings and mirroring. Other apps can capture them too.',
             ),
             value: s.showPrivateTabs,
             onChanged: (v) => c.saveSettings(s.copyWith(showPrivateTabs: v)),
@@ -240,14 +243,14 @@ class Preferences extends GetView<DownloadController> {
           UpdatePanel(c.updates, settings: true),
           SwitchListTile(
             title: const Text('Check for app updates'),
-            subtitle: const Text('Once a day on GitHub'),
+            subtitle: const Text('Automatically, once a day'),
             value: s.appUpdateAutoCheck,
             onChanged: (v) => c.saveSettings(s.copyWith(appUpdateAutoCheck: v)),
           ),
           const EnginePanel(),
           SwitchListTile(
             title: const Text('Check for engine updates'),
-            subtitle: const Text('On unmetered networks'),
+            subtitle: const Text('Automatically, every 7 days on Wi-Fi'),
             value: s.engineAutoCheck,
             onChanged: (v) => c.saveSettings(s.copyWith(engineAutoCheck: v)),
           ),
@@ -255,6 +258,52 @@ class Preferences extends GetView<DownloadController> {
       ],
     );
   });
+}
+
+/// A setting with a few values: the chosen one stands below the name, and a tap opens the list.
+class ChoiceRow<T> extends StatelessWidget {
+  const ChoiceRow(
+    this.title, {
+    super.key,
+    required this.value,
+    required this.values,
+    required this.label,
+    required this.onChosen,
+  });
+  final String title;
+  final T value;
+  final List<T> values;
+  final String Function(T) label;
+  final ValueChanged<T> onChosen;
+
+  @override
+  Widget build(BuildContext context) => ListTile(
+    title: Text(title),
+    subtitle: Text(label(value)),
+    trailing: const Icon(Icons.chevron_right),
+    onTap: () async {
+      // In a record, because a value may itself be null.
+      final chosen = await showModalBottomSheet<(T,)>(
+        context: context,
+        showDragHandle: true,
+        isScrollControlled: true,
+        useSafeArea: true,
+        builder: (sheet) => SingleChildScrollView(
+          padding: const EdgeInsets.fromLTRB(18, 0, 18, 18),
+          child: Section(title, [
+            for (final v in values)
+              ListTile(
+                title: Text(label(v)),
+                selected: v == value,
+                trailing: v == value ? const Icon(Icons.check) : null,
+                onTap: () => Navigator.pop(sheet, (v,)),
+              ),
+          ]),
+        ),
+      );
+      if (chosen != null) onChosen(chosen.$1);
+    },
+  );
 }
 
 Future<void> copyLog(DownloadController c, [TaskSnapshot? task]) => c.guard(
@@ -358,7 +407,6 @@ class AboutSection extends GetView<DownloadController> {
     ListTile(
       title: const Text('Share Straw'),
       subtitle: const Text('Share the Android download page'),
-      leading: const Icon(Icons.share_outlined),
       onTap: () => controller.guard(
         () => Diagnostics.channel.invokeMethod<void>(
           'shareApp',
@@ -370,7 +418,6 @@ class AboutSection extends GetView<DownloadController> {
     ListTile(
       title: const Text('About Straw'),
       subtitle: const Text('GPL-3.0-or-later'),
-      leading: const Icon(Icons.info_outline),
       onTap: () => showAboutDialog(
         context: context,
         applicationName: 'Straw',
@@ -386,14 +433,12 @@ class AboutSection extends GetView<DownloadController> {
     ),
     ListTile(
       title: const Text('Source code'),
-      leading: const Icon(Icons.code),
       onTap: () =>
           launchUrl(Uri.parse(website), mode: LaunchMode.externalApplication),
     ),
     ListTile(
       title: const Text('Report a problem'),
       subtitle: const Text('Review, share or clear recent errors'),
-      leading: const Icon(Icons.bug_report_outlined),
       onTap: () => reportIssue(controller),
     ),
   ]);

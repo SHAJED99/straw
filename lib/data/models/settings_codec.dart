@@ -18,6 +18,7 @@ abstract final class SettingsCodec {
   static const clipboardDetect = 'clipboard.detect';
   static const theme = 'theme';
   static const showPrivateTabs = 'private.capture';
+  static const desktopSites = 'browser.desktop';
   static const engineAutoCheck = 'engine.autoCheck';
   static const appUpdateAutoCheck = 'appUpdate.autoCheck';
   static const noticeAccepted = 'notice.accepted';
@@ -46,6 +47,7 @@ abstract final class SettingsCodec {
       clipboardDetection: _bool(e[clipboardDetect]) ?? d.clipboardDetection,
       theme: _enum(ThemeChoice.values, e[theme]) ?? d.theme,
       showPrivateTabs: _bool(e[showPrivateTabs]) ?? d.showPrivateTabs,
+      desktopSites: _bool(e[desktopSites]) ?? d.desktopSites,
       engineAutoCheck: _bool(e[engineAutoCheck]) ?? d.engineAutoCheck,
       appUpdateAutoCheck: _bool(e[appUpdateAutoCheck]) ?? d.appUpdateAutoCheck,
       acceptedNoticeVersion:
@@ -68,6 +70,7 @@ abstract final class SettingsCodec {
     clipboardDetect: '${s.clipboardDetection}',
     theme: s.theme.name,
     showPrivateTabs: '${s.showPrivateTabs}',
+    desktopSites: '${s.desktopSites}',
     engineAutoCheck: '${s.engineAutoCheck}',
     appUpdateAutoCheck: '${s.appUpdateAutoCheck}',
     noticeAccepted: '${s.acceptedNoticeVersion}',

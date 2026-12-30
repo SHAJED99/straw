@@ -82,10 +82,10 @@ internal class DownloadFlow(
     fun retry() {
         failedUrls.clear()
         clearReason = null
+        followed = 0
         repeat?.let { return it() }
         again = null
         listed = false
-        followed = 0
         begin()
     }
 
@@ -172,8 +172,10 @@ internal class DownloadFlow(
 
     /** From the list of files: look at the whole page instead. */
     fun checkPageInstead() {
-        repeat = null
-        fallback?.let { checkPage(it, others) }
+        val page = fallback ?: return
+        val files = others
+        repeat = { fallback = page; others = files; checkPageInstead() }
+        checkPage(page, files)
     }
 
     private fun videos(data: Map<*, *>, items: List<Video>) {

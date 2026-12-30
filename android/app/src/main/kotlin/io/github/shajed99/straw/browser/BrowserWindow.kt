@@ -58,6 +58,7 @@ internal class BrowserWindow(
     private val folderPicker: ((Result<FolderPick?>) -> Unit) -> Unit = {},
     /** Opens the system file picker for a page. False when it cannot. */
     private val filePicker: (Intent, (Int, Intent?) -> Unit) -> Boolean = { _, _ -> false },
+    private val wantsDesktop: () -> Boolean = { false },
 ) : ComponentDialog(owner, BrowserColors.window(dark())), TabHost, Browser {
 
     /** What the bars show about the current tab. Equal values are not drawn again. */
@@ -611,6 +612,7 @@ internal class BrowserWindow(
     // What the tabs ask for
 
     override val visible get() = isShowing && !away
+    override val desktopSites get() = wantsDesktop()
     override fun isShown(tab: BrowserTab) = current === tab && !tab.home && isShowing
     override fun isCurrent(tab: BrowserTab) = current === tab
     override fun isOpen(tab: BrowserTab) = tab in tabs

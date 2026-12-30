@@ -204,7 +204,7 @@ class InfoNotice extends GetView<DownloadController> {
   );
 }
 
-/// Where and how files are saved; part of the Downloads group in Settings.
+/// When downloads run; part of the Downloads group in Settings.
 class QueueSettings extends GetView<DownloadController> {
   const QueueSettings({super.key});
   @override
@@ -216,24 +216,32 @@ class QueueSettings extends GetView<DownloadController> {
       children: [
         SwitchListTile(
           title: const Text('Wi-Fi only'),
+          subtitle: const Text('Wait for Wi-Fi before downloading'),
           value: s.wifiOnly,
           onChanged: (v) => c.saveSettings(s.copyWith(wifiOnly: v)),
         ),
-        ListTile(
-          title: const Text('Parallel downloads'),
-          trailing: DropdownButtonHideUnderline(
-            child: DropdownButton<int>(
-              value: s.parallelDownloads,
-              items: [
-                for (var i = 1; i <= 5; i++)
-                  DropdownMenuItem(value: i, child: Text('$i')),
-              ],
-              onChanged: (n) {
-                if (n != null) c.saveSettings(s.copyWith(parallelDownloads: n));
-              },
-            ),
-          ),
+        ChoiceRow<int>(
+          'Parallel downloads',
+          value: s.parallelDownloads,
+          values: const [1, 2, 3, 4, 5],
+          label: (n) => n == 1 ? 'One at a time' : '$n at the same time',
+          onChosen: (n) => c.saveSettings(s.copyWith(parallelDownloads: n)),
         ),
+      ],
+    );
+  });
+}
+
+/// Where files are saved.
+class FolderSettings extends GetView<DownloadController> {
+  const FolderSettings({super.key});
+  @override
+  Widget build(BuildContext context) => Obx(() {
+    final c = controller;
+    final s = c.settings.value;
+    if (s == null) return const SizedBox.shrink();
+    return Column(
+      children: [
         for (final video in [true, false])
           ListTile(
             title: Text(video ? 'Video folder' : 'Audio folder'),
@@ -264,36 +272,85 @@ class EnginePanel extends GetView<DownloadController> {
     return Obx(() {
       final engine = c.engine.value;
       final latest = engine?.latestKnown;
-      return Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(
+      return VersionRow(
+        'Download engine',
+        version: 'yt-dlp ${engine?.version ?? '…'}',
+        busy: c.engineBusy.value,
+        news: latest == null
+            ? null
+            : 'Version $latest is available. Updating can fix failed downloads.',
+        onCheck: () => c.updateEngine(install: false),
+        actions: [
+          if (latest != null)
+            FilledButton(
+              onPressed: () => c.updateEngine(install: true),
+              child: const Text('Update engine'),
+            ),
+        ],
+      );
+    });
+  }
+}
+
+/// A part of Straw that can be updated. A tap looks for a newer version; a found one has its own button.
+class VersionRow extends StatelessWidget {
+  const VersionRow(
+    this.name, {
+    super.key,
+    required this.version,
+    required this.busy,
+    this.onCheck,
+    this.news,
+    this.more,
+    this.actions = const [],
+  });
+  final String name, version;
+  final bool busy;
+
+  /// Null where nobody looks for updates by hand.
+  final VoidCallback? onCheck;
+
+  /// What the last check found.
+  final String? news;
+  final Widget? more;
+  final List<Widget> actions;
+
+  @override
+  Widget build(BuildContext context) => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      ListTile(
+        title: Text(name),
+        subtitle: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text(
-              'Download engine',
-              style: Theme.of(context).textTheme.titleMedium,
-            ),
-            Text('yt-dlp ${engine?.version ?? '…'}'),
-            if (latest != null)
+            Text(version),
+            if (news != null) Text(news!),
+            if (!busy && onCheck != null)
               Text(
-                'Version $latest is available. Updating can fix failed downloads.',
-              ),
-            const SizedBox(height: 10),
-            if (c.engineBusy.value)
-              const LinearProgressIndicator()
-            else
-              OutlinedButton.icon(
-                onPressed: () => c.updateEngine(install: latest != null),
-                icon: const Icon(Icons.refresh),
-                label: Text(
-                  latest == null ? 'Check for updates' : 'Update engine',
+                'Check for updates',
+                style: TextStyle(
+                  color: Theme.of(context).colorScheme.secondary,
+                  fontWeight: FontWeight.w600,
                 ),
               ),
           ],
         ),
-      );
-    });
-  }
+        onTap: busy ? null : onCheck,
+      ),
+      ?more,
+      if (busy)
+        const Padding(
+          padding: EdgeInsets.fromLTRB(16, 0, 16, 16),
+          child: LinearProgressIndicator(),
+        )
+      else if (actions.isNotEmpty)
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+          child: Wrap(spacing: 8, children: actions),
+        ),
+    ],
+  );
 }
 
 class _SaveDialog extends StatefulWidget {

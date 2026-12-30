@@ -388,6 +388,7 @@ class DownloadController extends GetxController
       browserChannel.invokeMethod<void>('settings', {
         'theme': (settings.value?.theme ?? ThemeChoice.system).name,
         'showPrivate': settings.value?.showPrivateTabs ?? false,
+        'desktopSites': settings.value?.desktopSites ?? false,
       });
 
   Future<void> openBrowser({
@@ -586,7 +587,8 @@ class DownloadController extends GetxController
         if (!sharing) {
           inSettings.value = raw == 'settings';
           adding.value = false;
-          if (!inSettings.value) await refreshLibrary();
+          // Not awaited: looking at every saved file can take long, and the screen would stay empty.
+          if (!inSettings.value) unawaited(guard(refreshLibrary));
         }
         return;
       }
@@ -1078,7 +1080,8 @@ class DownloadController extends GetxController
     });
     await applySettings(value);
     if (value.theme != before?.theme ||
-        value.showPrivateTabs != before?.showPrivateTabs) {
+        value.showPrivateTabs != before?.showPrivateTabs ||
+        value.desktopSites != before?.desktopSites) {
       await sendBrowserSettings();
     }
   });

@@ -27,6 +27,8 @@ void main() {
       subtitleLang: 'bn',
       clipboardDetection: true,
       theme: ThemeChoice.dark,
+      showPrivateTabs: true,
+      desktopSites: true,
       engineAutoCheck: false,
       appUpdateAutoCheck: false,
       acceptedNoticeVersion: 3,

@@ -238,6 +238,180 @@ class ProcessorTest {
         assertEquals("$found", found.getValue("video"), found.getValue("audio"), 0.15)
     }
 
+    /** The first [sounds] blocks of sound of the clip, without its picture. */
+    private fun intro(clip: ByteArray, sounds: Int) = only(clip, 1, 1..sounds)
+
+    /** One track of the clip (0 picture, 1 sound), or only [which] of its pictures or blocks. */
+    private fun only(clip: ByteArray, track: Int, which: IntRange = 1..Int.MAX_VALUE): ByteArray {
+        var blocks = 0
+        return clip.toList().chunked(188).map { it.toByteArray() }.filter {
+            val stream = it[2].toInt().takeIf { _ -> it[1].toInt() and 0x1f == 1 }
+            if (stream == track && it[1].toInt() and 0x40 != 0) blocks++
+            stream == null || stream == track && blocks in which
+        }.fold(java.io.ByteArrayOutputStream()) { out, p -> out.apply { write(p) } }.toByteArray()
+    }
+
+    /** Only the sound is saved: there is no picture to stay with, so nothing may be missing. */
+    @Test fun soundAloneKeepsAShortIntro() = runBlocking<Unit> {
+        val whole = fixture("test-hls-packed.ts", "one.ts")
+        val clip = whole.readBytes()
+        val sound = blocks(whole)
+        for (blocks in 1..3) {
+            val src = File(dir, "s.ts").apply { writeBytes(intro(clip, blocks) + clip) }
+            File(dir, "out.m4a").delete()
+            val out = processor.process(plan(Processing.Rewrap, "m4a"), parts(PartRole.SINGLE to src), dir)
+            val expected = (sound.take(blocks) + sound).flatten()
+            val kept = frames(out)
+            assertTrue("$blocks blocks: ${kept.size} of ${expected.size}", kept == expected)
+        }
+    }
+
+    /** Sound from another file does not start again where the picture does, so the picture may not wait for it. */
+    @Test fun joinedPictureFollowsSoundThatRunsOn() = runBlocking<Unit> {
+        val clip = fixture("test-hls-packed.ts", "one.ts").readBytes()
+        for (clips in 2..3) {
+            val video = File(dir, "v.ts").apply { writeBytes((1..clips).fold(ByteArray(0)) { all, _ -> all + clip }) }
+            val wav = wav(File(dir, "a.wav"), seconds = clips * 2)
+            File(dir, "out.m4a").delete()
+            File(dir, "out.mp4").delete()
+            val sound = File(dir, "a.m4a")
+            processor.process(plan(Processing.ConvertAudio(AudioTarget.AAC_128), "m4a"), parts(PartRole.AUDIO to wav), dir).renameTo(sound)
+            val out = processor.process(plan(Processing.Merge(Container.MP4, false), "mp4").copy(kind = MediaKind.VIDEO),
+                parts(PartRole.VIDEO to video, PartRole.AUDIO to sound), dir)
+            val times = times(out, "video/")
+            // 15 pictures a second, all at their place; Android keeps the last one of the file to itself.
+            assertEquals("$clips clips", clips * 2 - 2 / 15.0, times.last() / 1e6, 0.01)
+            assertTrue("no pause: $times", times.zipWithNext { a, b -> b - a }.all { it in 60_000..75_000 })
+        }
+    }
+
+    /** The other way round: sound that starts again beside a picture that runs on. */
+    @Test fun joinedSoundFollowsPictureThatRunsOn() = runBlocking<Unit> {
+        val whole = fixture("test-hls-packed.ts", "one.ts")
+        val clip = whole.readBytes()
+        val sound = blocks(whole)
+        val joined = File(dir, "s.ts").apply { writeBytes(clip + clip) }
+        val picture = processor.process(plan(Processing.Rewrap, "mp4").copy(kind = MediaKind.VIDEO), parts(PartRole.SINGLE to joined), dir).readBytes()
+        for (count in listOf(1, 2, 3, sound.size)) {
+            // The parts are deleted when the output is complete.
+            val film = File(dir, "film.mp4").apply { writeBytes(picture) }
+            val audio = File(dir, "a.ts").apply { writeBytes(only(clip, 1, 1..count) + only(clip, 1)) }
+            File(dir, "out.mp4").delete()
+            val out = processor.process(plan(Processing.Merge(Container.MP4, false), "mp4").copy(kind = MediaKind.VIDEO),
+                parts(PartRole.VIDEO to film, PartRole.AUDIO to audio), dir)
+            val expected = (sound.take(count) + sound).flatten()
+            val kept = frames(out)
+            assertTrue("$count blocks: ${kept.size} of ${expected.size}", kept == expected)
+            val steps = times(out, "audio/").zipWithNext { a, b -> b - a }
+            assertTrue("$count blocks, no pause: $steps", steps.all { it in 21_000..22_000 })
+        }
+    }
+
+    private suspend fun merged(picture: ByteArray, sound: ByteArray): File {
+        val video = File(dir, "v.ts").apply { writeBytes(picture) }
+        val audio = File(dir, "a.ts").apply { writeBytes(sound) }
+        File(dir, "out.mp4").delete()
+        return processor.process(plan(Processing.Merge(Container.MP4, false), "mp4").copy(kind = MediaKind.VIDEO),
+            parts(PartRole.VIDEO to video, PartRole.AUDIO to audio), dir)
+    }
+
+    /** The clock of the second clip begins a second before that of the first; Android gives its start the time 0. */
+    @Test fun separateSoundStaysWithThePictureWhenTheClockBeginsEarlier() = runBlocking<Unit> {
+        val clip = fixture("test-hls-packed.ts", "one.ts").readBytes()
+        val out = merged(only(clip, 0) + earlier(only(clip, 0), 0, 1000), only(clip, 1) + earlier(only(clip, 1), 1, 1000))
+        val picture = times(out, "video/").last() / 1e6
+        assertEquals(3.0, picture, 0.2)
+        assertEquals(picture, times(out, "audio/").last() / 1e6, 0.15)
+    }
+
+    /** Three clips of sound beside two of picture: only the joins at the same place belong together. */
+    @Test fun joinsOfSeparateFilesAreMatchedByTheirPlace() = runBlocking<Unit> {
+        val whole = fixture("test-hls-packed.ts", "one.ts")
+        val clip = whole.readBytes()
+        val sound = blocks(whole)
+        val out = merged(only(clip, 0, 1..27) + only(clip, 0), only(clip, 1, 1..1) + only(clip, 1, 1..4) + only(clip, 1))
+        assertTrue(frames(out) == (sound.take(1) + sound.take(4) + sound).flatten())
+        val steps = times(out, "audio/").zipWithNext { a, b -> b - a }
+        assertTrue("$steps", steps.all { it in 21_000..22_000 })
+        val pictures = times(out, "video/").zipWithNext { a, b -> b - a }
+        assertTrue("$pictures", pictures.all { it in 60_000..90_000 })
+    }
+
+    /** A short intro whose clock begins earlier than that of the video: it does not go back to its beginning. */
+    @Test fun aShortIntroWithAnotherClockIsNoticed() = runBlocking<Unit> {
+        val intro = fixture("test-hls.ts", "intro.ts")
+        val whole = fixture("test-hls-packed.ts", "one.ts")
+        val expected = frames(intro) + frames(whole)
+        val (a, b) = intro.readBytes() to whole.readBytes()
+        val out = merged(only(a, 0) + only(b, 0), only(a, 1) + only(b, 1))
+        val kept = frames(out)
+        assertTrue("${kept.size} of ${expected.size}", kept == expected)
+        val steps = times(out, "video/").zipWithNext { x, y -> y - x }
+        assertTrue("$steps", steps.all { it in 30_000..150_000 })
+        assertEquals(times(out, "video/").last() / 1e6, times(out, "audio/").last() / 1e6, 0.15)
+    }
+
+    /** Pieces that overlap are no new clip: what is there twice is left out and the rest keeps its time. */
+    @Test fun overlappingPiecesOfSoundAreNotPlayedTwice() = runBlocking<Unit> {
+        val whole = fixture("test-hls-packed.ts", "one.ts")
+        val clip = whole.readBytes()
+        val sound = blocks(whole)
+        val out = merged(only(clip, 0), only(clip, 1, 1..5) + only(clip, 1, 3..5) + only(clip, 1, 6..99))
+        // A frame or two may be there twice where the pieces meet; nobody hears that.
+        fun check(what: String, kept: List<List<Byte>>) =
+            assertTrue("$what: ${kept.size}", kept.size in 95..97 && kept.distinct() == sound.flatten().distinct())
+        check("beside a picture", frames(out))
+        assertEquals(94 * 1024 / 48000.0, times(out, "audio/").last() / 1e6, 0.05)
+        val alone = File(dir, "s.ts").apply { writeBytes(only(clip, 1, 1..5) + only(clip, 1, 5..99)) }
+        check("alone", frames(processor.process(plan(Processing.Rewrap, "m4a"), parts(PartRole.SINGLE to alone), dir)))
+    }
+
+    /** A picture without sound in its own file has nothing that could confirm a new clip. */
+    @Test fun pictureAloneRunsOnAfterAShortIntro() = runBlocking<Unit> {
+        val clip = fixture("test-hls-packed.ts", "one.ts").readBytes()
+        val sound = File(dir, "a.m4a")
+        processor.process(plan(Processing.ConvertAudio(AudioTarget.AAC_128), "m4a"),
+            parts(PartRole.AUDIO to wav(File(dir, "a.wav"), seconds = 3)), dir).renameTo(sound)
+        for (separate in listOf(false, true)) {
+            val video = File(dir, "v.ts").apply { writeBytes(only(clip, 0, 1..6) + only(clip, 0)) }
+            File(dir, "out.mp4").delete()
+            val out = if (separate) processor.process(plan(Processing.Merge(Container.MP4, false), "mp4").copy(kind = MediaKind.VIDEO),
+                parts(PartRole.VIDEO to video, PartRole.AUDIO to sound), dir)
+            else processor.process(plan(Processing.Rewrap, "mp4").copy(kind = MediaKind.VIDEO), parts(PartRole.SINGLE to video), dir)
+            val steps = times(out, "video/").zipWithNext { a, b -> b - a }
+            assertTrue("sound $separate: $steps", steps.size >= 33 && steps.all { it in 60_000..75_000 })
+        }
+    }
+
+    private fun frames(file: File) = blocks(file).flatten()
+    /** The bytes of every frame of sound in every sample, without the header it has in a stream. */
+    private fun blocks(file: File): List<List<List<Byte>>> = MediaExtractor().run {
+        try {
+            setDataSource(file.absolutePath)
+            selectTrack((0 until trackCount).first { getTrackFormat(it).getString(MediaFormat.KEY_MIME)!!.startsWith("audio/") })
+            val buffer = ByteBuffer.allocateDirect(1 shl 20)
+            val found = mutableListOf<List<List<Byte>>>()
+            while (true) {
+                val n = readSampleData(buffer, 0)
+                if (n < 0) break
+                val split = io.github.shajed99.straw.media.AdtsFrame.split(buffer, n)
+                fun bytes(at: Int, size: Int) = ByteArray(size).also { buffer.position(at); buffer.get(it); buffer.clear() }.toList()
+                found += listOf(if (split.isEmpty()) listOf(bytes(0, n)) else split.map { bytes(it.offset, it.size) })
+                advance()
+            }
+            found
+        } finally { release() }
+    }
+    private fun times(file: File, kind: String): List<Long> = MediaExtractor().run {
+        try {
+            setDataSource(file.absolutePath)
+            selectTrack((0 until trackCount).first { getTrackFormat(it).getString(MediaFormat.KEY_MIME)!!.startsWith(kind) })
+            val found = mutableListOf<Long>()
+            while (sampleTime >= 0) { found += sampleTime; advance() }
+            found.sorted()
+        } finally { release() }
+    }
+
     /** Saves [src] as MP4. The length of its picture and its sound in seconds. */
     private suspend fun lengths(src: File): Map<String, Double> {
         val out = processor.process(plan(Processing.Rewrap, "mp4").copy(kind = MediaKind.VIDEO), parts(PartRole.SINGLE to src), dir)
@@ -249,34 +423,46 @@ class ProcessorTest {
         }
     }
 
+    /** The clip with the times of one track moved back. */
+    private fun earlier(clip: ByteArray, track: Int, ms: Int): ByteArray {
+        val out = clip.copyOf()
+        for (p in out.indices step 188) {
+            if (out[p + 1].toInt() and 0x1f != 1 || out[p + 2].toInt() != track || out[p + 1].toInt() and 0x40 == 0) continue
+            // The 33 bits of the time in the block's header.
+            val at = p + 4 + (if (out[p + 3].toInt() and 0x20 != 0) 1 + (out[p + 4].toInt() and 0xff) else 0) + 9
+            fun b(i: Int) = out[at + i].toLong() and 0xff
+            val time = ((b(0) shr 1 and 7) shl 30 or (b(1) shl 22) or ((b(2) shr 1) shl 15) or (b(3) shl 7) or (b(4) shr 1)) - ms * 90L
+            out[at] = (b(0) and 0xf1 or (time shr 30 shl 1)).toByte()
+            out[at + 1] = (time shr 22).toByte()
+            out[at + 2] = (time shr 15 shl 1 or 1).toByte()
+            out[at + 3] = (time shr 7).toByte()
+            out[at + 4] = (time shl 1 or 1).toByte()
+        }
+        return out
+    }
+
     /**
      * Often the sound begins before the first picture, and Android gives all of it the time 0. Those
      * steps back are no new clip, and a real one after them still counts.
      */
     @Test fun soundFromBeforeTheFirstPictureIsNoNewClip() = runBlocking<Unit> {
         val clip = fixture("test-hls-packed.ts", "one.ts").readBytes()
-        val packets = clip.toList().chunked(188).map { it.toByteArray() }
         fun stream(p: ByteArray) = p[2].toInt().takeIf { p[1].toInt() and 0x1f == 1 }
-        val early = packets.map { p ->
-            if (stream(p) != 1 || p[1].toInt() and 0x40 == 0) return@map p
-            // Half a second earlier: the 33 bits of the time in the block's header.
-            val at = 4 + (if (p[3].toInt() and 0x20 != 0) 1 + (p[4].toInt() and 0xff) else 0) + 9
-            fun b(i: Int) = p[at + i].toLong() and 0xff
-            val time = ((b(0) shr 1 and 7) shl 30 or (b(1) shl 22) or ((b(2) shr 1) shl 15) or (b(3) shl 7) or (b(4) shr 1)) - 45_000
-            p.copyOf().also {
-                it[at] = (b(0) and 0xf1 or (time shr 30 shl 1)).toByte()
-                it[at + 1] = (time shr 22).toByte()
-                it[at + 2] = (time shr 15 shl 1 or 1).toByte()
-                it[at + 3] = (time shr 7).toByte()
-                it[at + 4] = (time shl 1 or 1).toByte()
-            }
-        }
+        val early = earlier(clip, 1, 500).toList().chunked(188).map { it.toByteArray() }
         // The picture comes first in the file, so its time becomes 0.
         val (sound, rest) = early.withIndex().partition { (i, p) -> stream(p) == 1 && i < early.size / 4 }
         val cut = early.size / 4 - sound.size
         val lead = (rest.take(cut) + sound + rest.drop(cut)).fold(java.io.ByteArrayOutputStream()) { out, p -> out.apply { write(p.value) } }.toByteArray()
         val one = lengths(File(dir, "s.ts").apply { writeBytes(lead) })
         assertTrue("$one", one.getValue("video") in 1.8..2.2 && one.getValue("audio") in 1.2..1.8)
+        // Half a second, 23.4 frames, is from before the picture. All the rest is there and at its own time.
+        val kept = frames(File(dir, "out.mp4"))
+        val all = frames(File(dir, "one.ts").apply { writeBytes(clip) })
+        assertTrue("${kept.size} of ${all.size}", kept.size in 71..72 && kept == all.takeLast(kept.size))
+        val times = times(File(dir, "out.mp4"), "audio/")
+        assertTrue("begins at ${times.first()}", times.first() < 30_000)
+        // The first one begins a little before the picture and is shorter.
+        assertTrue("$times", times.zipWithNext { a, b -> b - a }.drop(1).all { it in 15_000..30_000 })
         dir.listFiles()!!.forEach { it.delete() }
         val two = lengths(File(dir, "s.ts").apply { writeBytes(lead + clip) })
         assertTrue("$two", two.getValue("video") in 3.8..4.4)

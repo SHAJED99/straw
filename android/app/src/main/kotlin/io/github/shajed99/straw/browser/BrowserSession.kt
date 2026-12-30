@@ -116,7 +116,10 @@ internal class BrowserSession(
     fun resume() {
         val tab = current?.takeIf { !it.home && host.visible } ?: return
         tab.web.onResume()
+        // Settings may have been open in the meantime.
+        tab.followDesktopSetting()
         tab.loadDeferred()
+        tab.showWhole()
     }
 
     fun goHome(tab: BrowserTab) {
@@ -246,6 +249,7 @@ internal class BrowserSession(
         // As it was: Clear history may have removed it.
         it.sessionUrl = sessionUrl
         it.deferredPage = url
+        it.likeDesktop(this)
         it.home = home
         it.returnFromHome = returnFromHome
         it.pageAhead = pageAhead

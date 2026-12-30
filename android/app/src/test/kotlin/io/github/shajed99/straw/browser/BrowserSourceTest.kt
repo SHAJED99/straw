@@ -98,8 +98,14 @@ class BrowserSourceTest {
         for (hash in listOf("#/watch/2", "#!/watch/2", "#/watch/1?v=2", "")) assertFalse(hash, BrowserSource.sameVideoPage("$app#/watch/1", app + hash))
         assertTrue(BrowserSource.sameVideoPage("$app#/watch/1", "$app#/watch/1?t=20"))
         assertTrue(BrowserSource.sameVideoPage(base, "$base&t=90#c"))
-        for (other in listOf("https://e.org/watch?v=2", "https://e.org/clip/9?v=1", "https://f.org/watch?v=1"))
+        for (other in listOf("https://e.org/watch?v=2", "https://e.org/watch?v=1&part=2", "https://e.org/watch?v=1&episode=2", "https://e.org/clip/9?v=1", "https://f.org/watch?v=1"))
             assertFalse(other, BrowserSource.sameVideoPage(base, other))
+    }
+
+    @Test fun aRouteBelongsToTheAddressButAPlaceInThePageDoesNot() {
+        val app = "https://site.example.org/app"
+        for ((a, b) in listOf("" to "#top", "#a" to "#b", "#/watch?route=a" to "#/watch?route=a")) assertTrue("$a $b", BrowserSource.sameAddress(app + a, app + b))
+        for ((a, b) in listOf("" to "?q=1", "#/watch?route=a" to "#/watch?route=b", "#!a" to "#!b", "#/a" to "")) assertFalse("$a $b", BrowserSource.sameAddress(app + a, app + b))
     }
 
     @Test fun mediaTypesAreMatchedByPathOnly() {
@@ -121,7 +127,8 @@ class BrowserSourceTest {
         assertEquals("https://e.org/#/watch/1", BrowserSource.lookupPage("https://e.org/#/watch/1"))
         assertEquals("https://www.youtube.com/watch?v=jNQXAC9IVRw", BrowserSource.lookupPage("https://m.youtube.com/watch?v=jNQXAC9IVRw&t=3"))
         for (bad in listOf(null, "about:blank", "http://e.org/a", "https://192.168.0.1/", "https://e.org/a?token=1",
-            "https://e.org/app#/watch/1?token=abc", "https://e.org/#!/watch?v=1&%74oken=abc"))
+            "https://e.org/app#/watch/1?token=abc", "https://e.org/#!/watch?v=1&%74oken=abc",
+            "https://e.org/app#!access_token=abc&video=1", "https://e.org/app#/watch/token=abc"))
             assertNull(BrowserSource.lookupPage(bad))
     }
 

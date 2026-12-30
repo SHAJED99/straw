@@ -80,6 +80,20 @@ class TsJoinsTest {
         }
     }
 
+    @Test fun aStopAtTheLastMomentChangesNothing() {
+        // Only the padding at the end is new, so nothing else asks after the copy is complete.
+        val bytes = (0 until 6).fold(byteArrayOf()) { all, i ->
+            all + packet(0, i, true) + packet(256, i, true).also { byteArrayOf(0, 0, 1, 0xe0.toByte()).copyInto(it, 4) }
+        }
+        val file = folder.newFile().apply { writeBytes(bytes) }
+        val copy = java.io.File(file.parentFile, "joins-${file.name}.tmp")
+        var stopped = false
+        TsJoins.close(file) { (copy.length() == bytes.size + 188L).also { stopped = stopped || it } }
+        assertTrue("asked when the copy was complete", stopped)
+        assertArrayEquals(bytes, file.readBytes())
+        assertFalse(copy.exists())
+    }
+
     @Test fun aLeftoverOfAKilledRunIsNotUsed() {
         val file = folder.newFile().apply { writeBytes(piece() + piece()) }
         val leftover = java.io.File(file.parentFile, "joins-${file.name}.tmp").apply { writeText("half") }

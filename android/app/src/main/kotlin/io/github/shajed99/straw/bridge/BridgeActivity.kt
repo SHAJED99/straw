@@ -27,6 +27,7 @@ abstract class BridgeActivity : FlutterActivity() {
     private var theme = "system"
     private var themeSent = false
     private var showPrivate = false
+    private var desktopSites = false
     /** Android keeps this per app, so the next start opens in the right colours. */
     private fun rememberTheme(next: String) {
         theme = next
@@ -62,7 +63,7 @@ abstract class BridgeActivity : FlutterActivity() {
     private fun createBrowser(channel: MethodChannel?): Browser {
         val folder = { callback: (Result<FolderPick?>) -> Unit -> requireNotNull(api).pickFolder(callback) }
         return if (oldBrowser) StrawBrowser(this, ::dark, { showPrivate }, channel, folder)
-            else BrowserWindow(this, ::dark, { showPrivate }, channel, folder, ::pickFiles)
+            else BrowserWindow(this, ::dark, { showPrivate }, channel, folder, ::pickFiles, { desktopSites })
     }
     private var diagnostics: io.flutter.plugin.common.MethodChannel? = null
     private var api: StrawApiImpl? = null
@@ -118,6 +119,7 @@ abstract class BridgeActivity : FlutterActivity() {
                     }
                     call.method == "settings" -> {
                         showPrivate = call.argument<Boolean>("showPrivate") == true
+                        desktopSites = call.argument<Boolean>("desktopSites") == true
                         viewer?.protect()
                         val next = call.argument<String>("theme") ?: "system"
                         if (next != theme || !themeSent) rememberTheme(next)

@@ -9,6 +9,7 @@ import 'core/semver.dart';
 import 'data/db/app_database.dart';
 import 'data/models/update_models.dart';
 import 'data/native/straw_api.g.dart';
+import 'download_views.dart' show VersionRow;
 
 const repo = 'SHAJED99/straw';
 const website = 'https://github.com/$repo';
@@ -332,48 +333,30 @@ class UpdatePanel extends StatelessWidget {
     final u = updates;
     final offer = u.offer.value;
     if (offer == null && !settings) return const SizedBox.shrink();
-    final content = Padding(
-      padding: const EdgeInsets.all(16),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(
-            offer == null
-                ? 'Straw ${u.installed.value}'
-                : 'Straw ${offer.version} available',
-            style: Theme.of(context).textTheme.titleMedium,
-          ),
-          if (offer != null && offer.releaseNotes.isNotEmpty)
-            ExpansionTile(
+    final row = VersionRow(
+      offer == null ? 'Straw' : 'Straw ${offer.version} available',
+      version: 'Version ${u.installed.value}',
+      busy: u.busy.value,
+      news: u.message.isEmpty ? null : u.message.value,
+      onCheck: settings ? () => u.check(manual: true) : null,
+      more: offer == null || offer.releaseNotes.isEmpty
+          ? null
+          : ExpansionTile(
               title: const Text("What's new"),
+              childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
               children: [Text(offer.releaseNotes)],
             ),
-          if (u.message.isNotEmpty) Text(u.message.value),
-          if (u.busy.value)
-            const LinearProgressIndicator()
-          else
-            Wrap(
-              children: [
-                if (offer != null) ...[
-                  FilledButton(
-                    onPressed: () => u.install(context),
-                    child: Text(
-                      offer.apkUrl == null ? 'Open release page' : 'Update',
-                    ),
-                  ),
-                  TextButton(onPressed: u.later, child: const Text('Later')),
-                ],
-                if (settings)
-                  TextButton(
-                    onPressed: () => u.check(manual: true),
-                    child: const Text('Check now'),
-                  ),
-              ],
-            ),
+      actions: [
+        if (offer != null) ...[
+          FilledButton(
+            onPressed: () => u.install(context),
+            child: Text(offer.apkUrl == null ? 'Open release page' : 'Update'),
+          ),
+          TextButton(onPressed: u.later, child: const Text('Later')),
         ],
-      ),
+      ],
     );
     // In Settings it is part of a group.
-    return settings ? content : Card(child: content);
+    return settings ? row : Card(child: row);
   });
 }
