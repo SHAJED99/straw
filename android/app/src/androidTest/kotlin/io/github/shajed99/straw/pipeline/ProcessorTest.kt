@@ -196,6 +196,19 @@ class ProcessorTest {
         one.getValue(audio).zipWithNext { a, b -> assertTrue("$a to $b", b - a in 1..30_000) }
     }
 
+    /** Streamed AAC comes in blocks of many frames; the conversion must decode all of them. */
+    @Test fun convertsJoinedPiecesWithoutLosingSound() = runBlocking<Unit> {
+        val clip = fixture("test-hls-packed.ts", "one.ts").readBytes()
+        for ((target, name, mime) in listOf(
+            Triple(AudioTarget.MP3_192, "mp3", "audio/mpeg"),
+            Triple(AudioTarget.AAC_128, "m4a", MediaFormat.MIMETYPE_AUDIO_AAC),
+        )) {
+            val src = File(dir, "s.mp4").apply { writeBytes(clip + clip + clip) }
+            val out = processor.process(plan(Processing.ConvertAudio(target), name), parts(PartRole.SINGLE to src), dir)
+            assertDuration(out, mime, 3 * 95 * 1024 / 48000.0)
+        }
+    }
+
     /** An advert whose sound runs a second longer than its picture must not delay the sound of the video. */
     @Test fun soundStaysWithThePictureAfterALongAdvert() = runBlocking<Unit> {
         val clip = fixture("test-hls-packed.ts", "one.ts").readBytes()
