@@ -273,6 +273,10 @@ class FormatPicker extends GetView<DownloadController> {
     final c = controller;
     return Obx(() {
       final busy = c.busy.value;
+      Widget heading(String text) => Padding(
+        padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+        child: Text(text, style: Theme.of(context).textTheme.titleSmall),
+      );
       Widget option(String label, FormatChoice choice) => ListTile(
         leading: Icon(
           choice.kind == MediaKind.video
@@ -301,7 +305,9 @@ class FormatPicker extends GetView<DownloadController> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            if (media.kind == InfoKind.single &&
+            // A picture request would leave the private tab.
+            if (!c.fromPrivate &&
+                media.kind == InfoKind.single &&
                 media.thumbnailUrl?.startsWith('https://') == true)
               ClipRRect(
                 borderRadius: const BorderRadius.vertical(
@@ -322,7 +328,9 @@ class FormatPicker extends GetView<DownloadController> {
               ),
               subtitle: Text(
                 [
-                  media.kind == InfoKind.multi
+                  media.kind == InfoKind.multi && c.fromBrowser
+                      ? 'Choose a video'
+                      : media.kind == InfoKind.multi
                       ? 'Select videos and choose a quality'
                       : media.uploader ?? 'Choose a format to download',
                   if (media.durationSec case final int seconds)
@@ -335,8 +343,17 @@ class FormatPicker extends GetView<DownloadController> {
                 icon: const Icon(Icons.close),
               ),
             ),
+            if (c.fromPrivate)
+              const Padding(
+                padding: EdgeInsets.fromLTRB(16, 0, 16, 12),
+                child: Text(
+                  'Saved files remain in Downloads, Library and the destination folder.',
+                ),
+              ),
             const Divider(),
-            if (media.kind == InfoKind.multi) ...[
+            if (media.kind == InfoKind.multi && c.fromBrowser) ...[
+              const _PageVideos(),
+            ] else if (media.kind == InfoKind.multi) ...[
               const _PlaylistPicker(),
             ] else ...[
               if (media.subtitles.isNotEmpty)
@@ -357,6 +374,12 @@ class FormatPicker extends GetView<DownloadController> {
                       ),
                   ],
                 ),
+              if (media.videoUnavailable ?? false)
+                const Padding(
+                  padding: EdgeInsets.fromLTRB(16, 8, 16, 0),
+                  child: Text(onlySoundNotice),
+                ),
+              if (media.videoOptions.isNotEmpty) heading('Video'),
               for (final v in media.videoOptions)
                 option(
                   videoLabel(v),
@@ -365,6 +388,7 @@ class FormatPicker extends GetView<DownloadController> {
                     maxHeight: v.height > 0 ? v.height : null,
                   ),
                 ),
+              if (media.audioOptions.isNotEmpty) heading('Audio only'),
               for (final a in media.audioOptions)
                 option(
                   '${a.format.name.toUpperCase()}${size(a.estimatedBytes)}',
@@ -376,6 +400,54 @@ class FormatPicker extends GetView<DownloadController> {
       );
     });
   }
+}
+
+/// The videos of a page opened in the browser: one at a time, each with its own check.
+class _PageVideos extends GetView<DownloadController> {
+  const _PageVideos();
+
+  @override
+  Widget build(BuildContext context) => Obx(() {
+    final c = controller;
+    final busy = c.busy.value;
+    final entries = c.entries.toList();
+    final more = c.more.value;
+    return ConstrainedBox(
+      constraints: BoxConstraints(
+        maxHeight: MediaQuery.sizeOf(context).height * .4,
+      ),
+      child: ListView.builder(
+        primary: false,
+        shrinkWrap: true,
+        padding: EdgeInsets.zero,
+        itemCount: entries.length + (more ? 1 : 0),
+        itemBuilder: (context, index) {
+          if (index == entries.length) {
+            return TextButton(
+              onPressed: busy ? null : c.loadMore,
+              child: const Text('Load more'),
+            );
+          }
+          final entry = entries[index];
+          final usable =
+              entry.unavailableCode == null &&
+              DownloadController.browserPage(entry.url) != null;
+          return ListTile(
+            leading: const Icon(Icons.movie_outlined),
+            title: Text(
+              entry.title ?? entry.url,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+            ),
+            subtitle: usable ? null : const Text('Unavailable'),
+            trailing: const Icon(Icons.chevron_right),
+            enabled: usable && !busy,
+            onTap: () => c.openEntry(entry),
+          );
+        },
+      ),
+    );
+  });
 }
 
 class _PlaylistPicker extends GetView<DownloadController> {

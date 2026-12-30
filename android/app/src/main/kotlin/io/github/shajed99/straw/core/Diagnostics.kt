@@ -38,12 +38,15 @@ object Diagnostics {
         }
     }
 
-    fun bind(context: Context, messenger: BinaryMessenger) =
+    /** Failed lookups and actions are not recorded while the user is [inPrivateTab] (SRS-BRW-06). */
+    fun bind(context: Context, messenger: BinaryMessenger, inPrivateTab: () -> Boolean = { false }) =
         MethodChannel(messenger, "straw/diagnostics").apply {
             setMethodCallHandler { call, result ->
                 try {
                     when (call.method) {
-                        "record" -> record(call.arguments as String)
+                        "record" -> (call.arguments as String).let {
+                            if (!inPrivateTab() || !it.startsWith("Lookup ") && !it.startsWith("App ")) record(it)
+                        }
                         "read" -> return@setMethodCallHandler result.success(history())
                         "clear" -> prefs?.edit()?.clear()?.apply()
                         "share", "shareApp" -> {

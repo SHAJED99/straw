@@ -1,0 +1,120 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- The Material 3 scheme that Flutter makes from the seed in lib/main.dart. test/browser_theme_test.dart compares them. -->
+    <color name="straw_light_surface">#F5FBF6</color>
+    <color name="straw_light_surface_container_low">#EFF5F0</color>
+    <color name="straw_light_surface_container">#E9EFEA</color>
+    <color name="straw_light_surface_container_high">#E4EAE5</color>
+    <color name="straw_light_surface_container_highest">#DEE4DF</color>
+    <color name="straw_light_on_surface">#171D1A</color>
+    <color name="straw_light_on_surface_variant">#404944</color>
+    <color name="straw_light_primary">#176B53</color>
+    <color name="straw_light_on_primary">#FFFFFF</color>
+    <color name="straw_light_secondary_container">#CEE9DC</color>
+    <color name="straw_light_on_secondary_container">#344C42</color>
+    <color name="straw_light_tertiary_container">#C3E8FE</color>
+    <color name="straw_light_error">#BA1A1A</color>
+    <color name="straw_dark_surface">#0F1512</color>
+    <color name="straw_dark_surface_container_low">#171D1A</color>
+    <color name="straw_dark_surface_container">#1B211E</color>
+    <color name="straw_dark_surface_container_high">#252B28</color>
+    <color name="straw_dark_surface_container_highest">#303633</color>
+    <color name="straw_dark_on_surface">#DEE4DF</color>
+    <color name="straw_dark_on_surface_variant">#BFC9C3</color>
+    <color name="straw_dark_primary">#89D6B9</color>
+    <color name="straw_dark_on_primary">#003829</color>
+    <color name="straw_dark_secondary_container">#344C42</color>
+    <color name="straw_dark_on_secondary_container">#CEE9DC</color>
+    <color name="straw_dark_tertiary_container">#264B5D</color>
+    <color name="straw_dark_error">#FFB4AB</color>
+    <!-- Behind the first frame, see styles.xml. values-night has the dark one. -->
+    <color name="straw_start">@color/straw_light_surface</color>
+
+    <style name="StrawBrowserLight" parent="@android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:colorPrimary">@color/straw_light_surface</item>
+        <item name="android:colorBackgroundFloating">@color/straw_light_surface_container_high</item>
+        <item name="android:colorAccent">@color/straw_light_primary</item>
+        <item name="android:colorControlActivated">@color/straw_light_primary</item>
+        <item name="android:colorControlNormal">@color/straw_light_on_surface_variant</item>
+        <item name="android:textColorPrimary">@color/straw_light_on_surface</item>
+        <item name="android:textColorSecondary">@color/straw_light_on_surface_variant</item>
+        <item name="android:textColorHint">@color/straw_light_on_surface_variant</item>
+        <item name="android:textColorAlertDialogListItem">@color/straw_light_on_surface</item>
+        <item name="android:windowBackground">@color/straw_light_surface</item>
+        <item name="android:alertDialogTheme">@style/StrawAlertLight</item>
+    </style>
+    <style name="StrawSheetLight" parent="@android:style/Theme.Material.Light.Dialog.NoActionBar">
+        <item name="android:colorPrimary">@color/straw_light_surface</item>
+        <item name="android:colorBackgroundFloating">@color/straw_light_surface_container_high</item>
+        <item name="android:colorAccent">@color/straw_light_primary</item>
+        <item name="android:colorControlActivated">@color/straw_light_primary</item>
+        <item name="android:colorControlNormal">@color/straw_light_on_surface_variant</item>
+        <item name="android:textColorPrimary">@color/straw_light_on_surface</item>
+        <item name="android:textColorSecondary">@color/straw_light_on_surface_variant</item>
+        <item name="android:textColorHint">@color/straw_light_on_surface_variant</item>
+        <item name="android:textColorAlertDialogListItem">@color/straw_light_on_surface</item>
+        <item name="android:alertDialogTheme">@style/StrawAlertLight</item>
+    </style>
+    <style name="StrawAlertLight" parent="@android:style/Theme.Material.Light.Dialog.Alert">
+        <item name="android:colorPrimary">@color/straw_light_surface</item>
+        <item name="android:colorBackgroundFloating">@color/straw_light_surface_container_high</item>
+        <item name="android:colorAccent">@color/straw_light_primary</item>
+        <item name="android:colorControlActivated">@color/straw_light_primary</item>
+        <item name="android:colorControlNormal">@color/straw_light_on_surface_variant</item>
+        <item name="android:textColorPrimary">@color/straw_light_on_surface</item>
+        <item name="android:textColorSecondary">@color/straw_light_on_surface_variant</item>
+        <item name="android:textColorHint">@color/straw_light_on_surface_variant</item>
+        <item name="android:textColorAlertDialogListItem">@color/straw_light_on_surface</item>
+        <item name="android:buttonBarButtonStyle">@style/StrawDialogButtonLight</item>
+        <item name="android:windowBackground">@drawable/straw_dialog_light</item>
+    </style>
+    <style name="StrawDialogButtonLight" parent="@android:style/Widget.Material.Light.Button.Borderless.Colored">
+        <item name="android:textAllCaps">false</item>
+        <item name="android:textColor">@color/straw_light_primary</item>
+        <item name="android:minWidth">64dp</item>
+    </style>
+
+    <style name="StrawBrowserDark" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:colorPrimary">@color/straw_dark_surface</item>
+        <item name="android:colorBackgroundFloating">@color/straw_dark_surface_container_high</item>
+        <item name="android:colorAccent">@color/straw_dark_primary</item>
+        <item name="android:colorControlActivated">@color/straw_dark_primary</item>
+        <item name="android:colorControlNormal">@color/straw_dark_on_surface_variant</item>
+        <item name="android:textColorPrimary">@color/straw_dark_on_surface</item>
+        <item name="android:textColorSecondary">@color/straw_dark_on_surface_variant</item>
+        <item name="android:textColorHint">@color/straw_dark_on_surface_variant</item>
+        <item name="android:textColorAlertDialogListItem">@color/straw_dark_on_surface</item>
+        <item name="android:windowBackground">@color/straw_dark_surface</item>
+        <item name="android:alertDialogTheme">@style/StrawAlertDark</item>
+    </style>
+    <style name="StrawSheetDark" parent="@android:style/Theme.Material.Dialog.NoActionBar">
+        <item name="android:colorPrimary">@color/straw_dark_surface</item>
+        <item name="android:colorBackgroundFloating">@color/straw_dark_surface_container_high</item>
+        <item name="android:colorAccent">@color/straw_dark_primary</item>
+        <item name="android:colorControlActivated">@color/straw_dark_primary</item>
+        <item name="android:colorControlNormal">@color/straw_dark_on_surface_variant</item>
+        <item name="android:textColorPrimary">@color/straw_dark_on_surface</item>
+        <item name="android:textColorSecondary">@color/straw_dark_on_surface_variant</item>
+        <item name="android:textColorHint">@color/straw_dark_on_surface_variant</item>
+        <item name="android:textColorAlertDialogListItem">@color/straw_dark_on_surface</item>
+        <item name="android:alertDialogTheme">@style/StrawAlertDark</item>
+    </style>
+    <style name="StrawAlertDark" parent="@android:style/Theme.Material.Dialog.Alert">
+        <item name="android:colorPrimary">@color/straw_dark_surface</item>
+        <item name="android:colorBackgroundFloating">@color/straw_dark_surface_container_high</item>
+        <item name="android:colorAccent">@color/straw_dark_primary</item>
+        <item name="android:colorControlActivated">@color/straw_dark_primary</item>
+        <item name="android:colorControlNormal">@color/straw_dark_on_surface_variant</item>
+        <item name="android:textColorPrimary">@color/straw_dark_on_surface</item>
+        <item name="android:textColorSecondary">@color/straw_dark_on_surface_variant</item>
+        <item name="android:textColorHint">@color/straw_dark_on_surface_variant</item>
+        <item name="android:textColorAlertDialogListItem">@color/straw_dark_on_surface</item>
+        <item name="android:buttonBarButtonStyle">@style/StrawDialogButtonDark</item>
+        <item name="android:windowBackground">@drawable/straw_dialog_dark</item>
+    </style>
+    <style name="StrawDialogButtonDark" parent="@android:style/Widget.Material.Button.Borderless.Colored">
+        <item name="android:textAllCaps">false</item>
+        <item name="android:textColor">@color/straw_dark_primary</item>
+        <item name="android:minWidth">64dp</item>
+    </style>
+</resources>

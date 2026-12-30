@@ -56,6 +56,12 @@ object ErrorMapper {
         return StrawError(code, message, stderr.cutUtf8(RAW_ERROR_MAX_BYTES))
     }
 
+    /** The server refused the file itself; another copy of the video may still work. */
+    fun isRefusal(e: StrawError): Boolean =
+        e.code in setOf(ErrorCode.E99, ErrorCode.E07) && refusal.containsMatchIn(e.raw.orEmpty())
+
+    private val refusal = Regex("""HTTP Error (403|404|410)\b""")
+
     fun fromThrowable(t: Throwable): StrawError {
         if (t is StrawError) return t
         val raw = t.stackTraceToString().cutUtf8(RAW_ERROR_MAX_BYTES)

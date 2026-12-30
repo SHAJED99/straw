@@ -9,8 +9,9 @@ data class PartSpec(val role: PartRole, val formatId: String, val ext: String, v
 sealed interface Processing {
     /** The single part is the file. */
     data object None : Processing
-    /** HLS part (MPEG-TS) → MP4 or M4A, stream copy. */
+    /** One part → MP4, or M4A with only its sound. A copy; sound that is not AAC is converted. */
     data object Rewrap : Processing
+    /** [convertAudioToAac] is what the site's codec name says; Processor goes by the real track. */
     data class Merge(val container: Container, val convertAudioToAac: Boolean) : Processing
     data class ConvertAudio(val to: AudioTarget) : Processing
 }
@@ -38,8 +39,14 @@ data class DownloadPlan(
     val useAria2c: Boolean,
     /** '1080p · H.264 · MP4', 'MP3 · 192 kbps', … */
     val label: String,
+    /** A second copy after a refusal must be whole; yt-dlp otherwise skips pieces it cannot get. */
+    val failOnMissingPieces: Boolean = false,
 ) {
     val needsProcessing: Boolean get() = processing != Processing.None
+
+    /** What the parts need while downloading: more than [estimatedBytes] when only the sound is kept. */
+    val downloadBytes: Long?
+        get() = parts.mapNotNull { it.estimatedBytes }.takeIf { it.isNotEmpty() }?.sum()
 
     /** SRS-DL-10. Every output is copied from the work dir, so even an unprocessed file needs room twice. */
     val spaceMultiplier: Double get() = 2.1

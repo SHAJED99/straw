@@ -10,7 +10,7 @@ Browsing loads the sites you choose and their resources in Android System WebVie
 
 Normal tabs use first-party cookies, browser cache and local site storage. The browser remembers shortcuts, bookmarks, and up to 100 recent addresses with page titles. The browser-first preview also saves the addresses of open normal pages, including query parameters, to restore them on demand. Clearing history clears the saved session. Use the browser menu to clear history or site data separately. Clearing site data can sign you out.
 
-Private tabs use an isolated WebView profile on supported devices. They do not save history or page previews. Private tabs share a session until you close the last private tab. Private mode does not hide your network activity from sites or your network provider. Downloads remain in the queue, Library and destination folder.
+Private tabs use an isolated WebView profile on supported devices. They do not save history or page previews. By default Android blocks screenshots, screen recording and mirroring of private tabs. You can allow them in Settings, and then any app that captures the screen can see your private tabs. On Android 13 and later they stay out of the recent apps picture either way. Private tabs share a session until you close the last private tab. Private mode does not hide your network activity from sites or your network provider. Downloads remain in the queue, Library and destination folder.
 
 ## Clipboard and diagnostics
 

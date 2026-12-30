@@ -43,6 +43,9 @@ class DownloadController extends GetxController
   int _activeCount = 0;
   String? _pendingLaunch;
   bool fromBrowser = false;
+
+  /// The looked-up video was chosen in a private tab.
+  bool fromPrivate = false;
   final browserFallback = false.obs;
   final browsing = false.obs;
   final error = ''.obs;
@@ -322,6 +325,13 @@ class DownloadController extends GetxController
     }
   }
 
+  /// The browser and the start-up window are native, so they do not see these settings.
+  Future<void> sendBrowserSettings() =>
+      browserChannel.invokeMethod<void>('settings', {
+        'theme': (settings.value?.theme ?? ThemeChoice.system).name,
+        'showPrivate': settings.value?.showPrivateTabs ?? false,
+      });
+
   Future<void> openBrowser({
     bool home = false,
     bool launcher = false,
@@ -337,6 +347,14 @@ class DownloadController extends GetxController
         (page == null || page.scheme != 'https' || page.userInfo.isNotEmpty)) {
       error.value = 'Paste a public HTTPS page to open in Straw Browser.';
       return;
+    }
+    if (fromPrivate) {
+      // A private video that could not be added must not wait behind the browser.
+      _request++;
+      fromPrivate = false;
+      info.value = null;
+      error.value = '';
+      notice.value = '';
     }
     var request = _request;
     browsing.value = true;
@@ -374,18 +392,39 @@ class DownloadController extends GetxController
           browserSource: uri,
           browserUrl: args['url'] as String,
           playerSeconds: args['duration'] as int?,
+          private: args['private'] == true,
         );
         final lookup = request = _request;
         await future;
         if (isClosed || lookup != _request || !pending) return null;
         final media = info.value;
         if (media == null) {
-          return {'error': error.isNotEmpty ? error.value : notice.value};
+          // The engine has no code for a blocked site; the sheet still shows that reason.
+          var code = lastFailure?.code ?? (error.isEmpty ? 'QUEUED' : null);
+          if (code == 'E99' && error.value != failureReason('E99')) {
+            code = error.value == failureReason('E05') ? 'E05' : 'SITE';
+          }
+          return {
+            'error': error.isNotEmpty ? error.value : notice.value,
+            'code': code,
+          };
+        }
+        if (media.kind == InfoKind.multi) {
+          return {
+            'title': media.title,
+            'more': media.hasMoreEntries,
+            'entries': [
+              for (final e in media.entries)
+                if (e.unavailableCode == null && browserPage(e.url) != null)
+                  [e.title ?? e.url, browserPage(e.url), e.durationSec],
+            ],
+          };
         }
         return {
           'title': media.title,
           'duration': media.durationSec,
           'videoCount': media.videoOptions.length,
+          if (media.videoUnavailable ?? false) 'notice': onlySoundNotice,
           'labels': browserFormats(media).map((e) => e.$1).toList(),
           'videoFolder':
               settings.value?.videoFolder?.displayName ?? 'Movies/Straw',
@@ -400,6 +439,7 @@ class DownloadController extends GetxController
     }
     var resume = false;
     try {
+      await sendBrowserSettings();
       final raw = await browserChannel.invokeMethod<Object>(
         home ? 'home' : 'open',
         home ? launcher : page.toString(),
@@ -447,6 +487,7 @@ class DownloadController extends GetxController
       }
       final selectedUrl = raw is Map ? raw['url'] : null;
       final duration = raw is Map ? raw['duration'] : null;
+      final private = raw is Map && raw['private'] == true;
       final source = selectedUrl is String ? Uri.tryParse(selectedUrl) : null;
       if (source == null ||
           source.scheme != 'https' ||
@@ -460,6 +501,7 @@ class DownloadController extends GetxController
         browserSource: source,
         browserUrl: selectedUrl as String,
         playerSeconds: duration is int ? duration : null,
+        private: private,
       );
     } catch (e, stack) {
       if (!isClosed && request == _request) report(e, stack);
@@ -469,6 +511,14 @@ class DownloadController extends GetxController
       if (!isClosed) browsing.value = false;
       if (resume && !isClosed) unawaited(openBrowser(home: true));
     }
+  }
+
+  /// The browser only looks up https pages.
+  static String? browserPage(String url) {
+    final secure = url.startsWith('http://')
+        ? url.replaceFirst('http', 'https')
+        : url;
+    return secure.startsWith('https://') ? secure : null;
   }
 
   // Direct files sometimes have no size in extractor metadata.
@@ -496,6 +546,7 @@ class DownloadController extends GetxController
     Uri? browserSource,
     String? browserUrl,
     int? playerSeconds,
+    bool private = false,
   }) async {
     if (!accepted.value) return;
     lastFailure = null;
@@ -503,6 +554,7 @@ class DownloadController extends GetxController
     final request = ++_request;
     final url = browserSource ?? UrlExtractor.firstHttpUrl(link.text);
     fromBrowser = browserSource != null;
+    fromPrivate = private;
     browserFallback.value = false;
     error.value = '';
     notice.value = '';
@@ -531,11 +583,13 @@ class DownloadController extends GetxController
             );
       if (request != _request) return;
       if (media.hasDrm) {
-        error.value = 'This video is copy-protected.';
+        lastFailure = PlatformException(code: 'E03');
+        error.value = failureReason('E03');
         return;
       }
       if (media.isLive) {
-        error.value = 'Wait until the live stream ends.';
+        lastFailure = PlatformException(code: 'E11');
+        error.value = failureReason('E11');
         return;
       }
       if (media.kind == InfoKind.single &&
@@ -580,7 +634,10 @@ class DownloadController extends GetxController
           prefs.quickDownload &&
           media.kind == InfoKind.single) {
         final choice = prefs.defaultChoice;
-        if (choice.kind == MediaKind.video && media.videoOptions.isNotEmpty ||
+        // A video without sound is only saved when the user picks it.
+        if (choice.kind == MediaKind.video &&
+                media.videoOptions.isNotEmpty &&
+                !media.videoOptions.any((v) => v.silent ?? false) ||
             choice.kind == MediaKind.audio &&
                 media.audioOptions.any((a) => a.format == choice.audioFormat)) {
           await enqueue(choice);
@@ -607,7 +664,11 @@ class DownloadController extends GetxController
         return;
       }
       error.value = switch (category) {
-        'TLS rejected' || 'IP blocked' || 'HTTP 403' =>
+        'TLS rejected' ||
+        'IP blocked' ||
+        'HTTP 403' ||
+        'HTTP 405' ||
+        'HTTP 406' =>
           'The site blocked this request. Try a different public link.',
         'No public video' =>
           'No public video found. Check that the link works without signing in.',
@@ -626,6 +687,19 @@ class DownloadController extends GetxController
         }, onError: (_) {}),
       );
     }
+  }
+
+  /// One video of a page opened in the browser. It gets the same checks and the same
+  /// name and folder step as any other browser video (SRS-BRW-04).
+  Future<void> openEntry(MultiEntry entry) async {
+    final page = browserPage(entry.url);
+    if (page == null || busy.value) return;
+    await inspect(
+      browserSource: Uri.parse(page),
+      browserUrl: page,
+      playerSeconds: entry.durationSec,
+      private: fromPrivate,
+    );
   }
 
   Future<void> loadMore() async {
@@ -766,6 +840,7 @@ class DownloadController extends GetxController
   }
 
   Future<void> saveSettings(AppSettings value) => guard(() async {
+    final before = settings.value;
     final store = db;
     final encoded = SettingsCodec.encode(value);
     await store.transaction(() async {
@@ -783,6 +858,10 @@ class DownloadController extends GetxController
       }
     });
     await applySettings(value);
+    if (value.theme != before?.theme ||
+        value.showPrivateTabs != before?.showPrivateTabs) {
+      await sendBrowserSettings();
+    }
   });
 
   Future<void> chooseFolder(bool video, {bool reset = false}) =>

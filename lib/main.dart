@@ -39,16 +39,18 @@ class AppBinding extends Bindings {
   }
 }
 
+/// The native browser copies these colours in res/values/browser_theme.xml.
+ThemeData strawTheme(Brightness brightness) => ThemeData(
+  brightness: brightness,
+  colorSchemeSeed: const Color(0xff22c69b),
+  useMaterial3: true,
+);
+
 class StrawApp extends GetView<DownloadController> {
   const StrawApp({super.key, this.share = false});
   final bool share;
   @override
   Widget build(BuildContext context) {
-    ThemeData theme(Brightness brightness) => ThemeData(
-      brightness: brightness,
-      colorSchemeSeed: const Color(0xff22c69b),
-      useMaterial3: true,
-    );
     return Obx(
       () => MaterialApp(
         themeMode: switch (controller.settings.value?.theme) {
@@ -59,13 +61,36 @@ class StrawApp extends GetView<DownloadController> {
         title: 'Straw',
         debugShowCheckedModeBanner: false,
         color: share ? Colors.transparent : null,
-        theme: theme(Brightness.light),
-        darkTheme: theme(Brightness.dark),
+        theme: strawTheme(Brightness.light),
+        darkTheme: strawTheme(Brightness.dark),
         navigatorKey: Get.key,
+        builder: (context, child) =>
+            SystemBars(Theme.of(context).colorScheme.surface, child: child!),
         home: Obx(
           () => controller.accepted.value ? const Home() : const Notice(),
         ),
       ),
+    );
+  }
+}
+
+/// Android's bottom bar in the colour above it. Flutter makes it black before Android 15.
+class SystemBars extends StatelessWidget {
+  const SystemBars(this.color, {super.key, required this.child});
+  final Color color;
+  final Widget child;
+  @override
+  Widget build(BuildContext context) {
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    return AnnotatedRegion<SystemUiOverlayStyle>(
+      value: (dark ? SystemUiOverlayStyle.light : SystemUiOverlayStyle.dark)
+          .copyWith(
+            systemNavigationBarColor: color,
+            systemNavigationBarIconBrightness: dark
+                ? Brightness.light
+                : Brightness.dark,
+          ),
+      child: child,
     );
   }
 }
@@ -198,22 +223,25 @@ class Home extends GetView<DownloadController> {
           ),
           bottomNavigationBar: c.tab.value == 2
               ? null
-              : NavigationBar(
-                  selectedIndex: c.tab.value,
-                  onDestinationSelected: (i) {
-                    c.tab.value = i;
-                    if (i == 1) c.guard(c.refreshLibrary);
-                  },
-                  destinations: const [
-                    NavigationDestination(
-                      icon: Icon(Icons.downloading_rounded),
-                      label: 'Active',
-                    ),
-                    NavigationDestination(
-                      icon: Icon(Icons.video_library_outlined),
-                      label: 'Completed',
-                    ),
-                  ],
+              : SystemBars(
+                  colors.surfaceContainer,
+                  child: NavigationBar(
+                    selectedIndex: c.tab.value,
+                    onDestinationSelected: (i) {
+                      c.tab.value = i;
+                      if (i == 1) c.guard(c.refreshLibrary);
+                    },
+                    destinations: const [
+                      NavigationDestination(
+                        icon: Icon(Icons.downloading_rounded),
+                        label: 'Active',
+                      ),
+                      NavigationDestination(
+                        icon: Icon(Icons.video_library_outlined),
+                        label: 'Completed',
+                      ),
+                    ],
+                  ),
                 ),
         ),
       ),
@@ -314,7 +342,8 @@ class Composer extends GetView<DownloadController> {
               icon: const Icon(Icons.language_rounded),
               label: const Text('Open in Straw Browser'),
             ),
-          if (media != null) FormatPicker(media),
+          // Not behind the open browser: it may be about a private tab.
+          if (media != null && !c.browsing.value) FormatPicker(media),
         ],
       );
     });

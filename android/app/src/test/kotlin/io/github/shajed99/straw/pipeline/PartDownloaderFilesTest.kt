@@ -25,14 +25,22 @@ class PartDownloaderFilesTest {
     @Test fun bytesOfAnotherFormatAreNotContinued() {
         val dir = tmp.newFolder()
         fun spec(id: String) = PartSpec(PartRole.VIDEO, id, "mp4", null)
-        PartDownloader.dropOtherFormat(dir, spec("137"))
+        PartDownloader.dropOtherFormats(dir, listOf(spec("137")))
         val partial = dir.put("v.mp4.part"); val audio = dir.put("a.m4a.part")
-        PartDownloader.dropOtherFormat(dir, spec("137"))
+        PartDownloader.dropOtherFormats(dir, listOf(spec("137")))
         assertEquals(true, partial.exists())
-        PartDownloader.dropOtherFormat(dir, spec("299"))
+        PartDownloader.dropOtherFormats(dir, listOf(spec("299")))
         assertEquals(false, partial.exists())
         assertEquals(true, audio.exists())
         assertNull(PartDownloader.finishedFile(dir, "v"))
+    }
+
+    @Test fun aSwitchFromOneFileToTwoStreamsDropsTheFile() {
+        val dir = tmp.newFolder()
+        PartDownloader.dropOtherFormats(dir, listOf(PartSpec(PartRole.SINGLE, "22", "mp4", null)))
+        val old = dir.put("s.mp4.part"); val conv = dir.put("conv.m4a"); val sub = dir.put("sub.en.srt")
+        PartDownloader.dropOtherFormats(dir, listOf(PartSpec(PartRole.VIDEO, "137", "mp4", null), PartSpec(PartRole.AUDIO, "140", "m4a", null)))
+        assertEquals(listOf(false, false, true), listOf(old, conv, sub).map { it.exists() })
     }
 
     @Test fun extrasAreFound() {
@@ -43,5 +51,14 @@ class PartDownloaderFilesTest {
         dir.put("extra.de.vtt", 0)
         assertEquals(thumb, PartDownloader.thumbnailIn(dir))
         assertEquals(mapOf("en" to enSrt, "bn" to bn), PartDownloader.subtitlesIn(dir))
+    }
+
+    @Test fun onlyMediaCountsAsBytes() {
+        val dir = tmp.newFolder()
+        assertEquals(false, PartDownloader.hasBytes(File(dir, "missing")))
+        dir.put("format.s"); dir.put("extra.jpg"); dir.put("refused"); dir.put("source.id"); dir.put("s.mp4.ytdl"); dir.put("s.mp4.part", 0)
+        assertEquals(false, PartDownloader.hasBytes(dir))
+        dir.put("a.m4a.part")
+        assertEquals(true, PartDownloader.hasBytes(dir))
     }
 }

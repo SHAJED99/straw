@@ -24,6 +24,7 @@ abstract final class Diagnostics {
     if (status != null) return 'HTTP ${status[1]}';
     for (final item in const {
       'tls fingerprint': 'TLS rejected',
+      'attempting impersonation': 'TLS rejected',
       'ip address is blocked': 'IP blocked',
       'authentication is required': 'Login required',
       'login required': 'Login required',
@@ -36,6 +37,7 @@ abstract final class Diagnostics {
       'no address associated': 'DNS lookup failed',
       'timed out': 'Timeout',
       'timeout': 'Timeout',
+      'did not answer within': 'Timeout',
       'rate limit': 'Rate limited',
       'private video': 'Private video',
       'unavailable': 'Unavailable',

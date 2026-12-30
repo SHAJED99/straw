@@ -11,5 +11,10 @@
             android:name=".debug.DebugEnqueueReceiver"
             android:permission="android.permission.DUMP"
             android:exported="true" />
+        <!-- Sends the engine through a proxy when debug.straw.proxy is set (see DebugProxy). -->
+        <provider
+            android:name=".debug.DebugProxy"
+            android:authorities="${applicationId}.debugproxy"
+            android:exported="false" />
     </application>
 </manifest>

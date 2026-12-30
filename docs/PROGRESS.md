@@ -1,6 +1,6 @@
 # Straw progress
 
-Last updated: 2026-12-29
+Last updated: 2026-12-30
 
 ## Current work: v0.3.0 prerelease only
 
@@ -26,6 +26,15 @@ Last updated: 2026-12-29
 - [x] Full test of the browser-first build: interrupted HLS, DASH and live notification taps passed. See [results](BROWSER-QA.md).
 - [x] Fix the findings from the full test: file names, page errors, the save sheet, DASH sizes and dialogs.
 - [x] Fix the 20 findings from the full audit. See [results](BROWSER-QA.md).
+- [x] Fix the format picker for sites whose video was refused, mislabelled or saved badly. See [results](BROWSER-QA.md).
+- [x] Make the browser and its sheets follow the Theme setting with the app's Material 3 colours. See [results](BROWSER-QA.md).
+- [ ] Check the light and dark themes on Android 8 to 14, including the bottom bar colour.
+- [x] Look up the page when no file is certain, find embedded players, and test downloads on 156 websites. See [results](BROWSER-QA.md).
+- [x] Try another copy of the same quality when a site refuses the chosen file.
+- [x] Keep unconfirmed lookups off the disk, and never join parts of two different videos after a failed download.
+- [ ] **Browser redesign** Follow the 8 steps in [BROWSER-DESIGN.md](BROWSER-DESIGN.md). The design is approved; step 1 is next.
+- [ ] Next download fixes: update the engine by itself, and tell the user when pieces of a stream are missing.
+- [ ] Install this build on the Redmi and repeat a few downloads there.
 - [ ] Watch for Resume leaving a task paused. Seen once, not reproduced.
 - [ ] Finish the remaining [device checks](BROWSER-QA.md), including alternate storage writes and other Android versions.
 - [x] **7. Prerelease** Verified the published v0.3.0 prerelease, all four APK checksums and signatures, and stable API, redirect and website links to v0.1.4. The stable in-app check remains a separate device test.
@@ -181,6 +190,11 @@ Legend: `[x]` done · `[ ]` outstanding · *(Should)* may slip to v1.1
 
 | Date | What changed |
 | --- | --- |
+| 2026-12-30 | Planned a new browser in [BROWSER-DESIGN.md](BROWSER-DESIGN.md) with pictures in Stitch. The review also found faults in today's app, now fixed: lookups were written to disk before the user confirmed, also from private tabs, and a failed download could continue with parts of another video. 66 Flutter, 163 JVM and 56 device tests passed; one device test needs a newer WebView than the emulator has. SDD 0.18. |
+| 2026-12-30 | Page lookup in the browser and downloads tested on 156 websites: 115 saved, 8 still transferring long programmes, 9 rightly refused, 24 not possible. Fixed a queue that stalled after Straw was closed, podcasts, redirected pages, surround sound, and sites that refuse their plain files. 65 Flutter, 154 JVM and 57 device tests passed. |
+| 2026-12-30 | Added a setting, off by default, that lets screenshots and mirroring show private tabs. 64 Flutter, 137 JVM and 52 device tests passed. |
+| 2026-12-30 | The browser, its dialogs, the save sheet and the start-up window follow the Theme setting in Material 3 colours, with ripples instead of the old yellow highlight. 64 Flutter, 137 JVM and 52 device tests passed on the Android 15 emulator. SDD 0.16. |
+| 2026-12-29 | Reworked the format picker against the format lists of 71 real sites. 17 of 18 links that were wrongly refused now offer video. Joined clips (an intro before the video) merge correctly. 60 Flutter, 137 JVM and 50 device tests passed on the Redmi and the emulator. SDD 0.15. |
 | 2026-12-29 | Fixed 20 audit findings, including MP3 from combined videos, deleting from custom folders, downloads stuck behind a Wi-Fi wait and links with unusual characters. 60 Flutter, 117 JVM and 46 device tests passed. |
 | 2026-12-29 | Fixed the full-test findings. Renamed files show their own name, failed pages offer Try again, Download stays visible and DASH shows sizes. 58 Flutter, 114 JVM and 41 device tests passed. |
 | 2026-12-29 | Fully tested the browser-first build on the Redmi. 57 Flutter, 113 JVM and 39 device tests passed. Interrupted HLS, DASH and notification taps passed. Recorded open UI findings and one unexplained Resume failure. |

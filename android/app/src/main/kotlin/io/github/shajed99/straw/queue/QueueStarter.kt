@@ -29,13 +29,19 @@ object QueueStarter {
      * Called after enqueue, resume, retry, configure and at process start when there is work.
      * Does nothing while a running scheduler loop will see the change itself; otherwise appends a
      * worker (APPEND_OR_REPLACE: after the current one, or instead of a finished or failed chain).
+     * When the app was killed during a download, WorkManager keeps that worker and runs it again
+     * only after a delay that doubles each time. A new worker must not wait behind it, so it is
+     * replaced when no worker is alive in this process.
      */
     fun ensureRunning(context: Context) {
         if (ServiceLocator.scheduler.offer()) return
         val request = OneTimeWorkRequestBuilder<DownloadWorker>().addTag(WORK_NAME).build()
         WorkManager.getInstance(context)
-            .enqueueUniqueWork(WORK_NAME, ExistingWorkPolicy.APPEND_OR_REPLACE, request)
+            .enqueueUniqueWork(WORK_NAME, policy(DownloadWorker.alive.get()), request)
     }
+
+    internal fun policy(workersAlive: Int) =
+        if (workersAlive > 0) ExistingWorkPolicy.APPEND_OR_REPLACE else ExistingWorkPolicy.REPLACE
 
     /** Runs the worker again once a suitable network is back (SRS-DL-06, DL-08). */
     fun runWhenNetwork(context: Context, unmetered: Boolean) {

@@ -61,6 +61,12 @@ internal data class BrowserSource(val url: String, val format: String, val label
             "(?i)(?:^|[&;])(?:access_token|token|auth|authorization|session|sessionid|key|api_key|signature|sig|policy|x-amz-[^=]+|x-goog-[^=]+)="
         )
 
+        /** Advert servers. Their clips are never the video the user came for. */
+        private val adverts = Regex(
+            """(?:^|\.)(?:gvt1\.com|2mdn\.net|doubleclick\.net|googlesyndication\.com|imasdk\.googleapis\.com)$""",
+            RegexOption.IGNORE_CASE,
+        )
+
         fun page(raw: String?): WebAddress? {
             if (raw == null || raw.length > 8192) return null
             val uri = WebAddress.parse(raw) ?: return null
@@ -118,7 +124,8 @@ internal data class BrowserSource(val url: String, val format: String, val label
                         parts.size == 2 && parts.first() in setOf("shorts", "embed") -> parts.last()
                         else -> null
                     } ?: return null
-                    if (!Regex("[A-Za-z0-9_-]{11}").matches(id)) return null
+                    // Players for a playlist or a live channel use these words in place of an ID.
+                    if (!Regex("[A-Za-z0-9_-]{11}").matches(id) || id in setOf("videoseries", "live_stream")) return null
                     BrowserSource("https://www.youtube.com/watch?v=$id", "Youtube", "YouTube")
                 }
                 "vimeo.com", "www.vimeo.com", "player.vimeo.com" -> {
@@ -130,11 +137,54 @@ internal data class BrowserSource(val url: String, val format: String, val label
             }
         }
 
+        /** The address the engine may look up for the page being shown; null when it carries a key. */
+        fun lookupPage(raw: String?): String? {
+            videoPage(raw)?.let { return it.url }
+            val uri = page(raw) ?: return null
+            if (sensitive.containsMatchIn(uri.query.orEmpty())) return null
+            // A plain #section is not part of the page; some sites route with #/ or #!.
+            val hash = uri.url.substringAfter('#', "")
+            return if (hash.startsWith("/") || hash.startsWith("!")) uri.url else uri.url.substringBefore('#')
+        }
+
+        /** A player from another site inside the page. The engine looks it up like a page. */
+        fun player(raw: String?): BrowserSource? {
+            videoPage(raw)?.let { return it }
+            val url = lookupPage(raw) ?: return null
+            detect(url)?.let { return it }
+            val uri = page(url)!!
+            if (adverts.containsMatchIn(uri.host)) return null
+            val name = uri.path.trim('/').replace(Regex("[\\p{Cc}\\p{Cf}]"), "").takeLast(54)
+            return BrowserSource(url, "Player", "Embedded player  ·  ${uri.host}\n$name".trim())
+        }
+
+        private val emptyName = Regex(
+            """(?:master|index|main|playlist|manifest|video|media|stream|file|output|chunklist|hls|dash|\d+p?)(?:[-_.]?\d+)?""",
+            RegexOption.IGNORE_CASE,
+        )
+        /** Files called "master" or a long code get the page's title instead. */
+        fun fileName(title: String, pageTitle: String): String {
+            val name = title.trim()
+            val code = name.length >= 16 && name.none { it.isWhitespace() } &&
+                name.split('-', '_', '.').any { p -> p.length >= 16 && p.any { it.isDigit() } && p.any { it.isLetter() } }
+            val page = pageTitle.trim().take(100)
+            return if ((code || emptyName.matches(name)) && page.isNotEmpty() && "://" !in page) page else name
+        }
+
+        /** Labels for a list: files with the same name also show the folder they are in. */
+        fun labels(items: List<BrowserSource>): List<String> {
+            val same = items.groupingBy { it.label }.eachCount()
+            return items.map { item ->
+                val folder = page(item.url)?.path.orEmpty().substringBeforeLast('/').substringAfterLast('/')
+                if (same[item.label] == 1 || folder.isEmpty()) item.label else item.label + "\nin " + folder.takeLast(40)
+            }
+        }
+
         fun selected(url: String) = detect(url) ?: videoPage(url)?.takeIf { it.url == url }
 
         private val variantFolder = Regex("""url_\d+""")
         private val rendition = Regex(
-            """(?:audio[-_]\d+|video[-_]\d{2,4}p?)\.m3u8""", RegexOption.IGNORE_CASE
+            """(?:audio[-_]\d+|video[-_]\d{2,4}p?|index(?:-[a-z]\d+)+)\.m3u8""", RegexOption.IGNORE_CASE
         )
         fun choices(candidates: Collection<BrowserSource>): List<BrowserSource> {
             val unique = candidates.distinctBy { it.url }
@@ -174,7 +224,7 @@ internal data class BrowserSource(val url: String, val format: String, val label
         fun detect(raw: String): BrowserSource? {
             val url = raw.substringBefore('#')
             val uri = page(url) ?: return null
-            if (sensitive.containsMatchIn(uri.query.orEmpty())) return null
+            if (sensitive.containsMatchIn(uri.query.orEmpty()) || adverts.containsMatchIn(uri.host)) return null
             val file = uri.path.substringAfterLast('/')
             val format = formats[file.substringAfterLast('.', "").lowercase()] ?: return null
             val name = file.replace(Regex("[\\p{Cc}\\p{Cf}]"), "").takeLast(54)

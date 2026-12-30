@@ -280,7 +280,8 @@ data class VideoOption (
   val codecLabel: String,
   val container: String,
   val needsProcessing: Boolean,
-  val mayNotPlayOnOldPhones: Boolean
+  val mayNotPlayOnOldPhones: Boolean,
+  val silent: Boolean? = null
 )
  {
   companion object {
@@ -291,7 +292,8 @@ data class VideoOption (
       val container = pigeonVar_list[3] as String
       val needsProcessing = pigeonVar_list[4] as Boolean
       val mayNotPlayOnOldPhones = pigeonVar_list[5] as Boolean
-      return VideoOption(height, estimatedBytes, codecLabel, container, needsProcessing, mayNotPlayOnOldPhones)
+      val silent = pigeonVar_list[6] as Boolean?
+      return VideoOption(height, estimatedBytes, codecLabel, container, needsProcessing, mayNotPlayOnOldPhones, silent)
     }
   }
   fun toList(): List<Any?> {
@@ -302,6 +304,7 @@ data class VideoOption (
       container,
       needsProcessing,
       mayNotPlayOnOldPhones,
+      silent,
     )
   }
   override fun equals(other: Any?): Boolean {
@@ -312,7 +315,7 @@ data class VideoOption (
       return true
     }
     val other = other as VideoOption
-    return StrawApiPigeonUtils.deepEquals(this.height, other.height) && StrawApiPigeonUtils.deepEquals(this.estimatedBytes, other.estimatedBytes) && StrawApiPigeonUtils.deepEquals(this.codecLabel, other.codecLabel) && StrawApiPigeonUtils.deepEquals(this.container, other.container) && StrawApiPigeonUtils.deepEquals(this.needsProcessing, other.needsProcessing) && StrawApiPigeonUtils.deepEquals(this.mayNotPlayOnOldPhones, other.mayNotPlayOnOldPhones)
+    return StrawApiPigeonUtils.deepEquals(this.height, other.height) && StrawApiPigeonUtils.deepEquals(this.estimatedBytes, other.estimatedBytes) && StrawApiPigeonUtils.deepEquals(this.codecLabel, other.codecLabel) && StrawApiPigeonUtils.deepEquals(this.container, other.container) && StrawApiPigeonUtils.deepEquals(this.needsProcessing, other.needsProcessing) && StrawApiPigeonUtils.deepEquals(this.mayNotPlayOnOldPhones, other.mayNotPlayOnOldPhones) && StrawApiPigeonUtils.deepEquals(this.silent, other.silent)
   }
 
   override fun hashCode(): Int {
@@ -323,10 +326,11 @@ data class VideoOption (
     result = 31 * result + StrawApiPigeonUtils.deepHash(this.container)
     result = 31 * result + StrawApiPigeonUtils.deepHash(this.needsProcessing)
     result = 31 * result + StrawApiPigeonUtils.deepHash(this.mayNotPlayOnOldPhones)
+    result = 31 * result + StrawApiPigeonUtils.deepHash(this.silent)
     return result
   }
   override fun toString(): String {
-    return "VideoOption(height=$height, estimatedBytes=$estimatedBytes, codecLabel=$codecLabel, container=$container, needsProcessing=$needsProcessing, mayNotPlayOnOldPhones=$mayNotPlayOnOldPhones)"
+    return "VideoOption(height=$height, estimatedBytes=$estimatedBytes, codecLabel=$codecLabel, container=$container, needsProcessing=$needsProcessing, mayNotPlayOnOldPhones=$mayNotPlayOnOldPhones, silent=$silent)"
   }
 }
 
@@ -496,7 +500,8 @@ data class MediaInfo (
   val entryCount: Long? = null,
   val entries: List<MultiEntry>,
   val hasMoreEntries: Boolean,
-  val isChannel: Boolean
+  val isChannel: Boolean,
+  val videoUnavailable: Boolean? = null
 )
  {
   companion object {
@@ -519,7 +524,8 @@ data class MediaInfo (
       val entries = pigeonVar_list[15] as List<MultiEntry>
       val hasMoreEntries = pigeonVar_list[16] as Boolean
       val isChannel = pigeonVar_list[17] as Boolean
-      return MediaInfo(kind, sourceUrl, id, extractorKey, title, uploader, durationSec, thumbnailUrl, isLive, hasDrm, videoOptions, audioOptions, subtitles, infoToken, entryCount, entries, hasMoreEntries, isChannel)
+      val videoUnavailable = pigeonVar_list[18] as Boolean?
+      return MediaInfo(kind, sourceUrl, id, extractorKey, title, uploader, durationSec, thumbnailUrl, isLive, hasDrm, videoOptions, audioOptions, subtitles, infoToken, entryCount, entries, hasMoreEntries, isChannel, videoUnavailable)
     }
   }
   fun toList(): List<Any?> {
@@ -542,6 +548,7 @@ data class MediaInfo (
       entries,
       hasMoreEntries,
       isChannel,
+      videoUnavailable,
     )
   }
   override fun equals(other: Any?): Boolean {
@@ -552,7 +559,7 @@ data class MediaInfo (
       return true
     }
     val other = other as MediaInfo
-    return StrawApiPigeonUtils.deepEquals(this.kind, other.kind) && StrawApiPigeonUtils.deepEquals(this.sourceUrl, other.sourceUrl) && StrawApiPigeonUtils.deepEquals(this.id, other.id) && StrawApiPigeonUtils.deepEquals(this.extractorKey, other.extractorKey) && StrawApiPigeonUtils.deepEquals(this.title, other.title) && StrawApiPigeonUtils.deepEquals(this.uploader, other.uploader) && StrawApiPigeonUtils.deepEquals(this.durationSec, other.durationSec) && StrawApiPigeonUtils.deepEquals(this.thumbnailUrl, other.thumbnailUrl) && StrawApiPigeonUtils.deepEquals(this.isLive, other.isLive) && StrawApiPigeonUtils.deepEquals(this.hasDrm, other.hasDrm) && StrawApiPigeonUtils.deepEquals(this.videoOptions, other.videoOptions) && StrawApiPigeonUtils.deepEquals(this.audioOptions, other.audioOptions) && StrawApiPigeonUtils.deepEquals(this.subtitles, other.subtitles) && StrawApiPigeonUtils.deepEquals(this.infoToken, other.infoToken) && StrawApiPigeonUtils.deepEquals(this.entryCount, other.entryCount) && StrawApiPigeonUtils.deepEquals(this.entries, other.entries) && StrawApiPigeonUtils.deepEquals(this.hasMoreEntries, other.hasMoreEntries) && StrawApiPigeonUtils.deepEquals(this.isChannel, other.isChannel)
+    return StrawApiPigeonUtils.deepEquals(this.kind, other.kind) && StrawApiPigeonUtils.deepEquals(this.sourceUrl, other.sourceUrl) && StrawApiPigeonUtils.deepEquals(this.id, other.id) && StrawApiPigeonUtils.deepEquals(this.extractorKey, other.extractorKey) && StrawApiPigeonUtils.deepEquals(this.title, other.title) && StrawApiPigeonUtils.deepEquals(this.uploader, other.uploader) && StrawApiPigeonUtils.deepEquals(this.durationSec, other.durationSec) && StrawApiPigeonUtils.deepEquals(this.thumbnailUrl, other.thumbnailUrl) && StrawApiPigeonUtils.deepEquals(this.isLive, other.isLive) && StrawApiPigeonUtils.deepEquals(this.hasDrm, other.hasDrm) && StrawApiPigeonUtils.deepEquals(this.videoOptions, other.videoOptions) && StrawApiPigeonUtils.deepEquals(this.audioOptions, other.audioOptions) && StrawApiPigeonUtils.deepEquals(this.subtitles, other.subtitles) && StrawApiPigeonUtils.deepEquals(this.infoToken, other.infoToken) && StrawApiPigeonUtils.deepEquals(this.entryCount, other.entryCount) && StrawApiPigeonUtils.deepEquals(this.entries, other.entries) && StrawApiPigeonUtils.deepEquals(this.hasMoreEntries, other.hasMoreEntries) && StrawApiPigeonUtils.deepEquals(this.isChannel, other.isChannel) && StrawApiPigeonUtils.deepEquals(this.videoUnavailable, other.videoUnavailable)
   }
 
   override fun hashCode(): Int {
@@ -575,10 +582,11 @@ data class MediaInfo (
     result = 31 * result + StrawApiPigeonUtils.deepHash(this.entries)
     result = 31 * result + StrawApiPigeonUtils.deepHash(this.hasMoreEntries)
     result = 31 * result + StrawApiPigeonUtils.deepHash(this.isChannel)
+    result = 31 * result + StrawApiPigeonUtils.deepHash(this.videoUnavailable)
     return result
   }
   override fun toString(): String {
-    return "MediaInfo(kind=$kind, sourceUrl=$sourceUrl, id=$id, extractorKey=$extractorKey, title=$title, uploader=$uploader, durationSec=$durationSec, thumbnailUrl=$thumbnailUrl, isLive=$isLive, hasDrm=$hasDrm, videoOptions=$videoOptions, audioOptions=$audioOptions, subtitles=$subtitles, infoToken=$infoToken, entryCount=$entryCount, entries=$entries, hasMoreEntries=$hasMoreEntries, isChannel=$isChannel)"
+    return "MediaInfo(kind=$kind, sourceUrl=$sourceUrl, id=$id, extractorKey=$extractorKey, title=$title, uploader=$uploader, durationSec=$durationSec, thumbnailUrl=$thumbnailUrl, isLive=$isLive, hasDrm=$hasDrm, videoOptions=$videoOptions, audioOptions=$audioOptions, subtitles=$subtitles, infoToken=$infoToken, entryCount=$entryCount, entries=$entries, hasMoreEntries=$hasMoreEntries, isChannel=$isChannel, videoUnavailable=$videoUnavailable)"
   }
 }
 

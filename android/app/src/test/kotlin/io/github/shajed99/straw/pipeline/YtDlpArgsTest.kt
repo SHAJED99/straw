@@ -33,6 +33,8 @@ class YtDlpArgsTest {
         val aria = YtDlpArgs.part(json, PartSpec(PartRole.SINGLE, "mp4", "mp4", null), dir, useAria2c = true)
         assertEquals(File(dir, "s.%(ext)s").absolutePath, aria[aria.indexOf("-o") + 1])
         assertEquals("aria2c:-x 4 -s 4 -k 1M", aria[aria.indexOf("--downloader-args") + 1])
+        assertFalse("--abort-on-unavailable-fragments" in aria)
+        assertTrue("--abort-on-unavailable-fragments" in YtDlpArgs.part(json, PartSpec(PartRole.SINGLE, "h", "mp4", null), dir, false, true))
     }
 
     @Test fun extrasWithAndWithoutSubtitles() {

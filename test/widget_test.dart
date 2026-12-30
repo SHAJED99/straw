@@ -11,6 +11,7 @@ import 'package:straw/download_controller.dart';
 import 'package:straw/main.dart';
 import 'package:straw/download_views.dart';
 import 'package:straw/library.dart';
+import 'package:straw/data/models/app_settings.dart';
 import 'package:straw/data/models/library_models.dart';
 
 class FakeApi extends StrawHostApi {
@@ -31,11 +32,15 @@ class FakeApi extends StrawHostApi {
   MediaInfo? playlist;
   int? expectedDuration;
   bool wrongVideo = false;
+  String? siteAnswer;
   @override
   Future<MediaInfo> getBrowserInfo(String url, int? durationSec) async {
     expectedDuration = durationSec;
     if (wrongVideo) {
       throw PlatformException(code: 'E12', message: 'Video duration changed');
+    }
+    if (siteAnswer != null) {
+      throw PlatformException(code: 'E99', message: siteAnswer);
     }
     return getInfo(url);
   }
@@ -151,7 +156,7 @@ void main() {
         await messenger.handlePlatformMessage(
           channel.name,
           channel.codec.encodeMethodCall(
-            MethodCall(method, {'url': url, 'duration': 43}),
+            MethodCall(method, {'url': url, 'duration': 43, 'private': true}),
           ),
           (data) {
             reply = channel.codec.decodeEnvelope(data!);
@@ -166,6 +171,10 @@ void main() {
         if (++opens > 1) return 'downloads';
         c.settings.value = c.settings.value!.copyWith(quickDownload: true);
         final response = await incoming('lookup') as Map;
+        // The app behind the browser must not show a private video or load its picture.
+        expect(c.fromPrivate, isTrue);
+        await tester.pump();
+        expect(find.byType(FormatPicker), findsNothing);
         expect((response['labels'] as List).first, contains('720p'));
         await incoming('cancelLookup');
         expect(c.info.value, isNull);
@@ -193,6 +202,104 @@ void main() {
       await tester.pumpAndSettle();
     },
   );
+  testWidgets('browser sheet gets a list, or the reason nothing can be saved', (
+    tester,
+  ) async {
+    const channel = DownloadController.browserChannel;
+    final messenger = tester.binding.defaultBinaryMessenger;
+    final api = FakeApi();
+    Get.put(
+      DownloadController(
+        api,
+        AppDatabase(NativeDatabase.memory()),
+        const Stream.empty(),
+      ),
+    );
+    Future<Map> lookup() async {
+      Object? reply;
+      await messenger.handlePlatformMessage(
+        channel.name,
+        channel.codec.encodeMethodCall(
+          const MethodCall('lookup', {'url': 'https://example.org/story'}),
+        ),
+        (data) => reply = channel.codec.decodeEnvelope(data!),
+      );
+      return reply as Map;
+    }
+
+    final replies = <Map>[];
+    var opens = 0;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      if (call.method != 'home') return null;
+      if (++opens > 1) return 'downloads';
+      final single = await api.getInfo('https://example.org/story');
+      MultiEntry entry(int i, String url, [String? code]) => MultiEntry(
+        index: i,
+        url: url,
+        title: 'Part $i',
+        durationSec: 60,
+        unavailableCode: code,
+      );
+      api.playlist = MediaInfo(
+        kind: InfoKind.multi,
+        sourceUrl: single.sourceUrl,
+        id: 'id',
+        extractorKey: 'Generic',
+        title: 'Two clips',
+        isLive: false,
+        hasDrm: false,
+        videoOptions: [],
+        audioOptions: [],
+        subtitles: [],
+        infoToken: 'cached',
+        entries: [
+          entry(1, 'http://example.org/1'),
+          entry(2, 'https://example.org/2'),
+          entry(3, 'https://example.org/3', 'E07'),
+          entry(4, 'internal:4'),
+        ],
+        hasMoreEntries: true,
+        isChannel: false,
+      );
+      replies.add(await lookup());
+      api.playlist = single..hasDrm = true;
+      replies.add(await lookup());
+      api.active = 1;
+      replies.add(await lookup());
+      api.active = null;
+      for (final answer in [
+        'HTTP Error 406: Not Acceptable',
+        'The extractor is attempting impersonation',
+        'Unable to extract metadata',
+      ]) {
+        api.siteAnswer = answer;
+        replies.add(await lookup());
+      }
+      return null;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    await tester.pumpWidget(const StrawApp());
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('I agree'));
+    await tester.pumpAndSettle();
+
+    expect(replies[0]['title'], 'Two clips');
+    expect(replies[0]['more'], isTrue);
+    expect(replies[0]['entries'], [
+      ['Part 1', 'https://example.org/1', 60],
+      ['Part 2', 'https://example.org/2', 60],
+    ]);
+    expect(replies[1]['code'], 'E03');
+    expect(replies[1]['error'], contains('copy'));
+    expect(replies[2]['code'], 'QUEUED');
+    expect(replies[2]['error'], isNotEmpty);
+    expect(replies.skip(3).map((r) => r['code']), ['SITE', 'SITE', 'E99']);
+    expect(replies[3]['error'], contains('blocked'));
+    expect(api.queued, isEmpty);
+    await tester.pumpWidget(const SizedBox());
+    Get.delete<DownloadController>();
+    await tester.pumpAndSettle();
+  });
   testWidgets(
     'browser rejects mismatched video without a thumbnail, formats or queue entry',
     (tester) async {
@@ -237,7 +344,14 @@ void main() {
       final messenger = tester.binding.defaultBinaryMessenger;
       const channel = DownloadController.browserChannel;
       final calls = <MethodCall>[];
+      final themes = <String>[];
+      final private = <bool>[];
       messenger.setMockMethodCallHandler(channel, (call) async {
+        if (call.method == 'settings') {
+          themes.add((call.arguments as Map)['theme'] as String);
+          private.add((call.arguments as Map)['showPrivate'] as bool);
+          return null;
+        }
         calls.add(call);
         return 'downloads';
       });
@@ -251,9 +365,25 @@ void main() {
       c.onLaunchUri('browser');
       await tester.pumpAndSettle();
       expect(calls.single.arguments, true);
+      expect(themes, ['system']);
+      await c.saveSettings(
+        c.settings.value!.copyWith(theme: ThemeChoice.light),
+      );
+      expect(themes, ['system', 'light']);
+      await tester.pumpAndSettle();
       await tester.tap(find.byTooltip('Back to browser'));
       await tester.pumpAndSettle();
       expect(calls.last.arguments, false);
+      expect(themes, ['system', 'light', 'light']);
+      expect(private, everyElement(isFalse));
+      await c.saveSettings(c.settings.value!.copyWith(showPrivateTabs: true));
+      expect(private.last, isTrue);
+      expect(
+        (await db.select(db.settingsEntries).get()).map(
+          (e) => '${e.key}=${e.value}',
+        ),
+        contains('private.capture=true'),
+      );
       await tester.pumpWidget(const SizedBox());
       Get.delete<DownloadController>();
       await tester.pumpAndSettle();
@@ -269,6 +399,7 @@ void main() {
       final messenger = tester.binding.defaultBinaryMessenger;
       const channel = DownloadController.browserChannel;
       messenger.setMockMethodCallHandler(channel, (call) async {
+        if (call.method == 'settings') return null;
         methods.add(call.method);
         return call.method == 'home'
             ? (methods.length == 1 ? 'downloads' : 'settings')
@@ -321,6 +452,7 @@ void main() {
       const channel = DownloadController.browserChannel;
       var opens = 0;
       messenger.setMockMethodCallHandler(channel, (call) async {
+        if (call.method == 'settings') return null;
         expect(call.method, 'open');
         expect(call.arguments, 'https://example.org/movie');
         opens++;
@@ -361,6 +493,77 @@ void main() {
       await tester.pumpAndSettle();
     },
   );
+  testWidgets(
+    'a page with several videos in a private tab is reviewed one by one',
+    (tester) async {
+      final api = _BrowserApi();
+      final c = Get.put(
+        DownloadController(
+          api,
+          AppDatabase(NativeDatabase.memory()),
+          const Stream.empty(),
+          sharing: true,
+        ),
+      );
+      final messenger = tester.binding.defaultBinaryMessenger;
+      const channel = DownloadController.browserChannel;
+      messenger.setMockMethodCallHandler(
+        channel,
+        (call) async => call.method == 'settings'
+            ? null
+            : {'url': 'https://example.org/list', 'private': true},
+      );
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+      await tester.pumpWidget(const StrawApp(share: true));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('I agree'));
+      await tester.pumpAndSettle();
+      api.playlist = MediaInfo(
+        kind: InfoKind.multi,
+        sourceUrl: 'https://example.org/list',
+        id: 'id',
+        extractorKey: 'Generic',
+        title: 'Two clips',
+        isLive: false,
+        hasDrm: false,
+        videoOptions: [],
+        audioOptions: [],
+        subtitles: [],
+        entries: [
+          MultiEntry(index: 1, url: 'http://example.org/1', title: 'Part 1'),
+          MultiEntry(index: 2, url: 'internal:2', title: 'Part 2'),
+        ],
+        hasMoreEntries: false,
+        isChannel: false,
+      );
+      final open = find.text('Open in Straw Browser');
+      await tester.ensureVisible(open);
+      await tester.pumpAndSettle();
+      await tester.tap(open);
+      await tester.pumpAndSettle();
+      expect(find.text('Choose a video'), findsOneWidget);
+      expect(find.byType(CheckboxListTile), findsNothing);
+      expect(find.textContaining('Saved files remain'), findsOneWidget);
+      api.playlist = null;
+      await tester.tap(find.text('Part 2'));
+      await tester.pumpAndSettle();
+      expect(c.info.value!.kind, InfoKind.multi);
+      await tester.tap(find.text('Part 1'));
+      await tester.pumpAndSettle();
+      expect(c.info.value!.sourceUrl, 'https://example.org/1');
+      expect(c.fromPrivate, isTrue);
+      expect(find.byType(Image), findsNothing);
+      await tester.ensureVisible(find.textContaining('720p'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.textContaining('720p'));
+      await tester.pumpAndSettle();
+      expect(find.text('File name'), findsOneWidget);
+      expect(api.queued, isEmpty);
+      await tester.pumpWidget(const SizedBox());
+      Get.delete<DownloadController>();
+      await tester.pumpAndSettle();
+    },
+  );
   setUp(() => Get.testMode = true);
   tearDown(Get.reset);
   test('direct files with unknown height keep their original format label', () {
@@ -375,6 +578,19 @@ void main() {
         ),
       ),
       'Original · MP4',
+    );
+    expect(
+      videoLabel(
+        VideoOption(
+          height: 640,
+          codecLabel: 'H.264',
+          container: 'MP4',
+          needsProcessing: false,
+          mayNotPlayOnOldPhones: false,
+          silent: true,
+        ),
+      ),
+      '640p · H.264 · MP4 · No sound',
     );
   });
 

@@ -2,10 +2,12 @@ package io.github.shajed99.straw.bridge
 
 import io.github.shajed99.straw.browser.BrowserSource
 import io.github.shajed99.straw.browser.StrawBrowser
+import io.github.shajed99.straw.browser.blockCapture
 import io.flutter.plugin.common.MethodChannel
 import io.github.shajed99.straw.notify.Notifications
 import android.content.Context
 import android.content.Intent
+import android.content.res.Configuration
 import io.flutter.FlutterInjector
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.android.FlutterActivityLaunchConfigs.BackgroundMode
@@ -17,7 +19,29 @@ abstract class BridgeActivity : FlutterActivity() {
     private var activeDownloads = 0
     private var browser: MethodChannel? = null
     private var viewer: StrawBrowser? = null
+    /** Straw's Theme setting: light, dark or system. */
+    private var theme = "system"
+    private var themeSent = false
+    private var showPrivate = false
+    /** Android keeps this per app, so the next start opens in the right colours. */
+    private fun rememberTheme(next: String) {
+        theme = next
+        themeSent = true
+        if (android.os.Build.VERSION.SDK_INT < 31) return
+        getSystemService(android.app.UiModeManager::class.java).setApplicationNightMode(when (next) {
+            "light" -> android.app.UiModeManager.MODE_NIGHT_NO
+            "dark" -> android.app.UiModeManager.MODE_NIGHT_YES
+            else -> android.app.UiModeManager.MODE_NIGHT_AUTO
+        })
+    }
+    private fun dark() = when (theme) {
+        "light" -> false
+        "dark" -> true
+        else -> resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
+    }
     internal fun selectedPlaylist() = viewer?.selectedRequest
+    /** The page the user is on, or chose a video from, is in a private tab. */
+    internal fun inPrivateTab() = viewer?.inPrivateTab == true
     private var diagnostics: io.flutter.plugin.common.MethodChannel? = null
     private var api: StrawApiImpl? = null
     open val share = false
@@ -69,6 +93,14 @@ abstract class BridgeActivity : FlutterActivity() {
                         viewer?.showCount(activeDownloads)
                         result.success(null)
                     }
+                    call.method == "settings" -> {
+                        showPrivate = call.argument<Boolean>("showPrivate") == true
+                        viewer?.protect()
+                        val next = call.argument<String>("theme") ?: "system"
+                        if (next != theme || !themeSent) rememberTheme(next)
+                        viewer?.restyle()
+                        result.success(null)
+                    }
                     call.method == "dispose" -> {
                         viewer?.dispose()
                         viewer = null
@@ -79,9 +111,11 @@ abstract class BridgeActivity : FlutterActivity() {
                         result.error("invalid", "Use a public HTTPS page.", null)
                     viewer?.isShowing == true -> result.error("busy", "Browser already open.", null)
                     else -> try {
-                        val dialog = viewer ?: StrawBrowser(this@BridgeActivity, if (share) null else this) { callback ->
+                        val dialog = viewer ?: StrawBrowser(this@BridgeActivity, ::dark, { showPrivate }, if (share) null else this) { callback ->
                             requireNotNull(api).pickFolder(callback)
                         }.also { viewer = it }
+                        // Left over from a private video that could not be added.
+                        if (!share) window.blockCapture(false)
                         dialog.showCount(activeDownloads)
                         dialog.open(if (call.method == "open") page else null) { result.success(it) }
                         if (call.method == "home" && call.arguments == true) dialog.route("browser")
@@ -93,7 +127,7 @@ abstract class BridgeActivity : FlutterActivity() {
                 }
             }
         }
-        diagnostics = io.github.shajed99.straw.core.Diagnostics.bind(this, flutterEngine.dartExecutor.binaryMessenger)
+        diagnostics = io.github.shajed99.straw.core.Diagnostics.bind(this, flutterEngine.dartExecutor.binaryMessenger, ::inPrivateTab)
         api = StrawApiImpl(this, flutterEngine.dartExecutor.binaryMessenger)
     }
 
@@ -107,6 +141,11 @@ abstract class BridgeActivity : FlutterActivity() {
         api?.dispose()
         api = null
         super.cleanUpFlutterEngine(flutterEngine)
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        viewer?.restyle()
     }
 
     override fun onPause() {

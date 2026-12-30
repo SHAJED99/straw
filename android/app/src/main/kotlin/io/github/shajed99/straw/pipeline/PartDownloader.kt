@@ -24,6 +24,7 @@ data class DownloadedParts(
  * Parts run in parallel unless [lowRam]; the extras (thumbnail, subtitles) run beside them and
  * never fail the task. A part whose finished file is already in the work dir is skipped, and
  * yt-dlp's `--continue` resumes `.part` files, so Retry and resume do not download again.
+ * The caller first removes what another plan left behind ([dropOtherFormats]).
  * Cancelling the caller kills the processes (YtDlpRunner).
  */
 class PartDownloader(private val ytdlp: YtDlpRunner) {
@@ -40,13 +41,12 @@ class PartDownloader(private val ytdlp: YtDlpRunner) {
         fun report() = onProgress(sumProgress(plan.parts, latest))
 
         suspend fun part(spec: PartSpec): Pair<PartRole, File> {
-            dropOtherFormat(workDir, spec)
             finishedFile(workDir, spec.role.stem)?.let { done ->
                 latest[spec.role] = PartProgress(done.length(), done.length(), null, null)
                 report()
                 return spec.role to done
             }
-            ytdlp.run(YtDlpArgs.part(infoJson, spec, workDir, plan.useAria2c)) { line ->
+            ytdlp.run(YtDlpArgs.part(infoJson, spec, workDir, plan.useAria2c, plan.failOnMissingPieces)) { line ->
                 ProgressParser.parse(line)?.let {
                     latest[spec.role] = it
                     report()
@@ -96,15 +96,26 @@ class PartDownloader(private val ytdlp: YtDlpRunner) {
         private val UNFINISHED = listOf(".part", ".ytdl", ".aria2", ".temp")
 
         /**
-         * A later run fetches fresh info and may resolve to another format. Its bytes must not be
-         * appended to a partial file of the old one, so those files go. `format.<stem>` records the id.
+         * A later run fetches fresh info and may resolve to another format, or to two streams instead
+         * of one file. Its bytes must not be appended to a partial file of the old one, so those files
+         * go. `format.<stem>` records the id.
          */
-        internal fun dropOtherFormat(workDir: File, spec: PartSpec) {
-            val marker = File(workDir, "format.${spec.role.stem}")
-            if (marker.isFile && marker.readText() != spec.formatId) {
-                workDir.listFiles()?.filter { it.name.startsWith("${spec.role.stem}.") }?.forEach { it.delete() }
+        internal fun dropOtherFormats(workDir: File, parts: List<PartSpec>) {
+            for (role in PartRole.entries) {
+                val marker = File(workDir, "format.${role.stem}")
+                val id = parts.firstOrNull { it.role == role }?.formatId
+                if (marker.isFile && marker.readText() != id) {
+                    workDir.listFiles()?.filter { it.name.startsWith("${role.stem}.") }?.forEach { it.delete() }
+                    File(workDir, "conv.m4a").delete()
+                    marker.delete()
+                }
+                if (id != null) marker.writeText(id)
             }
-            marker.writeText(spec.formatId)
+        }
+
+        /** Some of the media is already on disk, finished or not. */
+        internal fun hasBytes(workDir: File): Boolean = workDir.listFiles().orEmpty().any { f ->
+            PartRole.entries.any { f.name.startsWith("${it.stem}.") } && !f.name.endsWith(".ytdl") && f.length() > 0
         }
 
         /** `<stem>.<ext>` once yt-dlp has finished it; null while only partial files exist. */

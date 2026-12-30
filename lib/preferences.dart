@@ -216,6 +216,14 @@ class Preferences extends GetView<DownloadController> {
           onChanged: (v) => c.saveSettings(s.copyWith(clipboardDetection: v)),
         ),
         SwitchListTile(
+          title: const Text('Show private tabs in screenshots'),
+          subtitle: const Text(
+            'Also in screen recording and mirroring. Other apps that capture the screen can see them too.',
+          ),
+          value: s.showPrivateTabs,
+          onChanged: (v) => c.saveSettings(s.copyWith(showPrivateTabs: v)),
+        ),
+        SwitchListTile(
           title: const Text('Check for app updates'),
           subtitle: const Text('Once a day on GitHub'),
           value: s.appUpdateAutoCheck,
@@ -333,7 +341,7 @@ class AboutSection extends GetView<DownloadController> {
           () => Diagnostics.channel.invokeMethod<void>(
             'shareApp',
             'Save videos to your gallery with Straw for Android. No ads.\n'
-            'https://shajed99.github.io/straw/',
+                'https://shajed99.github.io/straw/',
           ),
         ),
       ),

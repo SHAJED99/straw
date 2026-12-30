@@ -50,25 +50,29 @@ object Remuxer {
                 val fmt = ex.getTrackFormat(idx)
                 if (fmt.containsKey(MediaFormat.KEY_DURATION)) durationUs = maxOf(durationUs, fmt.getLong(MediaFormat.KEY_DURATION))
                 val cap = if (fmt.containsKey(MediaFormat.KEY_MAX_INPUT_SIZE)) fmt.getInteger(MediaFormat.KEY_MAX_INPUT_SIZE) else 0
-                sources += Source(ex, muxer.addTrack(fmt), ByteBuffer.allocateDirect(maxOf(cap, 2 shl 20)))
+                sources += Source(ex, muxer.addTrack(fmt), ByteBuffer.allocateDirect(maxOf(cap, 2 shl 20)), input.mimePrefix == "audio/")
             }
             check(sources.isNotEmpty()) { "no tracks to copy" }
             muxer.start()
+            val clock = Clock(sources)
+            sources.forEach(clock::next)
             val info = MediaCodec.BufferInfo()
             var lastReport = 0L
             while (true) {
                 if (cancelled()) throw Cancelled()
                 // Take the source whose next sample is earliest, so the output is interleaved.
-                val s = sources.filter { !it.done }.minByOrNull { it.ex.sampleTime } ?: break
+                val s = sources.filter { !it.done }.minByOrNull { it.timeUs } ?: break
                 val n = s.ex.readSampleData(s.buf, 0)
                 if (n < 0) { s.done = true; continue }
-                info.set(0, n, s.ex.sampleTime, toCodecFlags(s.ex.sampleFlags))
+                info.set(0, n, s.timeUs, toCodecFlags(s.ex.sampleFlags))
                 muxer.writeSampleData(s.track, s.buf, info)
                 if (durationUs > 0 && info.presentationTimeUs - lastReport > 1_000_000) {
                     lastReport = info.presentationTimeUs
                     onProgress((info.presentationTimeUs.toDouble() / durationUs).coerceIn(0.0, 1.0))
                 }
+                s.writtenUs = maxOf(s.writtenUs, s.timeUs)
                 s.ex.advance()
+                clock.next(s)
             }
             muxer.stop()
             onProgress(1.0)
@@ -76,6 +80,19 @@ object Remuxer {
             sources.forEach { it.ex.release() }
             // release() stops a started muxer, which throws when the copy did not finish.
             runCatching { muxer.release() }
+        }
+    }
+
+    /** The MIME type of the first track of [file] with this prefix, or null when it has none. */
+    fun trackMime(file: File, mimePrefix: String): String? {
+        val ex = MediaExtractor()
+        return try {
+            ex.setDataSource(file.absolutePath)
+            (0 until ex.trackCount).firstNotNullOfOrNull { i ->
+                ex.getTrackFormat(i).getString(MediaFormat.KEY_MIME)?.takeIf { it.startsWith(mimePrefix) }
+            }
+        } finally {
+            ex.release()
         }
     }
 
@@ -88,7 +105,43 @@ object Remuxer {
         return f
     }
 
-    private class Source(val ex: MediaExtractor, val track: Int, val buf: ByteBuffer) {
+    private class Source(val ex: MediaExtractor, val track: Int, val buf: ByteBuffer, val audio: Boolean) {
         var done = false
+        /** Output time of the sample the extractor is at. */
+        var timeUs = 0L
+        /** Latest output time written so far. */
+        var writtenUs = 0L
+        var newestUs = Long.MIN_VALUE
+        /** How many times this track's clock has started again. */
+        var restarts = 0
+    }
+
+    /**
+     * Streams joined from several clips (an intro or an advert before the video) start their clock
+     * again at each join, which MediaMuxer refuses. The time then runs on from where the output is.
+     * Every track uses the same shift for the same join, so picture and sound stay together.
+     */
+    private class Clock(private val sources: List<Source>) {
+        private val shifts = mutableListOf(0L)
+
+        fun next(s: Source) {
+            val raw = s.ex.sampleTime
+            if (raw < 0) return // the end; readSampleData reports it
+            // Frames are stored out of order, but only by a fraction of a second.
+            if (s.newestUs != Long.MIN_VALUE && s.newestUs - raw > RESTART_US) {
+                s.restarts++
+                if (shifts.size == s.restarts) shifts += sources.maxOf { it.writtenUs } + FRAME_US - raw
+                s.newestUs = raw
+            }
+            s.newestUs = maxOf(s.newestUs, raw)
+            s.timeUs = raw + shifts[s.restarts]
+            // The sound of one clip may run a little past its picture; it must still move forward.
+            if (s.audio && s.restarts > 0) s.timeUs = maxOf(s.timeUs, s.writtenUs + 1)
+        }
+
+        private companion object {
+            const val RESTART_US = 1_000_000L
+            const val FRAME_US = 33_000L
+        }
     }
 }

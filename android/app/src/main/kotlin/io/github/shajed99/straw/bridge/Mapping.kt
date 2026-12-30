@@ -19,18 +19,17 @@ internal fun isWebUrl(value: String?): Boolean =
 
 internal fun YtInfo.media(url: String, token: String, av1: Boolean): MediaInfo {
     val list = entries.orEmpty()
-    val live = isLive == true || liveStatus in setOf("is_live", "is_upcoming")
-    val drm = hasDrm == true || (formats.isNotEmpty() && formats.all { it.hasDrm == true })
-    val single = !isPlaylist && !live && !drm
+    val video = if (single) FormatResolver.videoOptions(this, av1) else emptyList()
     return MediaInfo(
         if (isPlaylist) InfoKind.MULTI else InfoKind.SINGLE, url, id, extractorKey,
-        title ?: url, uploader, duration?.toLong(), thumbnail, live, drm,
-        if (single) FormatResolver.videoOptions(this, av1) else emptyList(),
+        title ?: url, uploader, duration?.toLong(), thumbnail, live, protected,
+        video,
         if (single) FormatResolver.audioOptions(this) else emptyList(),
         if (single) FormatResolver.subtitles(this) else emptyList(),
         token.takeIf { single }, playlistCount?.toLong(), list.page(0),
         isPlaylist && (playlistCount?.let { it > list.size } ?: (list.size >= 50)),
         isPlaylist && (playlistCount == null || extractorKey.contains("channel", true)),
+        videoUnavailable = single && FormatResolver.videoUnavailable(this, video),
     )
 }
 

@@ -8,7 +8,10 @@ enum ThemeChoice { system, light, dark }
 
 @freezed
 abstract class FolderSetting with _$FolderSetting {
-  const factory FolderSetting({required String treeUri, required String displayName}) = _FolderSetting;
+  const factory FolderSetting({
+    required String treeUri,
+    required String displayName,
+  }) = _FolderSetting;
 }
 
 /// User settings (SDD 6.5, PRD settings defaults). Stored by [SettingsCodec].
@@ -26,6 +29,8 @@ abstract class AppSettings with _$AppSettings {
     String? subtitleLang,
     @Default(false) bool clipboardDetection,
     @Default(ThemeChoice.system) ThemeChoice theme,
+    @Default(false)
+    bool showPrivateTabs, // in screenshots, recording and mirroring
     @Default(true) bool engineAutoCheck,
     @Default(true) bool appUpdateAutoCheck,
     @Default(0) int acceptedNoticeVersion,
@@ -36,14 +41,20 @@ abstract class AppSettings with _$AppSettings {
 extension AppSettingsX on AppSettings {
   /// The queue settings the native side needs (StrawHostApi.configure).
   DownloadConfig toDownloadConfig() => DownloadConfig(
-        parallelDownloads: parallelDownloads,
-        wifiOnly: wifiOnly,
-        videoTreeUri: videoFolder?.treeUri,
-        audioTreeUri: audioFolder?.treeUri,
-      );
+    parallelDownloads: parallelDownloads,
+    wifiOnly: wifiOnly,
+    videoTreeUri: videoFolder?.treeUri,
+    audioTreeUri: audioFolder?.treeUri,
+  );
 
   FormatChoice get defaultChoice => switch (defaultKind) {
-        MediaKind.video => FormatChoice(kind: MediaKind.video, maxHeight: defaultMaxHeight),
-        MediaKind.audio => FormatChoice(kind: MediaKind.audio, audioFormat: defaultAudioFormat),
-      };
+    MediaKind.video => FormatChoice(
+      kind: MediaKind.video,
+      maxHeight: defaultMaxHeight,
+    ),
+    MediaKind.audio => FormatChoice(
+      kind: MediaKind.audio,
+      audioFormat: defaultAudioFormat,
+    ),
+  };
 }

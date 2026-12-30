@@ -8,6 +8,7 @@ import androidx.work.WorkInfo
 import androidx.work.WorkerParameters
 import io.github.shajed99.straw.core.ServiceLocator
 import kotlinx.coroutines.CancellationException
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * Foreground (dataSync) worker that runs the queue until it is idle (SDD 7.4, 8.3;
@@ -16,6 +17,15 @@ import kotlinx.coroutines.CancellationException
 class DownloadWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, params) {
 
     override suspend fun doWork(): Result {
+        alive.incrementAndGet()
+        try {
+            return runQueue()
+        } finally {
+            alive.decrementAndGet()
+        }
+    }
+
+    private suspend fun runQueue(): Result {
         val sl = ServiceLocator
         sl.recovered.await()
         try {
@@ -50,7 +60,9 @@ class DownloadWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(c
     override suspend fun getForegroundInfo(): ForegroundInfo =
         ServiceLocator.notifications.foregroundInfo(active = 0, total = 0)
 
-    private companion object {
-        const val TAG = "Straw"
+    companion object {
+        /** Workers between start and end in this process; an earlier process does not count. */
+        internal val alive = AtomicInteger()
+        private const val TAG = "Straw"
     }
 }

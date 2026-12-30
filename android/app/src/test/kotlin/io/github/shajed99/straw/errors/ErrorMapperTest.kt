@@ -1,6 +1,7 @@
 package io.github.shajed99.straw.errors
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.IOException
@@ -58,5 +59,13 @@ class ErrorMapperTest {
         assertEquals(ErrorCode.E99, ErrorMapper.fromThrowable(IllegalStateException("x")).code)
         val own = StrawError(ErrorCode.E10, "media")
         assertEquals(own, ErrorMapper.fromThrowable(own))
+    }
+
+    @Test fun onlyAServersNoIsARefusal() {
+        fun refused(raw: String) = ErrorMapper.isRefusal(ErrorMapper.fromEngine(raw))
+        for (n in listOf(403, 404, 410)) assertTrue(refused("ERROR: unable to download video data: HTTP Error $n: x"))
+        for (raw in listOf("ERROR: HTTP Error 429: Too Many Requests", "ERROR: HTTP Error 503: x", "ERROR: boom",
+            "ERROR: HTTP Error 4031", "ERROR: [x] This video is DRM protected. HTTP Error 403"))
+            assertFalse(raw, refused(raw))
     }
 }

@@ -7,6 +7,7 @@ import io.github.shajed99.straw.bridge.TaskStatus
 import io.github.shajed99.straw.data.Progress
 import io.github.shajed99.straw.data.TaskEntity
 import io.github.shajed99.straw.data.TaskRepository
+import io.github.shajed99.straw.errors.ErrorCode
 import io.github.shajed99.straw.errors.ErrorMapper
 import io.github.shajed99.straw.errors.StrawError
 import io.github.shajed99.straw.media.SubtitleConverter
@@ -53,11 +54,14 @@ class TaskRunner(
         runSteps()
     } catch (e: CancellationException) {
         throw e
-    } catch (e: StrawError) {
-        TaskOutcome.Failed(e)
     } catch (t: Throwable) {
-        Log.e(TAG, "task ${task.id} failed", t)
-        TaskOutcome.Failed(ErrorMapper.fromThrowable(t))
+        if (t !is StrawError) Log.e(TAG, "task ${task.id} failed", t)
+        val error = ErrorMapper.fromThrowable(t)
+        // A Retry starts with the best file again, unless the second copy can be continued.
+        val dir = workDirs.of(task.id)
+        val resumable = error.code in setOf(ErrorCode.E05, ErrorCode.E06) || ErrorMapper.isRefusal(error)
+        if (!resumable || !PartDownloader.hasBytes(dir)) File(dir, REFUSED).delete()
+        TaskOutcome.Failed(error)
     }
 
     private suspend fun runSteps(): TaskOutcome.Completed {
@@ -70,23 +74,51 @@ class TaskRunner(
             repo.clearOutput(id)
         }
 
-        val (ytInfo, infoJson) = withRetries(TaskStage.PREPARING) { info.forTask(task) }
+        val (ytInfo, infoJson) = withRetries(TaskStage.PREPARING) { info.forTask(task, workDir) }
         val choice = FormatChoice(task.kind, task.maxHeight?.toLong(), task.audioFormat)
         val langs = task.subtitleLangs.split(',').filter { it.isNotBlank() }
-        val plan = FormatResolver.plan(ytInfo, choice, langs, av1InMp4())
         val resolvedTitle = if (task.customName != null) task.title ?: ytInfo.title else ytInfo.title
-        repo.setPlan(id, plan, resolvedTitle, ytInfo.thumbnail, ytInfo.duration?.toLong(), infoJson.nameWithoutExtension)
-        Log.i(TAG, "task $id: ${plan.label}, parts ${plan.parts.joinToString { "${it.role.stem}=${it.formatId}" }}")
 
-        SpaceChecker.check(plan, workDir, null)
+        // Formats the site refused in this or an earlier run, so a resumed task does not start over.
+        val refusedFile = File(workDir, REFUSED)
+        var refused = runCatching { refusedFile.readLines().toSet() }.getOrDefault(emptySet())
+        fun alternative() = FormatResolver.alternative(ytInfo, choice, langs, av1InMp4(), refused)
+        var plan = alternative() ?: FormatResolver.plan(ytInfo, choice, langs, av1InMp4())
+        var refusal: StrawError? = null
+        var fetched: DownloadedParts? = null
+        while (fetched == null) {
+            repo.setPlan(id, plan, resolvedTitle, ytInfo.thumbnail, ytInfo.duration?.toLong(), infoJson.nameWithoutExtension)
+            Log.i(TAG, "task $id: ${plan.label}, parts ${plan.parts.joinToString { "${it.role.stem}=${it.formatId}" }}")
 
-        // A Retry after processing finished reuses out.<ext>; the parts are already gone.
-        val parts = if (Processor.finishedOutput(plan, workDir) != null) {
-            Log.i(TAG, "task $id: reusing the processed file")
-            DownloadedParts(emptyMap(), PartDownloader.thumbnailIn(workDir), PartDownloader.subtitlesIn(workDir))
-        } else {
-            withRetries(TaskStage.DOWNLOADING) { downloadOnce(plan, infoJson, workDir) }
+            // Old bytes this plan cannot use must not count as downloaded.
+            PartDownloader.dropOtherFormats(workDir, plan.parts)
+            val finished = Processor.finishedOutput(plan, workDir)
+            SpaceChecker.check(plan, workDir, null, finished)
+
+            // A Retry after processing finished reuses out.<ext>; the parts are already gone.
+            if (finished != null) {
+                Log.i(TAG, "task $id: reusing the processed file")
+                fetched = DownloadedParts(emptyMap(), PartDownloader.thumbnailIn(workDir), PartDownloader.subtitlesIn(workDir))
+                break
+            }
+            try {
+                fetched = withRetries(TaskStage.DOWNLOADING) { downloadOnce(plan, infoJson, workDir) }
+            } catch (e: StrawError) {
+                val isRefusal = ErrorMapper.isRefusal(e)
+                if (isRefusal) refusal = refusal ?: e
+                // With bytes on disk the link has only expired: Retry continues them with a fresh one.
+                val other = if (isRefusal && !PartDownloader.hasBytes(workDir)) {
+                    refused = refused + plan.parts.map { it.formatId }
+                    alternative()
+                } else null
+                // The first refusal says more than a vague failure of the second copy.
+                if (other == null) throw if (isRefusal || e.code == ErrorCode.E99) refusal ?: e else e
+                Log.i(TAG, "task $id: the site refused $refused; trying another copy")
+                refusedFile.writeText(refused.joinToString("\n"))
+                plan = other
+            }
         }
+        val parts = checkNotNull(fetched)
 
         val file = if (plan.needsProcessing) {
             val stage = if (plan.processing is Processing.ConvertAudio) TaskStage.CONVERTING else TaskStage.MERGING
@@ -208,5 +240,6 @@ class TaskRunner(
 
     private companion object {
         const val TAG = "Straw"
+        const val REFUSED = "refused"
     }
 }

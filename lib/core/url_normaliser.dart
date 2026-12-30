@@ -5,14 +5,18 @@ abstract final class UrlNormaliser {
   static String normalise(Uri url) {
     final scheme = url.scheme.toLowerCase();
     final host = url.host.toLowerCase();
-    final defaultPort = (scheme == 'http' && url.port == 80) || (scheme == 'https' && url.port == 443);
+    final defaultPort =
+        (scheme == 'http' && url.port == 80) ||
+        (scheme == 'https' && url.port == 443);
 
     // Keep the remaining parameters in their original order, including repeats.
     final kept = <String>[];
     if (url.query.isNotEmpty) {
       for (final part in url.query.split('&')) {
         if (part.isEmpty) continue;
-        final name = Uri.decodeQueryComponent(part.split('=').first).toLowerCase();
+        final name = Uri.decodeQueryComponent(
+          part.split('=').first,
+        ).toLowerCase();
         if (_dropExact.contains(name) || name.startsWith('utm_')) continue;
         kept.add(part);
       }
@@ -24,6 +28,10 @@ abstract final class UrlNormaliser {
     if (url.hasPort && !defaultPort) b.write(':${url.port}');
     b.write(url.path);
     if (kept.isNotEmpty) b.write('?${kept.join('&')}');
+    // Some sites put the page itself after # ("#/video/1"); a plain #part is dropped.
+    if (url.fragment.startsWith('/') || url.fragment.startsWith('!')) {
+      b.write('#${url.fragment}');
+    }
     return b.toString();
   }
 }

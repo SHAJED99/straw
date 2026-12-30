@@ -26,13 +26,15 @@ object AudioTranscoder {
         onProgress: (Double) -> Unit = {},
         cancelled: () -> Boolean = { false },
         inProcessOpus: Boolean = true,
+        /** The four channels are front left, right, centre and rear centre, not two pairs. */
+        onRearCentre: () -> Unit = {},
     ) {
         if (inProcessOpus) {
             // Fast path for yt-dlp's Opus WebM parts: our own reader plus libopus.
             val webm = try { WebmAudioReader(file) } catch (e: Exception) { null }
             if (webm != null) webm.use {
                 if (it.codecId == "A_OPUS") {
-                    decodeOpus(it.channels, it.codecPrivate?.let { h -> OpusDecoder.preSkip(ByteBuffer.wrap(h)) } ?: 0,
+                    decodeOpus(it.channels, it.codecPrivate?.let(ByteBuffer::wrap),
                         it.durationUs, { b, t -> it.readPacket(b).also { _ -> t[0] = it.timeUs } }, onFormat, onPcm, onProgress, cancelled)
                     return
                 }
@@ -47,13 +49,16 @@ object AudioTranscoder {
         val durationUs = if (inFmt.containsKey(MediaFormat.KEY_DURATION)) inFmt.getLong(MediaFormat.KEY_DURATION) else 0L
         if (inProcessOpus && inFmt.getString(MediaFormat.KEY_MIME) == MediaFormat.MIMETYPE_AUDIO_OPUS) {
             try {
-                val skip = inFmt.getByteBuffer("csd-0")?.let { OpusDecoder.preSkip(it) } ?: 0
-                decodeOpus(inFmt.getInteger(MediaFormat.KEY_CHANNEL_COUNT), skip, durationUs,
+                decodeOpus(inFmt.getInteger(MediaFormat.KEY_CHANNEL_COUNT), inFmt.getByteBuffer("csd-0"), durationUs,
                     { b, t -> t[0] = ex.sampleTime; ex.readSampleData(b, 0).also { if (it >= 0) ex.advance() } },
                     onFormat, onPcm, onProgress, cancelled)
             } finally { ex.release() }
             return
         }
+        // AAC's channel configuration 4 is 4.0; every other source of four channels is two pairs.
+        val csd = inFmt.getByteBuffer("csd-0")
+        if (inFmt.getString(MediaFormat.KEY_MIME) == MediaFormat.MIMETYPE_AUDIO_AAC && csd != null && csd.remaining() >= 2 &&
+            isFourZero(csd.get(csd.position()).toInt(), csd.get(csd.position() + 1).toInt())) onRearCentre()
         val dec = MediaCodec.createDecoderByType(inFmt.getString(MediaFormat.KEY_MIME)!!)
         try {
             dec.configure(inFmt, null, null, 0)
@@ -130,7 +135,8 @@ object AudioTranscoder {
      */
     private fun decodeOpus(
         channels: Int,
-        preSkip: Int,
+        /** The track's OpusHead block. */
+        head: ByteBuffer?,
         durationUs: Long,
         /** Reads one packet into the buffer, puts its time (us) in the array; returns its size or -1. */
         nextPacket: (ByteBuffer, LongArray) -> Int,
@@ -139,10 +145,9 @@ object AudioTranscoder {
         onProgress: (Double) -> Unit,
         cancelled: () -> Boolean,
     ) {
-        require(channels in 1..2) { "Opus with $channels channels is not supported" }
-        var skip = preSkip
+        var skip = head?.let(OpusDecoder::preSkip) ?: 0
         val buf = ByteBuffer.allocateDirect(64 * 1024)
-        OpusDecoder(channels).use { dec ->
+        OpusDecoder(channels, head).use { dec ->
             onFormat(OpusDecoder.SAMPLE_RATE, channels)
             var lastReport = 0L
             val time = LongArray(1)
@@ -168,6 +173,48 @@ object AudioTranscoder {
         onProgress(1.0)
     }
 
+    /** [decode], with surround sound mixed down to stereo. */
+    private fun decodeStereo(
+        file: File, onFormat: (Int, Int) -> Unit, onPcm: (ShortArray, Int, Long) -> Unit,
+        onProgress: (Double) -> Unit, cancelled: () -> Boolean,
+    ) {
+        var channels = 2
+        var pairs = true
+        decode(file,
+            onFormat = { rate, ch -> channels = ch; onFormat(rate, minOf(ch, 2)) },
+            onPcm = { pcm, frames, pts -> onPcm(if (channels > 2) downmix(pcm, frames, channels, pairs) else pcm, frames, pts) },
+            onProgress = onProgress, cancelled = cancelled, onRearCentre = { pairs = false })
+    }
+
+    /** AAC's AudioSpecificConfig: 5 bits object type, 4 bits rate (15 = written out), 4 bits channels. */
+    internal fun isFourZero(first: Int, second: Int): Boolean =
+        (first and 7 shl 1 or (second shr 7 and 1)) != 15 && (second shr 3 and 0xF) == 4
+
+    /**
+     * Front left and right, plus the centre and the speakers of each side at -3 dB, scaled so that
+     * nothing clips. Android's order is FL FR FC LFE BL BR SL SR; up to 5 channels have no LFE. Four
+     * channels are two pairs ([quad]) or FL FR FC and a rear centre; 7 channels also end with one.
+     */
+    internal fun downmix(pcm: ShortArray, frames: Int, channels: Int, quad: Boolean = true): ShortArray {
+        val twoPairs = channels == 4 && quad
+        val centre = if (twoPairs) -1 else 2
+        val sides = if (twoPairs) 2 else if (channels <= 5) 3 else 4
+        val pairs = (channels - sides) / 2
+        val rear = if ((channels - sides) % 2 == 1) channels - 1 else -1
+        val part = 0.7071f
+        val scale = 1f / (1f + part * (pairs + (if (centre >= 0) 1 else 0) + if (rear >= 0) 1 else 0))
+        val out = ShortArray(frames * 2)
+        for (i in 0 until frames) for (side in 0..1) {
+            val at = i * channels
+            var sum = pcm[at + side].toFloat()
+            if (centre >= 0) sum += part * pcm[at + centre]
+            if (rear >= 0) sum += part * pcm[at + rear]
+            for (p in 0 until pairs) sum += part * pcm[at + sides + p * 2 + side]
+            out[i * 2 + side] = (sum * scale).toInt().toShort()
+        }
+        return out
+    }
+
     /** Audio part to MP3 at [kbps] (CBR), written to [out]. */
     fun toMp3(
         input: File, out: OutputStream, kbps: Int, quality: Int = 3,
@@ -175,9 +222,8 @@ object AudioTranscoder {
     ) {
         var lame: LameEncoder? = null
         try {
-            decode(input,
+            decodeStereo(input,
                 onFormat = { rate, ch ->
-                    require(ch in 1..2) { "MP3 needs mono or stereo, got $ch channels" }
                     lame?.close(); lame = LameEncoder(rate, ch, kbps, quality)
                 },
                 onPcm = { pcm, frames, _ ->
@@ -261,7 +307,7 @@ object AudioTranscoder {
         }
 
         try {
-            decode(input,
+            decodeStereo(input,
                 onFormat = { r, ch ->
                     rate = r; channels = ch
                     val f = MediaFormat.createAudioFormat(MediaFormat.MIMETYPE_AUDIO_AAC, r, ch).apply {

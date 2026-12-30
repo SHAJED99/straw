@@ -33,20 +33,22 @@ The user taps **Share → Straw** on a video in any app, picks a quality, and th
 
 ## Browser and Downloads (FR-20, prerelease only)
 
-The launcher opens browser home after onboarding. Back, Forward, Menu and Tabs form the bottom toolbar. Open Downloads from Menu or the home shortcut. Downloads shows the active queue, completed files and an Add link action. Back restores the current page. A floating action offers media detected on that page.
+The launcher opens browser home after onboarding. Back, Forward, Menu and Tabs form the bottom toolbar. Open Downloads from Menu or the home shortcut. Downloads shows the active queue, completed files and an Add link action. Back restores the current page. A floating action offers media detected on that page. When none was detected it reads **Find video** and looks the page up.
 
 Progress and failure notifications open the queue. A completion opens the saved file. The download summary and launcher shortcut offer Add link. Android Share opens the format picker. Opening a supported public HTTPS link with Straw creates a normal tab. HTTP links in the browser open over HTTPS.
 
 **Browser navigation.** Show tab previews with new and close actions. Separate normal and private tabs. The menu gives access to bookmarks, history, find on page, desktop view, sharing, Downloads and Settings. Back exits full screen or a sheet before navigating away. A user can check a transfer and return to the same tab.
 
+**Appearance.** The browser, its dialogs and the save sheet use the same Material 3 colours as the rest of Straw and follow the Theme setting. Changing the theme keeps open pages. Sites that offer a dark version follow it too. Private pages have their own background colour.
+
 **Save a video**
 
 1. Play a video and long-press it. Choose **Download video**. The full-screen download icon and media toolbar open the same save flow. The toolbar remains useful when a site covers its video with custom controls.
-2. Prefer the pressed video. When the match is uncertain, list detected sources by host, type and name. Let the user decide. If nothing is available, suggest starting playback or explain the restriction.
+2. Prefer the pressed video. When the match is uncertain, list detected sources by host, type and name. Let the user decide. With no certain match, Straw looks up the page itself and shows files and players found on it as alternatives. A page with several videos shows a list. If nothing is available, suggest starting playback or explain the restriction.
 3. Show title, thumbnail, duration and file size when available. Offer only supported video qualities and audio formats. A single direct file can show **Original**. Unknown sizes stay unspecified.
 4. Let the user edit the filename and choose a permitted folder. **Download** adds one task, even if tapped twice. Quick download never skips this review. Cancel returns to the page without a task.
 
-**Private tabs.** Explain that downloads remain in the shared queue, Library and chosen folder. Closing the last private tab clears private browsing data. A locked file vault (FR-17) is separate. Proposed scope for this prerelease leaves VPN, remote tab sync and locked file storage for separate decisions.
+**Private tabs.** Explain that downloads remain in the shared queue, Library and chosen folder. Closing the last private tab clears private browsing data. Screenshots, screen recording and mirroring show a black screen for private tabs unless the user turns on **Show private tabs in screenshots**. A locked file vault (FR-17) is separate. Proposed scope for this prerelease leaves VPN, remote tab sync and locked file storage for separate decisions.
 
 **Reference check.** On Aloha 5.8.1 the sample opened a filename and folder form from both long press and full screen. The media toolbar is also described in [Aloha's Android guide](https://community.alohabrowser.com/knowledge-base/article/how-to-download-videos-5). Quality selection uses Straw's existing picker. See [browser checks](BROWSER-QA.md) for test status.
 
@@ -125,7 +127,7 @@ Downloads navigation uses **Active** and **Completed**. Open **Settings** from t
 
 ### Format selection (FR-03, FR-04)
 
-- **Video tab** lists available heights from highest to lowest (2160p, 1440p, 1080p, 720p, 480p, 360p, 240p, 144p), only those the site offers, each with the estimated file size. Unknown size shows "size unknown".
+- **Video tab** lists available heights from highest to lowest (2160p, 1440p, 1080p, 720p, 480p, 360p, 240p, 144p), only those the site offers, each with the estimated file size. Unknown size shows "size unknown". A vertical video is named by its shorter side. If the site does not say the height, the list has one "Original" entry. Clips without sound say "No sound". If only the sound can be saved, the sheet says so.
 - Video is saved as **MP4**. For each height Straw picks the video codec in the order H.264, HEVC, VP9, AV1. The row shows the codec when it is not H.264; AV1 is used only when nothing else exists at that height, and its row says "May not play on older phones". **VP9 video is saved as WebM**, because Android can't store VP9 in MP4; its row says "WebM". With the default (up to 1080p) this is rare, because sites like YouTube offer H.264 up to 1080p.
 - If the site offers a ready-made file with sound (H.264 + AAC) at the chosen height, Straw downloads that one file and no processing is needed.
 - Otherwise the separate video and audio streams are downloaded at the same time and merged into one file without re-encoding (FR-04). The task shows the stage "Merging…", which takes about 15 seconds for a 10-minute 1080p video on a budget phone.
@@ -267,6 +269,7 @@ A link can hold more than one video. Straw handles all of these with the same Mu
 | Preferred subtitle language | None or a language | None |
 | Clipboard link detection | On / Off | Off (on Android 12+ every clipboard read shows a system message) |
 | Theme | System / Light / Dark | System |
+| Show private tabs in screenshots | On / Off | Off |
 | Download engine | Version, Check for updates, auto-check on/off | Auto-check on |
 | App updates | Installed version, Check now, auto-check on/off | Auto-check on |
 | About | Opens About screen | — |

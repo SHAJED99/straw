@@ -1,6 +1,8 @@
 package io.github.shajed99.straw.pipeline
 
+import android.media.MediaFormat
 import android.media.MediaMuxer
+import io.github.shajed99.straw.bridge.MediaKind
 import io.github.shajed99.straw.bridge.TaskStage
 import io.github.shajed99.straw.errors.ErrorCode
 import io.github.shajed99.straw.errors.ErrorMapper
@@ -50,26 +52,22 @@ class Processor {
         val percent: (Double) -> Unit = { onPercent(it * 100.0) }
         when (processing) {
             is Processing.Rewrap -> {
-                val s = part(parts, PartRole.SINGLE)
+                // The part is SINGLE or, for a separate sound stream, AUDIO.
+                val s = parts.media.values.singleOrNull()
+                    ?: throw StrawError(ErrorCode.E99, "a rewrap needs exactly one part")
+                val a = aacTrack(s, workDir, onStage, percent)
+                // An M4A takes only the sound; a video without its picture is a failure, not a file.
+                val inputs = if (plan.kind == MediaKind.AUDIO) listOf(Remuxer.Input(a, "audio/"))
+                    else listOf(Remuxer.Input(s, "video/"), Remuxer.Input(a, "audio/", optional = true))
                 onStage(TaskStage.MERGING)
                 step(out) { fd, cancelled ->
-                    Remuxer.mux(
-                        listOf(Remuxer.Input(s, "video/", optional = true), Remuxer.Input(s, "audio/", optional = true)),
-                        fd, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4, percent, cancelled,
-                    )
+                    Remuxer.mux(inputs, fd, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4, percent, cancelled)
                 }
             }
             is Processing.Merge -> {
                 val v = part(parts, PartRole.VIDEO)
-                var a = part(parts, PartRole.AUDIO)
-                if (processing.convertAudioToAac) {
-                    onStage(TaskStage.CONVERTING)
-                    val aac = File(workDir, "conv.m4a")
-                    if (!aac.exists()) {
-                        step(aac) { fd, cancelled -> AudioTranscoder.toAac(a, fd, AAC_KBPS, percent, cancelled) }
-                    }
-                    a = aac
-                }
+                val a = part(parts, PartRole.AUDIO)
+                    .let { if (processing.container == Container.MP4) aacTrack(it, workDir, onStage, percent) else it }
                 val format = when (processing.container) {
                     Container.MP4 -> MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4
                     Container.WEBM -> MediaMuxer.OutputFormat.MUXER_OUTPUT_WEBM
@@ -100,6 +98,23 @@ class Processor {
         parts.media.values.forEach { it.delete() }
         File(workDir, "conv.m4a").delete()
         return out
+    }
+
+    /**
+     * [src] itself when its sound can be copied into MP4 (or it has none), else its sound as AAC in
+     * `conv.m4a`. Reads the real track: sites leave the codec out or name it wrongly.
+     */
+    private suspend fun aacTrack(
+        src: File, workDir: File, onStage: suspend (TaskStage) -> Unit, percent: (Double) -> Unit,
+    ): File {
+        val mime = withContext(Dispatchers.IO) { runCatching { Remuxer.trackMime(src, "audio/") } }
+        if (mime.isSuccess && (mime.getOrNull() == null || mime.getOrNull() == MediaFormat.MIMETYPE_AUDIO_AAC)) return src
+        onStage(TaskStage.CONVERTING)
+        val aac = File(workDir, "conv.m4a")
+        if (!aac.exists()) {
+            step(aac) { fd, cancelled -> AudioTranscoder.toAac(src, fd, AAC_KBPS, percent, cancelled) }
+        }
+        return aac
     }
 
     /**

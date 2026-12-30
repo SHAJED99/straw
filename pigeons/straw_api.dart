@@ -37,12 +37,13 @@ enum InstallStart { started, scheduledWhenIdle, needsPermission }
 // ---------- Info ----------
 
 class VideoOption {
-  late int height;               // 2160, 1440, 1080, 720, …
+  late int height;               // the shorter side: 2160, 1440, 1080, …; 0 = unknown
   int? estimatedBytes;           // video + audio; null = unknown
-  late String codecLabel;        // 'H.264' | 'HEVC' | 'VP9' | 'AV1'
+  late String codecLabel;        // 'H.264' | 'HEVC' | 'VP9' | 'AV1' | 'HLS' | 'Original'
   late String container;         // 'MP4' | 'WebM' (VP9 is saved as WebM, D-05)
   late bool needsProcessing;     // true when streams must be merged
   late bool mayNotPlayOnOldPhones; // true for AV1
+  bool? silent;                  // true when the video has no sound at all
 }
 
 class AudioOption {
@@ -87,6 +88,7 @@ class MediaInfo {
   late List<MultiEntry> entries; // first page (up to 50)
   late bool hasMoreEntries;
   late bool isChannel;           // channel or profile: nothing pre-selected
+  bool? videoUnavailable;        // single: the site has video, but none Straw can save
 }
 
 class EntryPage {

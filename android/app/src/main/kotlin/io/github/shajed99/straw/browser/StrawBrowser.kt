@@ -7,7 +7,6 @@ import android.app.Dialog
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Canvas
-import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.text.InputType
@@ -25,16 +24,24 @@ import org.json.JSONArray
 import java.io.ByteArrayInputStream
 import java.util.UUID
 
+/** Blocks or allows screenshots, screen recording and mirroring of this window. */
+internal fun Window.blockCapture(block: Boolean) =
+    if (block) addFlags(WindowManager.LayoutParams.FLAG_SECURE) else clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+
 /** Activity-owned window. Hiding it for the Flutter picker keeps the current page alive. */
 internal class StrawBrowser(private val owner: Activity,
+    private val dark: () -> Boolean,
+    /** The user lets screenshots, recording and mirroring show private tabs. */
+    private val showPrivate: () -> Boolean = { false },
     private val channel: io.flutter.plugin.common.MethodChannel? = null,
     private val folderPicker: ((Result<io.github.shajed99.straw.bridge.FolderPick?>) -> Unit) -> Unit = { it(Result.success(null)) },
 ) :
-    Dialog(owner, android.R.style.Theme_Material_NoActionBar) {
-    private val ink = Color.rgb(10, 22, 21)
-    private val surface = Color.rgb(29, 46, 43)
-    private val mint = Color.rgb(135, 234, 201)
-    private val muted = Color.rgb(181, 203, 196)
+    Dialog(owner, BrowserColors.window(dark())) {
+    private var palette = BrowserColors(owner, dark())
+    private val ink get() = palette.page
+    private val surface get() = palette.surface
+    private val mint get() = palette.accent
+    private val muted get() = palette.muted
     private val prefs = owner.getSharedPreferences("browser", 0)
     private val tabs = mutableListOf<Tab>()
     private var current: Tab? = null
@@ -54,7 +61,7 @@ internal class StrawBrowser(private val owner: Activity,
     private fun row() = LinearLayout(context).apply { gravity = Gravity.CENTER_VERTICAL }
     private fun column() = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
     private fun flex() = LinearLayout.LayoutParams(0, -2, 1f)
-    private fun label(title: String, size: Int = 15, tint: Int = Color.WHITE) = TextView(context).apply {
+    private fun label(title: String, size: Int = 15, tint: Int = palette.text) = TextView(context).apply {
         text = title
         textSize = size.toFloat()
         setTextColor(tint)
@@ -65,22 +72,35 @@ internal class StrawBrowser(private val owner: Activity,
             contentDescription = description
             minHeight = dp(48)
             isFocusable = true
+            foreground = palette.ripple(24)
             setOnClickListener { click() }
         }
+    /** The main button of a view: accent colour, fully rounded. */
+    private fun TextView.filled(radius: Int = 24) = apply {
+        background = panel(mint, radius)
+        foreground = palette.ripple(radius, palette.onAccent)
+        setTextColor(palette.onAccent)
+    }
     private fun message(value: String) = Toast.makeText(context, value, Toast.LENGTH_SHORT).show()
     private fun dialog(builder: AlertDialog.Builder): AlertDialog {
         activeDialog?.dismiss()
         return builder.create().also {
             activeDialog = it
-            it.window?.setBackgroundDrawable(android.graphics.drawable.InsetDrawable(panel(ink, 22), dp(16)))
-            if (current?.privateTab == true) it.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+            it.window?.blockCapture(current?.privateTab == true && !showPrivate())
             it.show()
         }
+    }
+    /** Keeps a dialog's field away from the dialog's edges. */
+    private fun inset(field: View, note: View? = null) = column().apply {
+        setPadding(dp(20), dp(16), dp(20), dp(4))
+        addView(field, -1, -2)
+        if (note != null) addView(note, -1, -2)
     }
     private val root = FrameLayout(context)
     private val layout = column()
     private val top = row()
-    private val address = toolbarInput().apply {
+    private var address = addressField()
+    private fun addressField() = toolbarInput().apply {
         setOnFocusChangeListener { _, focused ->
             if (focused) {
                 setText(current?.web?.url.orEmpty())
@@ -95,25 +115,14 @@ internal class StrawBrowser(private val owner: Activity,
     private val progress = ProgressBar(context, null, android.R.attr.progressBarStyleHorizontal)
     private val stage = FrameLayout(context)
     private val media = row()
-    private val hint = label("", 13, Color.WHITE)
+    private val hint = label("", 13)
     private val unreachable = column().apply {
         gravity = Gravity.CENTER
         setPadding(dp(28), dp(28), dp(28), dp(28))
-        setBackgroundColor(ink)
         visibility = View.GONE
-        addView(label("Could not load this page", 20))
-        addView(label("Check your connection and the address, then try again.", 15, muted).apply {
-            setPadding(0, dp(8), 0, dp(20))
-        })
-        addView(action("Try again", "Try again", 16) { current?.web?.reload() }.apply {
-            setTextColor(ink)
-            background = panel(mint, 24)
-            setPadding(dp(24), 0, dp(24), 0)
-        }, LinearLayout.LayoutParams(-2, dp(48)))
     }
-    private val sourcesButton = action("Scan page", "Download video", 14) { current?.pick() }
-    private val badge = label("", 11, ink).apply {
-        background = panel(mint, 12)
+    private val sourcesButton = action("Find video", "Find video on this page", 14) { current?.pick() }
+    private val badge = label("", 11).apply {
         gravity = Gravity.CENTER
         visibility = View.GONE
     }
@@ -125,14 +134,101 @@ internal class StrawBrowser(private val owner: Activity,
     }
     private val tabCount = action("1","Tabs",13) { tabsMenu() }
     private val back = icon("back","Back") { onBackPressed() }
+    private val forward = icon("forward","Forward") {
+        current?.let {
+            if (it.home && it.returnFromHome) display(it, false)
+            else if (!it.home && it.web.canGoForward()) it.web.goForward()
+        }
+    }
+    private val tabFrame = ImageView(context).apply { scaleType = ImageView.ScaleType.CENTER }
 
-    init {
+    /** Colours the views that live as long as the window. The others are built when they open. */
+    private fun paint() {
         window?.apply {
             statusBarColor = ink
             navigationBarColor = ink
-            setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
+            androidx.core.view.WindowCompat.getInsetsController(this, decorView).apply {
+                isAppearanceLightStatusBars = !palette.dark
+                isAppearanceLightNavigationBars = !palette.dark
+            }
         }
         root.setBackgroundColor(ink)
+        progress.progressTintList = android.content.res.ColorStateList.valueOf(mint)
+        hint.setTextColor(palette.text)
+        sourcesButton.filled()
+        badge.background = panel(mint, 12)
+        badge.setTextColor(palette.onAccent)
+        bar.setBackgroundColor(palette.bar)
+        for (button in listOf(back, forward, menuButton, reload)) button.background = palette.ripple(null)
+        back.setImageDrawable(glyph("back"))
+        forward.setImageDrawable(glyph("forward"))
+        menuButton.setImageDrawable(glyph("menu"))
+        tabFrame.setImageDrawable(glyph("tabs", muted, 30))
+        tabCount.setTextColor(muted)
+        tabCount.foreground = palette.ripple(null)
+        unreachable.apply {
+            setBackgroundColor(ink)
+            removeAllViews()
+            addView(label("Could not load this page", 20))
+            addView(label("Check your connection and the address, then try again.", 15, muted).apply {
+                setPadding(0, dp(8), 0, dp(20))
+            })
+            addView(action("Try again", "Try again", 16) { current?.web?.reload() }.apply {
+                filled()
+                setPadding(dp(24), 0, dp(24), 0)
+            }, LinearLayout.LayoutParams(-2, dp(48)))
+        }
+    }
+
+    /** Follows a new theme without reloading a page. An open sheet keeps its colours until it closes. */
+    fun restyle() {
+        val night = dark()
+        if (night == palette.dark) return
+        palette = BrowserColors(owner, night)
+        context.setTheme(BrowserColors.window(night))
+        paint()
+        // A text field keeps the cursor and handles of the theme it was made with.
+        val old = address
+        old.onFocusChangeListener = null
+        address = addressField()
+        top.addView(address, 0, flex())
+        carry(old, address)
+        top.removeView(old)
+        // Sites that offer both looks read the theme from their view.
+        tabs.forEach { it.web.dispatchConfigurationChanged(context.resources.configuration) }
+        val tab = current ?: return
+        if (tab.home) {
+            val before = stage.getChildAt(0)
+            val page = startPage(tab)
+            stage.addView(page, -1, -1)
+            before?.findViewWithTag<EditText>("search")?.let { carry(it, page.findViewWithTag("search")) }
+            page.post { page.scrollTo(0, before?.scrollY ?: 0) }
+            stage.removeView(before)
+        }
+        refresh()
+    }
+    /** Applies the capture rule to the shown tab, also after the setting changes. */
+    fun protect() {
+        val secret = current?.privateTab == true
+        window?.blockCapture(secret && !showPrivate())
+        // Android saves a picture for the recent apps list. Private pages never belong there.
+        if (android.os.Build.VERSION.SDK_INT >= 33) owner.setRecentsScreenshotEnabled(!secret)
+    }
+    /** Moves what the user is typing to the field that replaces this one. */
+    private fun carry(from: EditText, to: EditText) {
+        val start = from.selectionStart
+        val end = from.selectionEnd
+        val focused = from.hasFocus()
+        if (focused) to.requestFocus()
+        to.setText(from.text.toString())
+        if (!focused) return
+        if (start >= 0 && end >= 0) to.setSelection(start, end)
+        to.post { context.getSystemService(InputMethodManager::class.java).showSoftInput(to, 0) }
+    }
+
+    init {
+        window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
+        paint()
         root.setOnApplyWindowInsetsListener { v, insets ->
             if (fullscreen != null) v.setPadding(0,0,0,0)
             else v.setPadding(insets.systemWindowInsetLeft, insets.systemWindowInsetTop,
@@ -154,7 +250,6 @@ internal class StrawBrowser(private val owner: Activity,
         top.addView(address, flex())
         top.addView(reload, dp(50), dp(48))
         layout.addView(top)
-        progress.progressTintList = android.content.res.ColorStateList.valueOf(mint)
         layout.addView(progress, -1, dp(2))
         val viewport = FrameLayout(context)
         viewport.addView(stage, -1, -1)
@@ -163,8 +258,6 @@ internal class StrawBrowser(private val owner: Activity,
         media.setPadding(dp(8), dp(6), dp(10), dp(6))
         media.addView(hint, flex())
         sourcesButton.setPadding(dp(16), 0, dp(16), 0)
-        sourcesButton.background = panel(mint, 24)
-        sourcesButton.setTextColor(ink)
         media.addView(sourcesButton)
         sourcesButton.elevation = dp(5).toFloat()
         viewport.addView(media, FrameLayout.LayoutParams(-2, -2, Gravity.END or Gravity.BOTTOM).apply {
@@ -177,17 +270,11 @@ internal class StrawBrowser(private val owner: Activity,
                 topMargin = dp(3)
             })
         }
-        bar.setBackgroundColor(surface)
         val counter = FrameLayout(context).apply {
-            addView(ImageView(context).apply { scaleType = ImageView.ScaleType.CENTER; setImageDrawable(glyph("tabs",mint,30)) },-1,-1)
+            addView(tabFrame,-1,-1)
             addView(tabCount,-1,-1)
         }
-        listOf(back, icon("forward","Forward") {
-            current?.let {
-                if (it.home && it.returnFromHome) display(it, false)
-                else if (!it.home && it.web.canGoForward()) it.web.goForward()
-            }
-        }, menuWithBadge, counter)
+        listOf(back, forward, menuWithBadge, counter)
             .forEach { bar.addView(it, LinearLayout.LayoutParams(0,-1,1f)) }
         tabCount.setOnLongClickListener { newTab(current?.privateTab == true); true }
         layout.addView(bar, -1, dp(56))
@@ -251,6 +338,7 @@ internal class StrawBrowser(private val owner: Activity,
     }
 
     private fun leave(value: Any?) {
+        if (isShowing) leftPrivate = current?.privateTab == true
         exitFull()
         activeDialog?.dismiss()
         pausePage()
@@ -259,6 +347,10 @@ internal class StrawBrowser(private val owner: Activity,
         complete = null
         callback?.invoke(value)
     }
+
+    /** Once the browser is left, the tab it was left from counts: that tab may close meanwhile. */
+    val inPrivateTab get() = if (isShowing) current?.privateTab == true else leftPrivate
+    private var leftPrivate = false
 
     fun pausePage() {
         current?.pause()
@@ -343,8 +435,7 @@ internal class StrawBrowser(private val owner: Activity,
         current = tab
         tab.home = home
         if (!home) tab.returnFromHome = false
-        if (tab.privateTab) window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
-        else window?.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        protect()
         if (home) stage.addView(startPage(tab), -1, -1)
         else {
             stage.addView(tab.web, -1, -1)
@@ -366,7 +457,7 @@ internal class StrawBrowser(private val owner: Activity,
         val stop = web.progress < 100
         reload.contentDescription = if (stop) "Stop loading" else "Reload"
         reload.setImageDrawable(glyph(if (stop) "close" else "reload"))
-        address.background = panel(if (tab.privateTab) Color.rgb(75,49,102) else surface)
+        address.background = panel(if (tab.privateTab) palette.secret else surface)
         top.visibility = if (tab.home) View.GONE else View.VISIBLE
         progress.visibility = if (tab.home || web.progress == 100) View.GONE else View.VISIBLE
         progress.progress = web.progress
@@ -377,17 +468,21 @@ internal class StrawBrowser(private val owner: Activity,
         unreachable.visibility = if (failed) View.VISIBLE else View.GONE
         // Hides Android's own error page, also from screen readers.
         stage.visibility = if (failed) View.INVISIBLE else View.VISIBLE
-        media.background = if (tab.error != null) panel(ink, 28) else null
-        media.visibility = if (failed || tab.home || (count == 0 && tab.error == null)) View.GONE else View.VISIBLE
+        media.background = if (tab.error != null) panel(palette.dialog, 28) else null
+        media.visibility = if (failed || tab.home || (count == 0 && tab.error == null && bar.visibility != View.VISIBLE)) View.GONE else View.VISIBLE
         hint.visibility = if (tab.error != null) View.VISIBLE else View.GONE
         hint.text = tab.error.orEmpty()
-        bar.getChildAt(1).alpha = if (tab.home && tab.returnFromHome || !tab.home && web.canGoForward()) 1f else .4f
+        forward.alpha = if (tab.home && tab.returnFromHome || !tab.home && web.canGoForward()) 1f else .4f
         sourcesButton.text = when {
             tab.error != null -> "Reload"
-            count == 0 -> "Scan page"
+            count == 0 -> "Find video"
             count == 1 -> "↓  Download"
             else -> "↓  Media ($count)"
         }
+        // Quiet until something was detected: most pages have no video.
+        val quiet = count == 0 && tab.error == null
+        sourcesButton.background = panel(if (quiet) palette.chosen else mint, 24)
+        sourcesButton.setTextColor(if (quiet) palette.onChosen else palette.onAccent)
         sourcesButton.contentDescription = sourcesButton.text.toString().removePrefix("↓  ")
         back.alpha = if (!tab.home || web.url != null) 1f else .5f
     }
@@ -427,12 +522,12 @@ internal class StrawBrowser(private val owner: Activity,
         }
         editor.apply()
     }
-    private fun glyph(key: String, tint: Int = mint, size: Int = 23) = BrowserGlyph(key, tint, dp(size))
+    private fun glyph(key: String, tint: Int = muted, size: Int = 23) = BrowserGlyph(key, tint, dp(size))
 
     private fun icon(key: String, description: String, click: () -> Unit) = ImageButton(context).apply {
         contentDescription = description
         setImageDrawable(glyph(key))
-        setBackgroundResource(android.R.drawable.list_selector_background)
+        background = palette.ripple(null)
         minimumHeight = dp(48)
         minimumWidth = dp(48)
         setOnClickListener { click() }
@@ -442,7 +537,7 @@ internal class StrawBrowser(private val owner: Activity,
         hint = "Search or enter address"
         contentDescription = hint
         textSize = 16f
-        setTextColor(Color.WHITE)
+        setTextColor(palette.text)
         setHintTextColor(muted)
         background = panel(surface, 30)
         setPadding(dp(16), 0, dp(16), 0)
@@ -456,7 +551,7 @@ internal class StrawBrowser(private val owner: Activity,
         setOnEditorActionListener { _, _, event ->
             if (event == null || event.action == KeyEvent.ACTION_DOWN) {
                 val url = BrowserSource.address(text.toString())
-                if (url == null) error = "Enter a public HTTPS address."
+                if (url == null) message("Enter a public HTTPS address.")
                 else {
                     context.getSystemService(InputMethodManager::class.java).hideSoftInputFromWindow(windowToken,0)
                     clearFocus()
@@ -476,20 +571,20 @@ internal class StrawBrowser(private val owner: Activity,
         }
     }
 
-    private fun tile(title: String, symbol: String, color: Int = surface, click: () -> Unit): View =
+    private fun tile(title: String, symbol: String, site: Boolean = false, click: () -> Unit): View =
         column().apply {
             gravity = Gravity.CENTER_HORIZONTAL
             setPadding(dp(2), dp(10), dp(2), dp(10))
-            setBackgroundResource(android.R.drawable.list_selector_background)
+            background = palette.ripple(16)
             contentDescription = title
             isFocusable = true
             setOnClickListener { click() }
             val face = if (symbol.startsWith("#")) {
-                label(symbol.drop(1), 21, if (color == Color.WHITE) ink else Color.WHITE).apply {
+                label(symbol.drop(1), 21, palette.onChosen).apply {
                     setTypeface(typeface, Typeface.BOLD)
                 }
-            } else ImageView(context).apply { scaleType = ImageView.ScaleType.CENTER; setImageDrawable(glyph(symbol, if (color == surface) mint else Color.WHITE)) }
-            face.background = panel(color, 16)
+            } else ImageView(context).apply { scaleType = ImageView.ScaleType.CENTER; setImageDrawable(glyph(symbol, if (site) palette.onChosen else mint)) }
+            face.background = panel(if (site) palette.chosen else surface, 16)
             addView(face, dp(50), dp(50))
             addView(label(title, 13).apply {
                 setPadding(0, dp(7), 0, 0)
@@ -514,8 +609,9 @@ internal class StrawBrowser(private val owner: Activity,
             hint = "Website address"
             setOnEditorActionListener(null)
         }
+        val note = errorNote(context, palette, field)
         val box = dialog(AlertDialog.Builder(context).setTitle(if (url == null) "Add shortcut" else "Edit shortcut")
-            .setView(field).setPositiveButton("Save", null).setNegativeButton("Cancel", null)
+            .setView(inset(field, note)).setPositiveButton("Save", null).setNegativeButton("Cancel", null)
             .apply { if (url != null) setNeutralButton("Remove", null) })
         fun update(value: String?) {
             val entries = shortcuts().toMutableList()
@@ -529,7 +625,7 @@ internal class StrawBrowser(private val owner: Activity,
         box.getButton(-1).setOnClickListener {
             val raw = field.text.toString().trim()
             val value = BrowserSource.page(BrowserSource.secure(raw) ?: if (raw.contains("://")) raw else "https://$raw")
-            if (value == null) field.error = "Enter a public HTTPS website." else update(value.toString())
+            if (value == null) note.show("Enter a public HTTPS website.") else update(value.toString())
         }
         if (url != null) box.getButton(-3).setOnClickListener { update(null) }
     }
@@ -538,8 +634,7 @@ internal class StrawBrowser(private val owner: Activity,
         val body = column().apply {
             setPadding(dp(16), dp(12), dp(16), dp(18))
             isFocusableInTouchMode = true
-            background = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
-                intArrayOf(if (tab.privateTab) 0xff38284d.toInt() else 0xff18332f.toInt(), ink))
+            setBackgroundColor(if (tab.privateTab) palette.secret else ink)
         }
         body.addView(row().apply {
             addView(ImageView(context).apply { setImageResource(owner.applicationInfo.icon) }, dp(44), dp(44))
@@ -555,7 +650,7 @@ internal class StrawBrowser(private val owner: Activity,
                 compoundDrawablePadding = dp(6)
             })
         })
-        body.addView(toolbarInput(), LinearLayout.LayoutParams(-1,-2).apply { setMargins(0,dp(18),0,dp(18)) })
+        body.addView(toolbarInput().apply { tag = "search" }, LinearLayout.LayoutParams(-1,-2).apply { setMargins(0,dp(18),0,dp(18)) })
         if (tab.privateTab) {
             body.addView(label("History is off. Close all private tabs to clear site data. Downloads stay in your Library.", 15, muted))
         } else {
@@ -568,14 +663,12 @@ internal class StrawBrowser(private val owner: Activity,
             })
             val cells = sites.map { url ->
                 val name = siteName(url)
-                val (symbol, color) = when (url) {
-                    defaults[0] -> "#G" to Color.WHITE
-                    defaults[1] -> "play" to 0xffda3544.toInt()
-                    defaults[2] -> "#W" to Color.WHITE
-                    defaults[3] -> "#GH" to 0xff39434d.toInt()
-                    else -> "#${name.take(1)}" to surface
+                val symbol = when (url) {
+                    defaults[1] -> "play"
+                    defaults[3] -> "#GH"
+                    else -> "#${name.take(1)}"
                 }
-                tile(name,symbol,color) { navigate(url) }.apply {
+                tile(name,symbol,site = true) { navigate(url) }.apply {
                     setOnLongClickListener { editShortcut(url); true }
                 }
             }.toMutableList()
@@ -593,7 +686,7 @@ internal class StrawBrowser(private val owner: Activity,
                 val text = pageTitles().optString(url).ifBlank { siteName(url) + "  ·  " + BrowserSource.page(url)?.path.orEmpty().takeLast(40) }
                 body.addView(action(text, text,15) { navigate(url) }.apply {
                     gravity = Gravity.START or Gravity.CENTER_VERTICAL
-                    setTextColor(Color.WHITE)
+                    setTextColor(palette.text)
                     setCompoundDrawablesWithIntrinsicBounds(glyph("clock",mint,19),null,glyph("right",muted,17),null)
                     compoundDrawablePadding = dp(12)
                     maxLines = 1
@@ -616,12 +709,13 @@ internal class StrawBrowser(private val owner: Activity,
 
     private fun sheet(body: View, full: Boolean = false, secure: Boolean = false): Dialog {
         activeDialog?.dismiss()
-        return Dialog(owner,android.R.style.Theme_Material_Dialog_NoActionBar).also { box ->
+        return Dialog(owner,BrowserColors.sheet(palette.dark)).also { box ->
             activeDialog = box
             box.window?.apply {
                 setBackgroundDrawableResource(android.R.color.transparent)
                 setGravity(Gravity.BOTTOM)
-                if (secure || current?.privateTab == true) addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+                if (full) clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
+                blockCapture((secure || current?.privateTab == true) && !showPrivate())
             }
             box.setContentView(body)
             box.show()
@@ -634,7 +728,7 @@ internal class StrawBrowser(private val owner: Activity,
         if (!active.home) active.snapshot()
         val body = column().apply {
             setPadding(dp(14), dp(12), dp(14), dp(12))
-            setBackgroundColor(if (secret) 0xff271e37.toInt() else ink)
+            setBackgroundColor(if (secret) palette.secret else ink)
         }
         val group = tabs.filter { it.privateTab == secret }
         body.addView(row().apply {
@@ -651,7 +745,8 @@ internal class StrawBrowser(private val owner: Activity,
                 val name = if (privateGroup) "Private" else "Normal"
                 val count = tabs.count { it.privateTab == privateGroup }
                 addView(action("$name   $count","$name tabs, $count",16) { tabsMenu(privateGroup) }.apply {
-                    if (secret == privateGroup) background = panel(if (secret) 0xff614488.toInt() else 0xff365e56.toInt(),26)
+                    setTextColor(palette.text)
+                    if (secret == privateGroup) background = panel(if (secret) ink else palette.chosen,26)
                     isSelected = secret == privateGroup
                 }, flex())
             }
@@ -668,6 +763,7 @@ internal class StrawBrowser(private val owner: Activity,
                     background = panel(surface).apply { if (active === tab) setStroke(dp(2),mint) }
                     clipToOutline = true
                     isFocusable = true
+                    foreground = palette.ripple(18)
                     setOnClickListener { activeDialog?.dismiss(); display(tab) }
                     addView(row().apply {
                         addView(label(title,14).apply { maxLines=1; ellipsize=TextUtils.TruncateAt.END }, flex())
@@ -693,14 +789,14 @@ internal class StrawBrowser(private val owner: Activity,
         body.addView(action(if (secret) "＋  New private tab" else "＋  New tab","New tab",16) {
             activeDialog?.dismiss()
             newTab(secret)
-        }.apply { background = panel(mint,28); setTextColor(ink) })
+        }.apply { filled(28) })
         sheet(body, full = true, secure = secret)
     }
 
     private fun showTools(items: Map<String, () -> Unit>) {
         val body = column().apply {
             setPadding(dp(12),dp(8),dp(12),dp(20))
-            background = panel(ink,24)
+            background = panel(palette.sheet,28)
         }
         body.addView(row().apply {
             addView(label("Browser tools",19).apply { gravity = Gravity.START; setPadding(dp(10),0,0,0) },flex())
@@ -713,7 +809,7 @@ internal class StrawBrowser(private val owner: Activity,
                 "Desktop site","Mobile site" -> "desktop"
                 "Clear site data" -> "clear"
                 "Share page" -> "share"
-                "Find on page","Scan page" -> "search"
+                "Find on page","Find video" -> "search"
                 "Playback speed" -> "speed"
                 "Home" -> "home"
                 "Downloads" -> "down"
@@ -752,7 +848,7 @@ internal class StrawBrowser(private val owner: Activity,
         items["Downloads"] = { leave("downloads") }
         if (!tab.home) {
             items["Home"] = { tab.returnFromHome = true; display(tab, true) }
-            items["Scan page"] = { tab.pick() }
+            items["Find video"] = { tab.pick() }
             items["Playback speed"] = { speed(web) }
             val url = web.url.orEmpty()
             if (!tab.privateTab) {
@@ -764,7 +860,7 @@ internal class StrawBrowser(private val owner: Activity,
             }
             items["Find on page"] = {
                 val field = EditText(context).apply { hint = "Find text"; setSingleLine() }
-                val box = dialog(AlertDialog.Builder(context).setView(field)
+                val box = dialog(AlertDialog.Builder(context).setView(inset(field))
                     .setPositiveButton("Next", null).setNeutralButton("Previous", null).setNegativeButton("Done", null))
                 var last = ""
                 fun find(next: Boolean) {
@@ -905,10 +1001,13 @@ internal class StrawBrowser(private val owner: Activity,
         }
         layout.visibility = View.GONE
         root.addView(view, -1, -1)
+        val night = BrowserColors(owner, true) // These buttons float over a video.
         val tools = row().apply {
-            background = panel(0xdd102b26.toInt())
-            addView(action("×", "Exit full screen") { exitFull() }, dp(48), dp(48))
-            addView(action("↓  Download", "Download video", 14) { current?.pick() }, dp(112), dp(48))
+            background = panel(night.bar and 0xffffff or (0xdd shl 24))
+            addView(action("×", "Exit full screen") { exitFull() }
+                .apply { setTextColor(night.accent); foreground = night.ripple(24) }, dp(48), dp(48))
+            addView(action("↓  Download", "Download video", 14) { current?.pick() }
+                .apply { setTextColor(night.accent); foreground = night.ripple(24) }, dp(112), dp(48))
         }
         fullTools = tools
         revealTools()
@@ -934,6 +1033,8 @@ internal class StrawBrowser(private val owner: Activity,
         var opener: Tab? = null
         private var upgraded: String? = null
         private var pageUrl: String? = null
+        /** Where the last full load ended, after redirects. */
+        private var landedUrl: String? = null
         private val seenAt = mutableMapOf<String, Long>()
         var preview: Bitmap? = null
         @Volatile private var generation = 0
@@ -971,8 +1072,10 @@ internal class StrawBrowser(private val owner: Activity,
             web.importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
             web.setOnScrollChangeListener { _,_,y,_,old ->
                 if (current === this && !home) {
+                    val before = bar.visibility
                     if (y < dp(60) || old - y > dp(4)) bar.visibility = View.VISIBLE
                     else if (y - old > dp(5)) bar.visibility = View.GONE
+                    if (bar.visibility != before) refresh()
                 }
             }
             web.setOnTouchListener { _, event ->
@@ -993,7 +1096,7 @@ internal class StrawBrowser(private val owner: Activity,
                 val hit = web.hitTestResult
                 val link = hit.extra?.let { BrowserSource.detect(it) }
                 if (link != null) {
-                    offer(listOf(link), null, generation)
+                    open(null, listOf(link), null, generation)
                     true
                 } else if (overVideo && hit.type == WebView.HitTestResult.UNKNOWN_TYPE) {
                     scan(true, true)
@@ -1047,6 +1150,7 @@ internal class StrawBrowser(private val owner: Activity,
 
                 override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
                     pageUrl = url
+                    landedUrl = url
                     resetPage()
                 }
 
@@ -1104,7 +1208,13 @@ internal class StrawBrowser(private val owner: Activity,
                 }
             }
             web.setDownloadListener { url, _, _, _, _ ->
-                BrowserSource.detect(url)?.let { add(generation, it) }
+                val file = BrowserSource.detect(url)
+                if (current !== this || home || !isShowing) file?.let { add(generation, it) }
+                else if (file == null) message("Straw can't save this file. It saves videos and their sound.")
+                else {
+                    add(generation, file)
+                    if (activeDialog?.isShowing != true) open(null, listOf(file), null, generation)
+                }
             }
         }
 
@@ -1175,57 +1285,73 @@ internal class StrawBrowser(private val owner: Activity,
                 if (!choose || current !== this || home || !isShowing || scope == "miss") return@evaluateJavascript
                 if (scope == "protected") return@evaluateJavascript message("Protected video is unsupported.")
                 val duration = data.optLong(1).takeIf { it > 0 }
-                val page = BrowserSource.videoPage(web.url)
-                if (page != null && (scope == "blob" || found.isEmpty()) && data.optInt(2) <= 1) {
-                    return@evaluateJavascript offer(listOf(page), duration, id)
+                val page = BrowserSource.lookupPage(web.url)
+                // These sites play from pieces that mean nothing alone; the page address is the video.
+                val known = BrowserSource.videoPage(web.url) != null && found.isEmpty() && data.optInt(2) <= 1
+                val exact = when {
+                    known -> emptyList()
+                    scope == "target" -> BrowserSource.choices(found)
+                    scope == "blob" && data.optInt(2) <= 1 ->
+                        BrowserSource.choices(sources.values.filter { it.format in setOf("HLS", "DASH") }).takeIf { it.size == 1 }.orEmpty()
+                    else -> emptyList()
                 }
-                val candidates = when {
-                    found.isNotEmpty() -> found
-                    data.optInt(2) > 1 -> return@evaluateJavascript message("Can't match this video to one source.")
-                    scope == "blob" -> sources.values.filter { it.format in setOf("HLS", "DASH") }
-                    else -> sources.values.toList()
+                if (known) return@evaluateJavascript open(page, emptyList(), null, id)
+                if (exact.isNotEmpty()) return@evaluateJavascript open(page, exact, duration, id)
+                web.evaluateJavascript(PageSearch.SCRIPT) { more ->
+                    if (this !in tabs || id != generation || error != null || current !== this || home || !isShowing)
+                        return@evaluateJavascript
+                    val all = BrowserSource.choices(found + sources.values + PageSearch.read(more)).filter { it.url != page }
+                    open(page, all, null, id, pageFirst = true)
                 }
-                val items = BrowserSource.choices(candidates)
-                if (found.isEmpty() && items.size > 1 && (pressed || scope == "blob")) {
-                    message("Multiple streams. Play one video and try again.")
-                    return@evaluateJavascript
-                }
-                offer(items, duration, id)
             }
         }
 
-        private fun offer(items: List<BrowserSource>, duration: Long?, id: Int) {
-            if (items.isEmpty()) return message("Play the video first. Some players and protected videos are unsupported.")
-            fun choose(item: BrowserSource) {
-                if (current !== this || generation != id || home) return
-                val source = BrowserSource.selected(item.url) ?: return
-                selectedRequest = playlists[source.url]
-                if (channel == null) {
-                    leave(mapOf("url" to source.url, "duration" to duration))
-                    return
+        /** Opens the save sheet for the [page], for [files] of the pressed or playing video, or both. */
+        private fun open(page: String?, files: List<BrowserSource>, duration: Long?, id: Int, pageFirst: Boolean = false) {
+            if (current !== this || generation != id || home) return
+            // The sheet covers the page, so this is the result of a second tap.
+            if ((activeDialog as? BrowserSheet)?.isShowing == true) return
+            if (page == null && files.isEmpty()) return message("No video found that Straw can save.")
+            if (channel == null) return openForShare(page, files, duration, id)
+            activeDialog?.dismiss()
+            pause()
+            selectedRequest = null
+            val sheet = BrowserSheet(owner, palette, channel, privateTab, privateTab && !showPrivate(), web.title.orEmpty(), folderPicker,
+                onSource = { selectedRequest = playlists[it] }) { result ->
+                if (generation == id && current === this && !home && isShowing) {
+                    // Straw's own screen names the video when it could not be added.
+                    owner.window.blockCapture(privateTab && !showPrivate())
+                    leave(result)
                 }
-                activeDialog?.dismiss()
-                pause()
-                val sheet = BrowserSheet(owner, channel, privateTab, folderPicker) { result ->
-                    if (generation == id && current === this && !home && isShowing) leave(result)
-                }
-                activeDialog = sheet
-                web.onResume()
-                sheet.lookup(source.url, duration)
             }
-            if (channel != null && items.size == 1) return choose(items.single())
-            val labels = items.map {
-                if (it.format in setOf("HLS", "DASH") && items.size == 1) {
-                    val time = duration?.let { seconds -> " · ${seconds / 60}:${(seconds % 60).toString().padStart(2, '0')}" }.orEmpty()
-                    "Check video formats$time\n${it.format} · ${BrowserSource.page(it.url)?.host}"
-                } else it.label
-            }.toTypedArray()
-            val box = AlertDialog.Builder(context).setTitle("Download video")
-                .setNegativeButton("Cancel", null)
+            // After a move inside the page the original address may be the previous video's.
+            if (web.url == landedUrl) sheet.asked = BrowserSource.lookupPage(web.originalUrl)
+            activeDialog = sheet
+            web.onResume()
+            when {
+                page != null && (pageFirst || files.isEmpty()) -> sheet.checkPage(page, files)
+                files.size == 1 -> sheet.checkSource(files.single(), duration, page, emptyList())
+                else -> sheet.choose(files, page)
+            }
+        }
+
+        /** The share sheet has its own picker, so the browser only returns the chosen address. */
+        private fun openForShare(page: String?, files: List<BrowserSource>, duration: Long?, id: Int) {
+            fun choose(url: String, seconds: Long?) {
+                if (current !== this || generation != id || home) return
+                selectedRequest = playlists[url]
+                // The share sheet now shows the video's name, like the page did.
+                owner.window.blockCapture(privateTab && !showPrivate())
+                leave(mapOf("url" to url, "duration" to seconds, "private" to privateTab))
+            }
+            if (page != null && files.isEmpty()) return choose(page, null)
+            val names = listOfNotNull(page?.let { "Video on this page" }) + BrowserSource.labels(files)
+            val urls = listOfNotNull(page) + files.map { it.url }
+            val box = AlertDialog.Builder(context).setTitle("Download video").setNegativeButton("Cancel", null)
             if (privateTab) box.setCustomTitle(label("Downloads remain in the queue, Library and saved folder.", 15, mint)
                 .apply { setPadding(dp(20), dp(20), dp(20), dp(8)) })
-            dialog(box.setItems(labels) { _, index ->
-                choose(items[index])
+            dialog(box.setItems(names.toTypedArray()) { _, i ->
+                choose(urls[i], duration.takeIf { files.size == 1 && urls[i] == files.single().url })
             })
         }
     }

@@ -16,6 +16,17 @@ class SpaceCheckerTest {
         assertEquals(1L, SpaceChecker.shortfall(plan(1000), 0, 2099, null))
     }
 
+    @Test fun soundFromAVideoNeedsRoomForTheVideo() {
+        val sound = plan(100).copy(parts = listOf(PartSpec(PartRole.SINGLE, "18", "mp4", 1000)))
+        assertNull(SpaceChecker.shortfall(sound, 0, 1110, null))
+        assertEquals(1L, SpaceChecker.shortfall(sound, 0, 1109, null))
+    }
+
+    @Test fun aFinishedFileOnlyNeedsRoomForItsCopy() {
+        assertNull(SpaceChecker.copyShortfall(1000, 1100))
+        assertEquals(1L, SpaceChecker.copyShortfall(1000, 1099))
+    }
+
     @Test fun filesAlreadyDownloadedCount() {
         assertNull(SpaceChecker.shortfall(plan(1000), 800, 1300, null))
     }

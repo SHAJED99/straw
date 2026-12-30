@@ -157,6 +157,7 @@ class VideoOption {
     required this.container,
     required this.needsProcessing,
     required this.mayNotPlayOnOldPhones,
+    this.silent,
   });
 
   int height;
@@ -171,6 +172,8 @@ class VideoOption {
 
   bool mayNotPlayOnOldPhones;
 
+  bool? silent;
+
   List<Object?> _toList() {
     return <Object?>[
       height,
@@ -179,6 +182,7 @@ class VideoOption {
       container,
       needsProcessing,
       mayNotPlayOnOldPhones,
+      silent,
     ];
   }
 
@@ -194,6 +198,7 @@ class VideoOption {
       container: result[3]! as String,
       needsProcessing: result[4]! as bool,
       mayNotPlayOnOldPhones: result[5]! as bool,
+      silent: result[6] as bool?,
     );
   }
 
@@ -206,7 +211,7 @@ class VideoOption {
     if (identical(this, other)) {
       return true;
     }
-    return _deepEquals(height, other.height) && _deepEquals(estimatedBytes, other.estimatedBytes) && _deepEquals(codecLabel, other.codecLabel) && _deepEquals(container, other.container) && _deepEquals(needsProcessing, other.needsProcessing) && _deepEquals(mayNotPlayOnOldPhones, other.mayNotPlayOnOldPhones);
+    return _deepEquals(height, other.height) && _deepEquals(estimatedBytes, other.estimatedBytes) && _deepEquals(codecLabel, other.codecLabel) && _deepEquals(container, other.container) && _deepEquals(needsProcessing, other.needsProcessing) && _deepEquals(mayNotPlayOnOldPhones, other.mayNotPlayOnOldPhones) && _deepEquals(silent, other.silent);
   }
 
   @override
@@ -215,7 +220,7 @@ class VideoOption {
 
   @override
   String toString() {
-    return 'VideoOption(height: $height, estimatedBytes: $estimatedBytes, codecLabel: $codecLabel, container: $container, needsProcessing: $needsProcessing, mayNotPlayOnOldPhones: $mayNotPlayOnOldPhones)';
+    return 'VideoOption(height: $height, estimatedBytes: $estimatedBytes, codecLabel: $codecLabel, container: $container, needsProcessing: $needsProcessing, mayNotPlayOnOldPhones: $mayNotPlayOnOldPhones, silent: $silent)';
   }
 }
 
@@ -419,6 +424,7 @@ class MediaInfo {
     required this.entries,
     required this.hasMoreEntries,
     required this.isChannel,
+    this.videoUnavailable,
   });
 
   InfoKind kind;
@@ -457,6 +463,8 @@ class MediaInfo {
 
   bool isChannel;
 
+  bool? videoUnavailable;
+
   List<Object?> _toList() {
     return <Object?>[
       kind,
@@ -477,6 +485,7 @@ class MediaInfo {
       entries,
       hasMoreEntries,
       isChannel,
+      videoUnavailable,
     ];
   }
 
@@ -504,6 +513,7 @@ class MediaInfo {
       entries: (result[15]! as List<Object?>).cast<MultiEntry>(),
       hasMoreEntries: result[16]! as bool,
       isChannel: result[17]! as bool,
+      videoUnavailable: result[18] as bool?,
     );
   }
 
@@ -516,7 +526,7 @@ class MediaInfo {
     if (identical(this, other)) {
       return true;
     }
-    return _deepEquals(kind, other.kind) && _deepEquals(sourceUrl, other.sourceUrl) && _deepEquals(id, other.id) && _deepEquals(extractorKey, other.extractorKey) && _deepEquals(title, other.title) && _deepEquals(uploader, other.uploader) && _deepEquals(durationSec, other.durationSec) && _deepEquals(thumbnailUrl, other.thumbnailUrl) && _deepEquals(isLive, other.isLive) && _deepEquals(hasDrm, other.hasDrm) && _deepEquals(videoOptions, other.videoOptions) && _deepEquals(audioOptions, other.audioOptions) && _deepEquals(subtitles, other.subtitles) && _deepEquals(infoToken, other.infoToken) && _deepEquals(entryCount, other.entryCount) && _deepEquals(entries, other.entries) && _deepEquals(hasMoreEntries, other.hasMoreEntries) && _deepEquals(isChannel, other.isChannel);
+    return _deepEquals(kind, other.kind) && _deepEquals(sourceUrl, other.sourceUrl) && _deepEquals(id, other.id) && _deepEquals(extractorKey, other.extractorKey) && _deepEquals(title, other.title) && _deepEquals(uploader, other.uploader) && _deepEquals(durationSec, other.durationSec) && _deepEquals(thumbnailUrl, other.thumbnailUrl) && _deepEquals(isLive, other.isLive) && _deepEquals(hasDrm, other.hasDrm) && _deepEquals(videoOptions, other.videoOptions) && _deepEquals(audioOptions, other.audioOptions) && _deepEquals(subtitles, other.subtitles) && _deepEquals(infoToken, other.infoToken) && _deepEquals(entryCount, other.entryCount) && _deepEquals(entries, other.entries) && _deepEquals(hasMoreEntries, other.hasMoreEntries) && _deepEquals(isChannel, other.isChannel) && _deepEquals(videoUnavailable, other.videoUnavailable);
   }
 
   @override
@@ -525,7 +535,7 @@ class MediaInfo {
 
   @override
   String toString() {
-    return 'MediaInfo(kind: $kind, sourceUrl: $sourceUrl, id: $id, extractorKey: $extractorKey, title: $title, uploader: $uploader, durationSec: $durationSec, thumbnailUrl: $thumbnailUrl, isLive: $isLive, hasDrm: $hasDrm, videoOptions: $videoOptions, audioOptions: $audioOptions, subtitles: $subtitles, infoToken: $infoToken, entryCount: $entryCount, entries: $entries, hasMoreEntries: $hasMoreEntries, isChannel: $isChannel)';
+    return 'MediaInfo(kind: $kind, sourceUrl: $sourceUrl, id: $id, extractorKey: $extractorKey, title: $title, uploader: $uploader, durationSec: $durationSec, thumbnailUrl: $thumbnailUrl, isLive: $isLive, hasDrm: $hasDrm, videoOptions: $videoOptions, audioOptions: $audioOptions, subtitles: $subtitles, infoToken: $infoToken, entryCount: $entryCount, entries: $entries, hasMoreEntries: $hasMoreEntries, isChannel: $isChannel, videoUnavailable: $videoUnavailable)';
   }
 }
 

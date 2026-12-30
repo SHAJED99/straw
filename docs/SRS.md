@@ -126,7 +126,7 @@ Straw has no server of its own. Downloader traffic goes to the requested media s
 
 | ID | Requirement | Verification | Trace |
 | --- | --- | --- | --- |
-| SRS-UI-01 | The system shall follow Material 3 and support light, dark and system themes. | D | FR-14 |
+| SRS-UI-01 | The system shall follow Material 3 and support light, dark and system themes. This includes the native browser and its sheets. | D | FR-14 |
 | SRS-UI-02 | Downloads shall provide Active, Completed and Add link. The browser menu shall provide Settings. The share sheet and player open above it. Browser navigation follows SRS-BRW-02. | D | PRD Screens |
 | SRS-UI-03 | All interactive elements shall have a touch target of at least 48 × 48 dp and a TalkBack label. | I, T | BRD NFR Accessibility |
 | SRS-UI-04 | All screens shall stay usable, with no clipped or overlapping text, at system font scale 200%. | D | BRD NFR Accessibility |
@@ -214,11 +214,11 @@ The full contract (every method, class, field and type) is defined in [SDD.md se
 | SRS-INP-03 | The share activity shall open as a bottom sheet over the sending app, shall not open the main navigation, and shall close after a task is queued or the sheet is dismissed. | Must | D |
 | SRS-INP-04 | The Home screen shall accept a pasted URL and run the same steps as SRS-INP-02 onwards. | Must | T |
 | SRS-INP-05 | When clipboard detection is on (off by default) and Home comes to the foreground, the system shall read the clipboard once and, if it holds a URL that is not in history and not dismissed, show the "Download copied link?" banner. | Should | T |
-| SRS-INP-06 | URLs shall be compared after normalisation: lower-case scheme and host, fragment removed, and the query parameters `utm_*`, `si` and `feature` removed. | Must | T |
+| SRS-INP-06 | URLs shall be compared after normalisation: lower-case scheme and host, fragment removed unless it is a route starting with `/` or `!`, and the query parameters `utm_*`, `si` and `feature` removed. | Must | T |
 | SRS-INP-07 | If a normalised URL with the same format already has a Completed task whose file still exists, the system shall offer **Open** and **Download again** instead of queuing. | Must | T |
 | SRS-INP-08 | If a normalised URL is already in a queued, running, paused or waiting task, the system shall not queue it again and shall say so in a neutral notice, not an error. | Must | T |
 | SRS-INP-09 | If a normalised URL belongs to a Failed task, adding it again shall restart that task with the newly chosen format; parts of another format shall not be reused. | Must | T |
-| SRS-INP-10 | On user request, Straw Browser shall open an HTTPS page and list detected media sources. Selecting a source shall show available formats before queuing, even with Quick download enabled. | Should | D |
+| SRS-INP-10 | On user request, Straw Browser shall look up the video of the open HTTPS page and list other media sources found on it. Selecting a source shall show available formats before queuing, even with Quick download enabled. | Should | D |
 
 ### 4.3 Video information and multi-video links (FR-01, FR-03, FR-12)
 
@@ -238,10 +238,10 @@ The full contract (every method, class, field and type) is defined in [SDD.md se
 
 | ID | Requirement | Pri. | Ver. |
 | --- | --- | --- | --- |
-| SRS-FMT-01 | The video list shall show each distinct height the site offers, highest first, with an estimated size equal to the video stream size plus the best matching audio size; if neither size is known it shall show "size unknown". | Must | T |
+| SRS-FMT-01 | The video list shall show each distinct height the site offers, highest first (for vertical video, the shorter side; one "Original" entry if the site gives no size), with an estimated size equal to the video stream size plus the best matching audio size; if neither size is known it shall show "size unknown". A video the site offers without sound shall be marked "No sound". | Must | T |
 | SRS-FMT-02 | Video output shall be MP4, except that VP9 video shall be saved as WebM. For each height the video codec shall be chosen in the order H.264, HEVC, VP9, AV1, using AV1 only where the phone can store it in MP4; the row shall show the codec when it is not H.264, and the container when it is WebM. | Must | T |
 | SRS-FMT-03 | When video and audio are separate streams, the system shall merge them into one file without re-encoding. | Must | T |
-| SRS-FMT-04 | Audio M4A shall be saved without re-encoding; audio MP3 shall be encoded at 192 kbps CBR. | Must | T |
+| SRS-FMT-04 | Audio M4A shall be saved without re-encoding; audio MP3 shall be encoded at 192 kbps CBR. Surround sound that has to be converted becomes stereo. | Must | T |
 | SRS-FMT-05 | The default format from Settings shall be pre-selected; the first-run default is best video up to 1080p, MP4. | Must | T |
 | SRS-FMT-06 | With Quick download on, the system shall skip the format sheet and queue the default format; if the default height is missing it shall use the next lower available height, or the lowest offered if none is lower. | Must | T |
 | SRS-FMT-07 | Opus or Vorbis audio shall never be stored in MP4 or M4A. When M4A is chosen, or a video is merged, and the site offers no AAC audio, the system shall convert the audio to AAC at 128 kbps and show the stage "Converting". | Must | T |
@@ -262,7 +262,7 @@ Task states and allowed transitions are those in the PRD state diagram.
 | SRS-DL-06 | On network loss the system shall move active tasks to WaitingForNetwork and move them back to Queued when a suitable network returns. | Must | T |
 | SRS-DL-07 | Network errors, including a connection dropped during the transfer, shall be retried 3 times with waits of 5 s, 30 s and 2 min before the task becomes Failed. | Must | T |
 | SRS-DL-08 | With Wi-Fi only on, tasks shall start only on an unmetered network, and active tasks shall move to WaitingForNetwork when the network becomes metered. | Should | T |
-| SRS-DL-09 | Task state shall be persisted on every status change; after process death or reboot, Downloading, Processing and WaitingForNetwork tasks shall be restored to Queued, Queued, Paused and Failed tasks shall keep their state, and the queue shall resume. | Must | T |
+| SRS-DL-09 | Task state shall be persisted on every status change; after process death or reboot, Downloading, Processing and WaitingForNetwork tasks shall be restored to Queued, Queued, Paused and Failed tasks shall keep their state, and the queue shall resume. A download started after the app was killed shall not wait for the interrupted worker's retry delay. | Must | T |
 | SRS-DL-10 | Before starting a task the system shall check that free space is at least the estimated size × 2.1 (the parts plus the finished file or its copy), and fail with E06 otherwise, saying how much space to free. | Must | T |
 | SRS-DL-11 | Partial downloads shall be kept in app-private storage. A file in the final location shall be hidden from other apps until it is complete (MediaStore `IS_PENDING`, or a hidden temporary name on Android 8–9), and hidden leftovers shall be deleted at the next app start. | Must | I, T |
 | SRS-DL-12 | Cancel shall stop the task and delete its partial and temporary files within 5 s. | Must | T |
@@ -276,6 +276,7 @@ Task states and allowed transitions are those in the PRD state diagram.
 | SRS-DL-20 | A multi-connection downloader (aria2c) shall be used only for direct file links (no site-specific extractor); all other sites shall use yt-dlp's own downloader. | Should | T |
 | SRS-DL-21 | On low-RAM phones (Android low-RAM flag or under 3 GB RAM) the parts of a task shall be downloaded one after the other. | Must | T |
 | SRS-DL-22 | Video information fetched for the format sheet shall be reused when the download starts if it is under 30 minutes old, so the page is read only once. | Should | T |
+| SRS-DL-23 | When a site refuses the chosen file before any of it arrives, the system shall try another copy of the same quality, file type and sound before the task becomes Failed. | Should | T |
 
 ### 4.6 Storage (FR-07)
 
@@ -380,9 +381,9 @@ These requirements apply to the browser-first development preview. Stable distri
 | --- | --- | --- |
 | SRS-BRW-01 | The launcher shall open browser home. Download notifications shall open the queue or the completed file. Share shall open the picker. Back from Downloads shall restore the browser. Only normal tab addresses may persist. | B01 |
 | SRS-BRW-02 | Browser shall support search, HTTPS addresses (HTTP links open as HTTPS), favorites, navigation, tab previews, bookmarks, history controls, desktop view and find on page. | B02 |
-| SRS-BRW-03 | Long press, the player download control and the media toolbar shall open a common save flow. Detection shall be scoped to the active tab and document. | B03, B04 |
+| SRS-BRW-03 | Long press, the player download control and the media toolbar shall open a common save flow. Detection shall be scoped to the active tab and document. Without one certain file, the engine shall look up the page address while files and players found on the page stay selectable; a failed file lookup shall continue with the page, and a failed page with the address it was redirected from. The open page's address shall not be looked up when it carries a key or token. Files and list entries from the site's public answer may carry one. Copy-protected videos shall be refused without offering other sources. | B03, B04 |
 | SRS-BRW-04 | The user shall confirm a format, valid filename and destination before enqueue. Cancellation creates no task. Repeated confirmation creates at most one. | B05 |
-| SRS-BRW-05 | Private browsing shall isolate storage and history from normal tabs, avoid persisted previews and clear session data on exit. Disclose persistent downloads before confirmation. | B06 |
+| SRS-BRW-05 | Private browsing shall isolate storage and history from normal tabs, avoid persisted previews and clear session data on exit. The address, title and details of a looked-up video shall not be written to the phone unless its download is confirmed. A lookup from a private tab shall also use no engine cache and record no diagnostics. Block screen capture of private tabs unless the user allows it in Settings. Disclose persistent downloads before confirmation. | B06 |
 | SRS-BRW-06 | Browser downloads shall use the shared queue, retry and Library. Do not forward site credentials, bypass restrictions or log private browsing data. | B07, B08 |
 | SRS-BRW-07 | GitHub shall identify the release as a prerelease. Stable discovery shall continue to point to v0.1.4 while it remains latest stable. | B09 |
 

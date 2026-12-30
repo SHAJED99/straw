@@ -3,7 +3,6 @@ package io.github.shajed99.straw.browser
 import android.app.Activity
 import android.app.AlertDialog
 import android.app.Dialog
-import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.text.InputType
@@ -17,18 +16,21 @@ import io.github.shajed99.straw.bridge.FolderPick
 /** Modal above the live tab. A format alone never authorizes a download. */
 internal class BrowserSheet(
     owner: Activity,
+    private val palette: BrowserColors,
     private val channel: MethodChannel,
     private val privateTab: Boolean,
+    private val blockCapture: Boolean,
+    private val pageTitle: String,
     private val folderPicker: ((Result<FolderPick?>) -> Unit) -> Unit,
+    private val onSource: (String) -> Unit,
     private val submit: (Map<String, Any?>) -> Unit,
-) : Dialog(owner, android.R.style.Theme_Material_Dialog_NoActionBar) {
-    private val mint = Color.rgb(135,234,201)
-    private val muted = Color.rgb(182,201,195)
-    private val ink = Color.rgb(13,25,23)
+) : Dialog(owner, BrowserColors.sheet(palette.dark)) {
+    private val mint = palette.accent
+    private val muted = palette.muted
     private fun dp(n: Int) = (context.resources.displayMetrics.density * n).toInt()
     private fun panel(color: Int) = GradientDrawable().apply {
         setColor(color)
-        cornerRadius = dp(22).toFloat()
+        cornerRadius = dp(28).toFloat()
     }
     private fun column() = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
     private val body = column()
@@ -41,7 +43,7 @@ internal class BrowserSheet(
         trackDialog = null
         super.dismiss()
     }
-    private fun text(value: String, size: Int = 15, tint: Int = Color.WHITE) = TextView(context).apply {
+    private fun text(value: String, size: Int = 15, tint: Int = palette.text) = TextView(context).apply {
         text = value
         textSize = size.toFloat()
         setTextColor(tint)
@@ -51,7 +53,7 @@ internal class BrowserSheet(
         minHeight = dp(50)
         gravity = Gravity.CENTER_VERTICAL
         isFocusable = true
-        setBackgroundResource(android.R.drawable.list_selector_background)
+        foreground = palette.ripple(28)
         setOnClickListener { click() }
     }
 
@@ -60,16 +62,16 @@ internal class BrowserSheet(
             setGravity(Gravity.BOTTOM)
             setBackgroundDrawableResource(android.R.color.transparent)
             setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
-            if (privateTab) addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+            blockCapture(blockCapture)
         }
-        shell.background = panel(ink)
+        shell.background = panel(palette.sheet)
         shell.setPadding(dp(16),dp(8),dp(16),dp(18))
         val header = LinearLayout(context).apply {
             gravity = Gravity.CENTER_VERTICAL
             addView(text("Save media",20).apply { setTypeface(typeface, Typeface.BOLD) },LinearLayout.LayoutParams(0,-2,1f))
             addView(button("Close") { dismiss() })
         }
-        shell.addView(android.view.View(context).apply { background = panel(0xff57706c.toInt()) },
+        shell.addView(android.view.View(context).apply { background = panel(palette.muted); alpha = .4f },
             LinearLayout.LayoutParams(dp(40),dp(4)).apply { gravity = Gravity.CENTER_HORIZONTAL })
         shell.addView(header)
         if (privateTab) shell.addView(text("Saved files remain in Downloads, Library and the destination folder.",14,mint))
@@ -86,42 +88,175 @@ internal class BrowserSheet(
         scroll.scrollTo(0,0)
     }
 
-    fun lookup(url: String, seconds: Long?) {
-        body.addView(text("Checking available formats…",15,muted))
-        body.addView(ProgressBar(context,null,android.R.attr.progressBarStyleHorizontal).apply { isIndeterminate = true })
+    /** One lookup counts at a time; the answer to an earlier one is ignored. */
+    private var turn = 0
+    private var footer: android.view.View? = null
+    private var others = emptyList<BrowserSource>()
+    private val failedUrls = mutableSetOf<String>()
+    /** Why the page's own video cannot be saved ("live"), for when the files found on it fail vaguely. */
+    private var clearReason: String? = null
+    private var again: (() -> Unit)? = null
+    /** [again] leads to a list of separate videos, not to other files of the same page. */
+    private var listed = false
+
+    private fun clear() {
+        turn++
+        body.removeAllViews()
+        footer?.let { shell.removeView(it) }
+        footer = null
+    }
+
+    private fun open() {
+        if (isShowing) return
         show()
-        resize()
         setOnDismissListener { channel.invokeMethod("cancelLookup",null) }
-        channel.invokeMethod("lookup",mapOf("url" to url, "duration" to seconds), object: MethodChannel.Result {
+    }
+
+    /** The page's address before the site redirected it. The engine may know only that one. */
+    var asked: String? = null
+
+    /** Asks the engine about the page. Files already found can be picked while it looks. */
+    fun checkPage(page: String, found: List<BrowserSource>) {
+        others = found.filter { it.url != page }
+        onSource(page)
+        ask(page, null, "Looking for the video on this page…", true) { code, reason ->
+            failedUrls += page
+            if (code != null && code !in VAGUE && code != "E05") clearReason = reason?.takeIf { it.isNotBlank() }
+            asked?.takeIf { it !in failedUrls && code !in FINAL }?.let { return@ask checkPage(it, others) }
+            val only = others.filter { it.url !in failedUrls }.singleOrNull()
+            if (only != null && code !in FINAL) checkSource(only, null, null, others)
+            else nothing(code, reason, null)
+        }
+    }
+
+    /** Looks up one file. When it fails, the page is the next thing to try. */
+    fun checkSource(source: BrowserSource, seconds: Long?, page: String?, found: List<BrowserSource>) {
+        others = found
+        onSource(source.url)
+        ask(source.url, seconds, "Checking available formats…", false) { code, reason ->
+            failedUrls += source.url
+            if (code !in FINAL && page != null && page !in failedUrls) checkPage(page, others)
+            else nothing(code, reason, page)
+        }
+    }
+
+    /** Several files belong to the video that was pressed or is playing. */
+    fun choose(found: List<BrowserSource>, page: String?) {
+        others = found
+        clear()
+        body.addView(text("Choose what to save",17))
+        addFound(page)
+        if (page != null && page !in failedUrls) body.addView(button("Check the whole page instead") { checkPage(page, found) })
+        open()
+        resize()
+    }
+
+    private fun addFound(page: String?) {
+        val left = others.filter { it.url !in failedUrls }
+        BrowserSource.labels(left).forEachIndexed { i, label ->
+            body.addView(button(label) {
+                again = { choose(others, page) }
+                listed = false
+                checkSource(left[i], null, page, others)
+            }.apply { textSize = 15f })
+        }
+    }
+
+    private fun ask(url: String, seconds: Long?, waiting: String, showFound: Boolean, failed: (String?, String?) -> Unit) {
+        clear()
+        val id = turn
+        val status = text(waiting,15,muted)
+        body.addView(status)
+        body.addView(ProgressBar(context,null,android.R.attr.progressBarStyleHorizontal).apply { isIndeterminate = true })
+        if (showFound && others.any { it.url !in failedUrls }) {
+            body.addView(text("Or choose a file found on this page",14,muted))
+            addFound(url)
+        }
+        open()
+        resize()
+        status.postDelayed({
+            if (id == turn && isShowing) status.text = "Still looking. Some sites take up to a minute."
+        }, 9000)
+        channel.invokeMethod("lookup",mapOf("url" to url, "duration" to seconds, "private" to privateTab), object: MethodChannel.Result {
             override fun success(result: Any?) {
-                if (!isShowing) return
+                if (!isShowing || id != turn) return
                 val data = result as? Map<*,*>
+                val entries = (data?.get("entries") as? List<*>)?.filterIsInstance<List<*>>().orEmpty()
                 val labels = (data?.get("labels") as? List<*>)?.filterIsInstance<String>().orEmpty()
-                if (data == null || labels.isEmpty()) return failure(data?.get("error") as? String)
-                val name = data["title"] as? String ?: "Video"
-                val duration = (data["duration"] as? Number)?.toLong()
-                val videos = (data["videoCount"] as Number).toInt()
-                val selected = (data["selected"] as? List<*>)?.filterIsInstance<String>().orEmpty().toMutableSet()
-                body.removeAllViews()
-                body.addView(text(name,17).apply { maxLines=2; ellipsize=TextUtils.TruncateAt.END })
-                if (duration != null) body.addView(text("${duration / 60}:${(duration % 60).toString().padStart(2,'0')}",14,muted))
-                confirm(url, name, labels, videos, data, selected)
+                when {
+                    data != null && entries.isNotEmpty() -> list(data, entries)
+                    data != null && labels.isNotEmpty() -> formats(url, data, labels)
+                    else -> failed(data?.get("code") as? String, data?.get("error") as? String)
+                }
             }
-            override fun error(code: String, message: String?, details: Any?) = failure(null)
-            override fun notImplemented() = failure(null)
+            override fun error(code: String, message: String?, details: Any?) {
+                if (isShowing && id == turn) failed(null, null)
+            }
+            override fun notImplemented() = error("", null, null)
         })
     }
 
-    private fun failure(reason: String?) {
+    private fun formats(url: String, data: Map<*,*>, labels: List<String>) {
+        clear()
+        val name = data["title"] as? String ?: "Video"
+        val duration = (data["duration"] as? Number)?.toLong()
+        val videos = (data["videoCount"] as Number).toInt()
+        val selected = (data["selected"] as? List<*>)?.filterIsInstance<String>().orEmpty().toMutableSet()
+        body.addView(text(name,17).apply { maxLines=2; ellipsize=TextUtils.TruncateAt.END })
+        if (duration != null) body.addView(text(clock(duration),14,muted))
+        confirm(url, name, labels, videos, data, selected)
+    }
+
+    private fun clock(seconds: Long): String {
+        val rest = "${(seconds / 60 % 60).toString().padStart(if (seconds >= 3600) 2 else 1,'0')}:${(seconds % 60).toString().padStart(2,'0')}"
+        return if (seconds >= 3600) "${seconds / 3600}:$rest" else rest
+    }
+
+    /** The page has several videos. Each entry is [title, address, seconds]. */
+    private fun list(data: Map<*,*>, entries: List<List<*>>) {
+        fun open(entry: List<*>) {
+            val url = entry[1] as String
+            onSource(url)
+            ask(url, null, "Checking available formats…", false) { code, reason -> nothing(code, reason, null) }
+        }
+        if (entries.size == 1) return open(entries.single())
+        again = { list(data, entries) }
+        listed = true
+        clear()
+        body.addView(text(data["title"] as? String ?: "Videos on this page",17).apply { maxLines=2; ellipsize=TextUtils.TruncateAt.END })
+        body.addView(text(if (data["more"] == true) "Choose a video. Only the first ${entries.size} are shown." else "Choose a video.",14,muted))
+        for (entry in entries) {
+            val seconds = (entry[2] as? Number)?.toLong()
+            body.addView(button(entry[0].toString() + (seconds?.let { "  ·  " + clock(it) } ?: "")) { open(entry) }
+                .apply { textSize = 15f; maxLines = 2; ellipsize = TextUtils.TruncateAt.END })
+        }
+        resize()
+    }
+
+    private fun nothing(code: String?, reason: String?, page: String?) {
         if (!isShowing) return
-        body.removeAllViews()
-        body.addView(text(reason?.takeIf { it.isNotBlank() } ?: "Could not check this video. Try again."))
-        body.addView(button("Back to video") { dismiss() })
+        clear()
+        val left = others.any { it.url !in failedUrls }
+        // "Unsupported" is about the engine; the user cares about the page.
+        // The page itself loaded, so "check your internet connection" alone would look wrong.
+        val known = if (code == "E05") "Straw's downloader could not reach this site. Check your internet connection, then try again."
+            else reason?.takeIf { it.isNotBlank() && code != null && code !in VAGUE } ?: clearReason
+        body.addView(text(known ?: if (left) "Straw could not read this page's video by itself." else "No video found that Straw can save.",17))
+        if (code !in FINAL && left) {
+            body.addView(text("Try a file found on this page",14,muted))
+            addFound(page)
+        } else if (known == null) {
+            body.addView(text("Play the video for a moment, then try again. Live, copy-protected and login-only videos can't be saved.",14,muted))
+        }
+        val more = code != PROTECTED && (left || page != null && page !in failedUrls)
+        if (listed || more) again?.let { body.addView(button("Choose another video") { it() }) }
+        body.addView(button("Back to page") { dismiss() })
         resize()
     }
 
     private fun confirm(url: String, title: String, labels: List<String>, videos: Int,
                         data: Map<*,*>, selected: MutableSet<String>) {
+        (data["notice"] as? String)?.let { body.addView(text(it,14,muted)) }
         val formats = RadioGroup(context)
         labels.forEachIndexed { i, label ->
             if (i == 0 || i == videos) formats.addView(text(if(i < videos) "Video quality" else "Audio only",14,muted))
@@ -132,7 +267,7 @@ internal class BrowserSheet(
                 textSize = 16f
                 minHeight = dp(48)
                 buttonTintList = android.content.res.ColorStateList.valueOf(mint)
-                setTextColor(Color.WHITE)
+                setTextColor(palette.text)
                 if (i == 0) isChecked = true
             })
         }
@@ -141,7 +276,7 @@ internal class BrowserSheet(
         val invalid = Regex("""[\x00-\x1f\\/:*?"<>|]""")
         val name = EditText(context).apply {
             hint = "File name"
-            setText(title.replace(invalid,"").trim())
+            setText(BrowserSource.fileName(title, pageTitle).replace(invalid,"").trim())
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
             imeOptions = android.view.inputmethod.EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
             importantForAutofill = android.view.View.IMPORTANT_FOR_AUTOFILL_NO
@@ -149,6 +284,8 @@ internal class BrowserSheet(
         }
         body.addView(text("File name",14,muted))
         body.addView(name)
+        val note = errorNote(context, palette, name)
+        body.addView(note)
         var folder: String? = null
         fun destination() = data[if(index < videos) "videoFolder" else "audioFolder"].toString()
         lateinit var pick: TextView
@@ -177,8 +314,7 @@ internal class BrowserSheet(
                         ids.filterIndexedTo(selected) { i,_ -> choices[i] }
                         subs.text = "Subtitles (${selected.size})"
                     }.setNegativeButton("Cancel",null).create()
-                if (privateTab) dialog.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
-                dialog.window?.setBackgroundDrawable(android.graphics.drawable.InsetDrawable(panel(ink),dp(16)))
+                dialog.window?.blockCapture(blockCapture)
                 trackDialog = dialog
                 dialog.show()
             }
@@ -191,12 +327,14 @@ internal class BrowserSheet(
             if (folder == null) pick.text = "Save to   ${destination()}"
             subtitleButton?.visibility = if (index < videos) android.view.View.VISIBLE else android.view.View.GONE
         }
+        val back = again ?: if (others.any { it.url != url && it.url !in failedUrls }) ({ choose(others.filter { it.url != url }, url) }) else null
+        if (back != null) body.addView(button("Not this one? Choose another") { back() })
         // Outside the scrolling list, so it stays visible with many qualities or the keyboard open.
-        shell.addView(button("Download") {
+        val save = button("Download") {
             val value = name.text.toString().trim()
             if (value.all { it == '.' } || invalid.containsMatchIn(value)) {
-                name.error = "Enter a valid file name."
                 name.requestFocus()
+                note.show("Enter a valid file name.")
             }
             else if (isShowing && pick.isEnabled) {
                 setOnDismissListener(null)
@@ -204,8 +342,18 @@ internal class BrowserSheet(
                 submit(mapOf("url" to url,"choice" to index,"name" to value,"folder" to folder,
                     "selected" to if(index < videos) selected.toList() else emptyList<String>()))
             }
-        }.apply { gravity=Gravity.CENTER; background=panel(mint); setTextColor(ink) },
-            LinearLayout.LayoutParams(-1,-2).apply { topMargin = dp(8) })
+        }.apply { gravity=Gravity.CENTER; background=panel(mint); setTextColor(palette.onAccent); foreground=palette.ripple(28,palette.onAccent) }
+        footer = save
+        shell.addView(save, LinearLayout.LayoutParams(-1,-2).apply { topMargin = dp(8) })
         resize()
+    }
+
+    private companion object {
+        /** Copy-protected. No other source of the page is offered then. */
+        const val PROTECTED = "E03"
+        /** Another address of the same video must not be tried after these. */
+        val FINAL = setOf(PROTECTED, "QUEUED")
+        /** These say little about the video itself. */
+        private val VAGUE = setOf("E01", "E12", "E99")
     }
 }

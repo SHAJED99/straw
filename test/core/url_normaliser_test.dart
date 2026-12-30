@@ -6,16 +6,25 @@ void main() {
   String n(String url) => UrlNormaliser.normalise(Uri.parse(url));
 
   test('lower-cases scheme and host, keeps path case', () {
-    expect(n('HTTPS://WWW.Example.COM/Watch/AbC'), 'https://www.example.com/Watch/AbC');
+    expect(
+      n('HTTPS://WWW.Example.COM/Watch/AbC'),
+      'https://www.example.com/Watch/AbC',
+    );
   });
 
   test('removes the fragment', () {
     expect(n('https://example.com/v#t=30'), 'https://example.com/v');
+    expect(
+      n('https://example.com/#/v/1'),
+      isNot(n('https://example.com/#/v/2')),
+    );
   });
 
   test('removes utm_*, si and feature, keeps the rest in order', () {
     expect(
-      n('https://example.com/watch?v=abc&utm_source=x&si=123&t=10&feature=share&UTM_Medium=y'),
+      n(
+        'https://example.com/watch?v=abc&utm_source=x&si=123&t=10&feature=share&UTM_Medium=y',
+      ),
       'https://example.com/watch?v=abc&t=10',
     );
   });

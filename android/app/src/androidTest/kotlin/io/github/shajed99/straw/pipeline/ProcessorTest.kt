@@ -2,8 +2,11 @@ package io.github.shajed99.straw.pipeline
 
 import android.media.MediaExtractor
 import android.media.MediaFormat
+import io.github.shajed99.straw.media.AudioTranscoder
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import io.github.shajed99.straw.bridge.AudioFormat
+import io.github.shajed99.straw.bridge.FormatChoice
 import io.github.shajed99.straw.bridge.MediaKind
 import io.github.shajed99.straw.bridge.TaskStage
 import io.github.shajed99.straw.errors.ErrorCode
@@ -141,8 +144,45 @@ class ProcessorTest {
 
     @Test fun rewrapsMpegTransportStream() = runBlocking {
         val src = fixture("test-hls.ts", "s.ts")
-        assertVideoAndAudio(processor.process(plan(Processing.Rewrap, "mp4"),
+        assertVideoAndAudio(processor.process(plan(Processing.Rewrap, "mp4").copy(kind = MediaKind.VIDEO),
             parts(PartRole.SINGLE to src), dir))
+    }
+
+    /** TED: an intro clip in front, after which picture and sound start again at zero. */
+    @Test fun joinedClipsBecomeOneTimeline() = runBlocking {
+        val clip = fixture("test-hls.ts", "one.ts").readBytes()
+        val src = File(dir, "s.ts").apply { writeBytes(clip + clip) }
+        val out = processor.process(plan(Processing.Rewrap, "mp4").copy(kind = MediaKind.VIDEO), parts(PartRole.SINGLE to src), dir)
+        val ex = MediaExtractor()
+        try {
+            ex.setDataSource(out.absolutePath)
+            assertEquals(2, ex.trackCount)
+            for (i in 0 until 2) assertEquals(4.0, ex.getTrackFormat(i).getLong(MediaFormat.KEY_DURATION) / 1e6, 0.3)
+        } finally { ex.release() }
+    }
+
+    /** SoundCloud, Mixcloud, Twitch: AAC over HLS, planned by the resolver as an AUDIO part. */
+    @Test fun savesStreamedAacAsM4a() = runBlocking {
+        val info = YtInfo(formats = listOf(YtFormat("hls", "mp4", vcodec = "none", acodec = "mp4a.40.2", protocol = "m3u8_native")))
+        val resolved = FormatResolver.plan(info, FormatChoice(MediaKind.AUDIO, audioFormat = AudioFormat.M4A), emptyList(), false)
+        val out = processor.process(resolved, parts(resolved.parts.single().role to fixture("test-hls.ts", "a.mp4")), dir)
+        assertDuration(out, MediaFormat.MIMETYPE_AUDIO_AAC, 2.0) // only the sound, without the picture
+    }
+
+    @Test fun mergeConvertsSoundTheSiteDidNotName() = runBlocking {
+        assertVideoAndAudio(processor.process(plan(Processing.Merge(Container.MP4, false), "mp4"),
+            parts(PartRole.VIDEO to fixture("test-avc.mp4", "v.mp4"), PartRole.AUDIO to fixture("test-opus.webm", "a.webm")), dir))
+    }
+
+    @Test fun aVideoWithoutItsPictureIsAFailure() = runBlocking {
+        val sound = wav(File(dir, "s.mp4"), seconds = 1)
+        try {
+            processor.process(plan(Processing.Rewrap, "mp4").copy(kind = MediaKind.VIDEO), parts(PartRole.SINGLE to sound), dir)
+            fail("expected E10")
+        } catch (e: StrawError) {
+            assertEquals(ErrorCode.E10, e.code)
+        }
+        assertFalse(File(dir, "out.mp4").exists())
     }
 
     @Test fun mergesSeparateHlsInputsWithoutCodecHints() = runBlocking {
@@ -164,6 +204,30 @@ class ProcessorTest {
         val audio = fixture("test-opus.webm", "a.webm")
         assertVideoAndAudio(processor.process(plan(Processing.Merge(Container.MP4, true), "mp4"),
             parts(PartRole.VIDEO to video, PartRole.AUDIO to audio), dir))
+    }
+
+    /** The left front speaker is Opus's stream 0; a swapped order would put it elsewhere. */
+    @Test fun surroundChannelsKeepTheirPlace() {
+        val loud = LongArray(6)
+        AudioTranscoder.decode(fixture("test-opus-6ch-left.webm", "a.webm"), onFormat = { _, ch -> assertEquals(6, ch) },
+            onPcm = { pcm, frames, _ -> for (i in 0 until frames * 6) loud[i % 6] += kotlin.math.abs(pcm[i].toInt()).toLong() })
+        // Sound is only in the front left (loud) and the back right (quieter).
+        assertEquals(loud.toList().toString(), listOf(0, 5), (0 until 6).sortedByDescending { loud[it] }.take(2))
+        assertTrue(loud.toList().toString(), (1..4).all { loud[it] * 20 < loud[5] })
+    }
+
+    /** Wikimedia, films: 5.1 sound becomes stereo. */
+    @Test fun convertsSurroundSound() = runBlocking {
+        for ((ext, target, mime) in listOf(
+            Triple("mp3", AudioTarget.MP3_192, MediaFormat.MIMETYPE_AUDIO_MPEG),
+            Triple("m4a", AudioTarget.AAC_128, MediaFormat.MIMETYPE_AUDIO_AAC),
+        )) {
+            val audio = fixture("test-opus-6ch.webm", "a.webm")
+            val out = processor.process(plan(Processing.ConvertAudio(target), ext), parts(PartRole.AUDIO to audio), dir)
+            assertDuration(out, mime, 2.0)
+            val ex = MediaExtractor().apply { setDataSource(out.absolutePath) }
+            try { assertEquals(2, ex.getTrackFormat(0).getInteger(MediaFormat.KEY_CHANNEL_COUNT)) } finally { ex.release() }
+        }
     }
 
     // ------------------------------------------------------------------ helpers

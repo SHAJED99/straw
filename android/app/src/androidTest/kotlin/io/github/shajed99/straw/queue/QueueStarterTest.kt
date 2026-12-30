@@ -51,4 +51,15 @@ class QueueStarterTest {
         QueueStarter.dropOldQueue(context)
         withTimeout(10_000) { while (state(blocked.id) != WorkInfo.State.CANCELLED) delay(100) }
     }
+
+    /** Killing the app during a download leaves a worker that waits longer after every kill. */
+    @Test fun aWorkerLeftByAKilledAppDoesNotHoldBackDownloads() = runBlocking {
+        val left = OneTimeWorkRequestBuilder<DownloadWorker>().setInitialDelay(1, TimeUnit.HOURS).build()
+        work.enqueueUniqueWork(QueueStarter.WORK_NAME, ExistingWorkPolicy.REPLACE, left).result.get()
+        QueueStarter.ensureRunning(context)
+        withTimeout(30_000) {
+            while (withContext(Dispatchers.IO) { work.getWorkInfosForUniqueWork(QueueStarter.WORK_NAME).get() }
+                    .none { it.id != left.id && it.state == WorkInfo.State.SUCCEEDED }) delay(200)
+        }
+    }
 }

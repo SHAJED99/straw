@@ -114,9 +114,14 @@ An activity-owned Android dialog keeps up to twelve tabs. Downloads hides the wi
 - **Public HLS** can use the observed browser user agent and the page origin from Origin and Referer on the selected playlist request. Discard paths, query strings and unrelated headers. Skip this handoff in private tabs and on requests carrying cookies or authorization. The engine includes these public headers in its normal format cache. An expired lookup may require reopening the page. For generic MP4 variants without codec names, pair a height-bearing video with a separate audio rendition from the same manifest. Android reads the actual track formats during the merge.
 - **Save** use the existing bridge to support review and return to the originating tab. Route the selected source through format lookup. Carry the edited filename and chosen destination as per-task values through retries, without changing global defaults. Validate names and storage access before enqueue.
 - **In-tab review** uses a native bottom sheet over the paused page. The browser requests labels from Flutter over the browser channel. A cancelled lookup invalidates its request number. Confirmation returns the selected index and source for validation against the retained metadata. Duplicate and permission prompts use the shared queue flow before reopening the same tab. Share-sheet launches retain the Flutter picker.
-- **Page extractors** accept canonical YouTube and Vimeo video IDs only. Compare the extractor, ID, available URL and duration. Keep DRM and live checks. The download engine never receives login cookies.
+- **Page lookup** sends the open page's address to the engine when no single file is certain. A pressed video's own file, or the one HLS or DASH stream of the only player, is looked up directly and the page is the fallback. When the page's address fails and the site had redirected to it, the address before the redirect is looked up too (`BrowserSheet.asked`), unless the page changed its address after loading. `BrowserSource.lookupPage` refuses addresses with a key or token and drops a plain `#section`. `PageSearch` reads embedded players, `VideoObject` data, share tags and media addresses in the page's code; `BrowserSheet` offers these while the page lookup runs and after it fails. When only one is left, the sheet looks it up by itself. Advert servers are left out. No file is offered after E03.
+- **Verification of pages** `BrowserIdentity.verify` accepts any extractor for a page. The address decides the mode: `selected(url) == null` means a page. A page address may still end like a file (a wiki page about `clip.webm`): it counts as a page when a site's own reader (not `Generic` or `HTML5MediaEmbed`) answers for exactly that address and none of the formats is the address itself. A list is allowed only in the first lookup (`listAllowed`); each entry is then looked up on its own. YouTube and Vimeo compare the extractor and video ID and skip the length, which may be an advert's. A direct file may redirect when yt-dlp's `original_url` is the chosen address and every format is the redirect's target.
+- **Delayed page downloads** may find another video at the same address. `BrowserIdentity` keeps the reader, ID and file name in `source.id` in the task's work folder. Newly fetched info must match it (E12). The identity is noted when a download is confirmed. When a failed task is queued again and the new lookup showed another video, `BrowserIdentity.sameParts` is false and the old parts are deleted, so two videos are never joined. A task without a note takes it from its expired info, or loses its parts (`BrowserIdentity.adopt`). Streams with a common file name such as `master.m3u8` also compare the title.
+- **Private lookups** `BridgeActivity.inPrivateTab` tells `StrawApiImpl` and `Diagnostics`. The engine gets no disk cache, a failed lookup is not recorded, and the info stays in memory until the user confirms (SRS-BRW-05). The lookup call carries `private`, so the app's own picker loads no picture. It is not shown while the browser is open. If the download could not be added, it appears with capture blocked until the browser opens again. The share sheet does the same and reviews several videos one at a time.
+- **Lookup replies** `lookup` returns formats, or `entries` ([title, address, seconds]) with `more`, or `error` with `code` (`E03` copy-protected, `E11` live, `QUEUED` already queued, `SITE` blocked by the site). `BrowserSheet` ignores replies to an earlier lookup; `StrawApiImpl.getBrowserInfo` cancels that lookup's engine process. The download engine never receives login cookies.
 - **Browsing data** enables first-party cookies and default caching in normal tabs. The menu can clear site data separately from history. Private tabs use an isolated profile with cookies disabled and no cache. Block automatic popups. A user-requested new window opens a tab in the same browsing mode.
-- **Isolation** enable DOM storage for compatible sites. Separate normal and private WebView storage and prevent private tab previews or URLs entering durable browser history and diagnostics. Check isolation on supported Android versions before enabling private tabs. A saved download retains the task data required for retry and normal Library records.
+- **Appearance** `res/values/browser_theme.xml` holds the light and dark Material 3 colours that Flutter makes from the seed in `strawTheme` (`lib/main.dart`). `test/browser_theme_test.dart` compares the two and checks contrast. `BrowserColors` reads them. `DownloadController.sendBrowserSettings` sends the theme and `showPrivateTabs` with a `settings` call before each `open` or `home` and when either setting changes. On Android 12 and later BridgeActivity also stores it with `setApplicationNightMode`, so the next start-up window has the right colours. `StrawBrowser.restyle()` recolours the live window without reloading tabs, also when the phone switches between light and dark, and keeps text being typed. WebView reads the window theme, so sites see the matching `prefers-color-scheme`. An open sheet keeps its colours until it closes. Touch feedback uses Material ripples. `ErrorNote` shows a wrong value under its field. `SystemBars` colours Android's bottom bar on the Flutter screens before Android 15.
+- **Isolation** enable DOM storage for compatible sites. Separate normal and private WebView storage and prevent private tab previews or URLs entering durable browser history and diagnostics. Check isolation on supported Android versions before enabling private tabs. A saved download retains the task data required for retry and normal Library records. `Window.blockCapture` sets `FLAG_SECURE` on every window of a private tab unless `showPrivateTabs` is on. On Android 13 and later `StrawBrowser.protect` also keeps private pages out of the recent apps picture.
 - **Release** the development workflow runs manually on a version tag with prerelease enabled and latest disabled. Verify both stable discovery paths in [B09](BROWSER-QA.md).
 
 ## 3. Repository layout
@@ -261,12 +266,13 @@ enum InstallStart { started, scheduledWhenIdle, needsPermission }
 // ---------- Info ----------
 
 class VideoOption {
-  late int height;               // 2160, 1440, 1080, 720, …
+  late int height;               // shorter side: 2160, 1440, 1080, 720, …; 0 = the site does not say
   int? estimatedBytes;           // video + audio; null = unknown
-  late String codecLabel;        // 'H.264' | 'HEVC' | 'VP9' | 'AV1'
+  late String codecLabel;        // 'H.264' | 'HEVC' | 'VP9' | 'AV1' | 'Original'
   late String container;         // 'MP4' | 'WebM' (VP9 is saved as WebM, D-05)
   late bool needsProcessing;     // true when streams must be merged
   late bool mayNotPlayOnOldPhones; // true for AV1
+  bool? silent;                  // the site has no sound for this video
 }
 
 class AudioOption {
@@ -305,6 +311,7 @@ class MediaInfo {
   late List<VideoOption> videoOptions;   // highest first
   late List<AudioOption> audioOptions;   // [m4a, mp3]
   late List<SubtitleTrack> subtitles;    // uploaded first, then auto
+  bool? videoUnavailable;        // the site has video, but none Straw can save
   String? infoToken;             // id of the cached info JSON, passed back in enqueue
   // multi only
   int? entryCount;               // null when unknown (channels)
@@ -577,7 +584,7 @@ abstract interface class Clock { DateTime nowUtc(); }
 2. Trim trailing `.` `,` `;` `:` `!` `?` and closing `)` `]` `}` that have no matching opening bracket inside the URL.
 3. Parse with `Uri.tryParse`; reject if the host is empty. Return null if nothing is left.
 
-**Normalisation rules** (`UrlNormaliser.normalise`): lower-case scheme and host; drop the default port (80 for http, 443 for https); remove the fragment; remove query parameters `utm_*`, `si`, `feature`; keep other parameters in their order; drop an empty `?`. No site-specific rewriting.
+**Normalisation rules** (`UrlNormaliser.normalise`): lower-case scheme and host; drop the default port (80 for http, 443 for https); remove the fragment unless it starts with `/` or `!` (a route); remove query parameters `utm_*`, `si`, `feature`; keep other parameters in their order; drop an empty `?`. No site-specific rewriting.
 
 ### 6.3 Native wrapper
 
@@ -677,6 +684,7 @@ class AppSettings with _$AppSettings {
     String? subtitleLang,
     @Default(false) bool clipboardDetection,
     @Default(ThemeChoice.system) ThemeChoice theme,
+    @Default(false) bool showPrivateTabs, // in screenshots, recording and mirroring
     @Default(true) bool engineAutoCheck,
     @Default(true) bool appUpdateAutoCheck,
     @Default(0) int acceptedNoticeVersion,
@@ -747,6 +755,7 @@ class GithubAsset with _$GithubAsset {
 | `subtitle.lang` | code or absent | absent |
 | `clipboard.detect` | bool | `false` |
 | `theme` | `system` / `light` / `dark` | `system` |
+| `private.capture` | `true` / `false` | `false` |
 | `engine.autoCheck` | bool | `true` |
 | `appUpdate.autoCheck` | bool | `true` |
 | `notice.accepted` | integer | `0` |
@@ -1339,7 +1348,9 @@ class ConfigStore(prefs: SharedPreferences) {
 
 // data/InfoCache.kt (D-07)
 class InfoCache(private val dir: File, private val clock: Clock) {   // dir = cacheDir/info
-    fun put(json: String): String            // returns token (random UUID); writes <token>.json
+    fun put(json: String): String            // returns token (random UUID); in memory, the latest 4 only; not for lists, live or protected videos
+    fun keep(token: String)                  // confirmed: writes <token>.json with the age of the lookup
+    fun store(json: String): String          // info fetched by a task: straight to a file
     fun get(token: String, maxAgeMs: Long = 30 * 60_000): File?        // null if missing or older
     fun clear()                              // after an engine install: old links may be refused
     fun deleteOlderThan(ageMs: Long = 24 * 3_600_000)
@@ -1389,7 +1400,10 @@ object QueueStarter {
     const val WAIT_NAME = "straw-network"
     /** Cancels "straw-queue", the single name used up to 0.3.0. Called at process start. */
     fun dropOldQueue(context: Context)
-    /** enqueueUniqueWork(WORK_NAME, APPEND_OR_REPLACE, DownloadWorker). Called after enqueue,
+    /** enqueueUniqueWork(WORK_NAME, policy, DownloadWorker): APPEND_OR_REPLACE while a worker is
+     *  alive in this process (DownloadWorker.alive), else REPLACE. WorkManager runs a worker that
+     *  died with the app only after a delay that doubles each time; appending would wait for it.
+     *  Called after enqueue,
      *  resume, retry, configure and at process start when there is work. Skipped when
      *  scheduler.offer() is true (a running loop will see the change), so enqueues do not pile
      *  extra workers onto the chain. */
@@ -1479,6 +1493,7 @@ class TaskScheduler(
     @SerialName("playlist_count") val playlistCount: Int? = null,
     @SerialName("_has_drm") val hasDrm: Boolean? = null,
 ) {
+    // companion parse(text): an answer with one address and no `formats` (podcasts) becomes one format, if it is a known media file
     fun withDuration(seconds: Long?): YtInfo                  // fills a missing length from the web player, for size estimates
 }
 @Serializable data class YtFormat(
@@ -1487,6 +1502,8 @@ class TaskScheduler(
     val vcodec: String? = null,          // 'none' = audio only
     val acodec: String? = null,          // 'none' = video only
     val height: Int? = null,
+    val width: Int? = null,
+    @SerialName("format_note") val formatNote: String? = null,
     val filesize: Long? = null,
     @SerialName("filesize_approx") val filesizeApprox: Long? = null,
     val tbr: Double? = null,             // kbit/s
@@ -1512,17 +1529,24 @@ class TaskScheduler(
 // process (destroyProcessById) at once instead of waiting for it. Non-zero exit → ErrorMapper.
 class YtDlpRunner(engineReady: Deferred<Unit>, cacheDir: File, gate: EngineGate = EngineGate(),
                   prepare: suspend () -> List<String> = { emptyList() }) {
-    suspend fun run(args: List<String>, timeoutMs: Long? = null, onLine: ((String) -> Unit)? = null): String  // stdout
+    // diskCache = false leaves out --cache-dir; the wrapper then adds --no-cache-dir (private tabs)
+    suspend fun run(args: List<String>, timeoutMs: Long? = null, diskCache: Boolean = true,
+                    onLine: ((String) -> Unit)? = null): String  // stdout
 }
 
 // pipeline/InfoFetcher.kt (SRS-INF-01, IF-09, DL-22)
 class InfoFetcher(private val ytdlp: YtDlpRunner, private val cache: InfoCache) {
-    /** yt-dlp -J; returns parsed info and the cache token of the raw JSON. Timeout 30 s → E99. */
-    suspend fun fetch(url: String, timeoutMs: Long = 30_000): Pair<YtInfo, String>
+    /** yt-dlp -J; returns parsed info and the cache token of the raw JSON. Timeout 30 s → E99.
+     *  secret (a private tab) uses no engine disk cache; task writes the JSON straight to a file. */
+    suspend fun fetch(url: String, timeoutMs: Long = 30_000, browser: Boolean = false, durationSec: Long? = null,
+                      playlist: PlaylistRequest? = null, listAllowed: Boolean = false,
+                      secret: Boolean = false, task: Boolean = false): Pair<YtInfo, String>
+    /** The user confirmed: keeps the lookup on disk and returns the identity of the video it showed. */
+    fun confirm(token: String): String?
     /** Flat list page: --flat-playlist -J --playlist-items <offset+1>-<offset+limit>. */
-    suspend fun fetchEntries(url: String, offset: Int, limit: Int): Pair<List<YtEntry>, Boolean>
+    suspend fun fetchEntries(url: String, offset: Int, limit: Int, secret: Boolean = false): Pair<List<YtEntry>, Boolean>
     /** Cached JSON if fresh, otherwise fetch again (90 s timeout: nobody waits on screen). */
-    suspend fun forTask(task: TaskEntity): Pair<YtInfo, File>
+    suspend fun forTask(task: TaskEntity, workDir: File): Pair<YtInfo, File>
 }
 
 // pipeline/FormatResolver.kt (SRS-FMT-01…09, DL-20) — pure, no Android imports
@@ -1560,8 +1584,10 @@ data class DownloadPlan(
     val estimatedBytes: Long?,
     val useAria2c: Boolean,
     val label: String,                  // '1080p · H.264 · MP4'
+    val failOnMissingPieces: Boolean = false, // a second copy after a refusal (8.2)
 ) {
     val needsProcessing: Boolean get() = processing != Processing.None
+    val downloadBytes: Long?            // sum of the parts; more than estimatedBytes when only the sound is kept
     /** SRS-DL-10. Every output is copied from the work dir, so even an unprocessed file needs room twice. */
     val spaceMultiplier: Double get() = 2.1
 }
@@ -1590,12 +1616,16 @@ class PartDownloader(private val ytdlp: YtDlpRunner) {
     /** One yt-dlp process per part (in parallel unless lowRam) plus one extras process, which never
      *  fails the task ('extra.done' marks it finished). A part whose finished '<stem>.<ext>' is in the
      *  work dir is skipped; yt-dlp's --continue resumes '.part' files. 'format.<stem>' records the
-     *  format id: files of another format are deleted first, so two formats never mix. Reports summed progress from
+     *  format id; TaskRunner first calls dropOtherFormats, so two formats never mix. Reports summed progress from
      *  yt-dlp's thread, never before a part has spoken. Returns role → downloaded file. */
     suspend fun download(
         plan: DownloadPlan, infoJson: File, workDir: File, lowRam: Boolean,
         onProgress: (Progress) -> Unit,
     ): DownloadedParts
+    companion object {
+        /** Deletes files of roles or format ids that are not in [parts], and conv.m4a with them. */
+        internal fun dropOtherFormats(workDir: File, parts: List<PartSpec>)
+    }
 }
 data class DownloadedParts(val media: Map<PartRole, File>, val thumbnail: File?, val subtitles: Map<String, File>)
 
@@ -1607,6 +1637,7 @@ data class DownloadedParts(val media: Map<PartRole, File>, val thumbnail: File?,
 object Remuxer {
     /** "video/" or "audio/"; an optional input without that track is skipped (HLS without audio). */
     data class Input(val file: File, val mimePrefix: String, val optional: Boolean = false)
+    fun trackMime(file: File, prefix: String): String?               // real type of the first matching track
     class Cancelled : Exception                                      // thrown when [cancelled] turned true
     /** Writes the first matching track of every input to [out] (a seekable private file).
      *  [format] is a MediaMuxer.OutputFormat. Checks [cancelled] between samples. */
@@ -1617,7 +1648,8 @@ object Remuxer {
 // media/AudioTranscoder.kt
 object AudioTranscoder {
     /** First audio track → 16-bit interleaved PCM. Opus WebM: WebmAudioReader + OpusDecoder in
-     *  process (3.9 s); other Opus: MediaExtractor + OpusDecoder; anything else: MediaCodec (27 s for AAC). */
+     *  process (3.9 s); other Opus: MediaExtractor + OpusDecoder; anything else: MediaCodec
+     *  (27 s for AAC). toMp3 and toAac mix surround sound down to stereo (`downmix`). */
     fun decode(file: File, onFormat: (sampleRate: Int, channels: Int) -> Unit,
                onPcm: (pcm: ShortArray, frames: Int, ptsUs: Long) -> Unit, onProgress: (Double) -> Unit = {},
                cancelled: () -> Boolean = { false })
@@ -1632,7 +1664,7 @@ object AudioTranscoder {
 // Every loop of Remuxer and AudioTranscoder checks `cancelled` and throws Remuxer.Cancelled.
 
 // media/OpusDecoder.kt, media/LameEncoder.kt — JNI to libstrawmedia.so (mono or stereo only)
-class OpusDecoder(channels: Int) : Closeable {     // always 48 kHz; pre-skip from OpusHead bytes 10–11
+class OpusDecoder(channels: Int, head: ByteBuffer? = null) : Closeable { // 1–8 channels; surround needs the OpusHead block and comes out in Android's order; always 48 kHz; pre-skip from OpusHead bytes 10–11
     val pcm: ShortArray
     fun decode(packet: ByteBuffer, len: Int): Int   // frames per channel
 }
@@ -1690,7 +1722,8 @@ class Processor {
 // pipeline/SpaceChecker.kt (SRS-DL-10)
 object SpaceChecker {
     /** Free bytes at the work dir and at the target volume. Throws StrawError(E06, requiredBytes = shortfall). */
-    fun check(plan: DownloadPlan, workDir: File, targetVolume: File?)
+    fun check(plan: DownloadPlan, workDir: File, targetVolume: File?, finished: File? = null)
+    internal fun copyShortfall(bytes: Long, free: Long): Long?       // [finished] only has to be copied
     internal fun shortfall(plan: DownloadPlan, alreadyInWorkDir: Long, workFree: Long, targetFree: Long?): Long?  // pure
 }
 
@@ -1973,42 +2006,51 @@ class Notifications(private val ctx: Context) : TaskNotifier {
 
 ### 8.1 Format resolution (`FormatResolver`)
 
-**Usable formats.** Drop formats with `has_drm == true`, `ext == "mhtml"`, `protocol` other than `https`, `http`, `m3u8`, `m3u8_native` or `http_dash_segments` (yt-dlp needs FFmpeg for the rest, D-11), or `vcodec == "none" && acodec == "none"`. If every format had DRM, or `_has_drm` is true for the item, throw E03. If nothing is left, throw E01.
+**Usable formats.** Drop formats with `has_drm == true`, an image extension (`mhtml`, `jpg`, `gif`, …), `protocol` other than `https`, `http`, `m3u8`, `m3u8_native` or `http_dash_segments` (yt-dlp needs FFmpeg for the rest, D-11), or `vcodec == "none" && acodec == "none"`. If every format had DRM, or `_has_drm` is true for the item, throw E03. If nothing is left, throw E01.
 
-**Classes.** Progressive: `vcodec != none && acodec != none`. Video-only: `vcodec != none && acodec == none`. Audio-only: `vcodec == none && acodec != none`. A missing `vcodec` or `acodec` counts as present.
+**Classes.** Progressive: picture and sound. Video-only: `acodec == none`. Audio-only: `vcodec == none`, or a sound file's extension (`mp3`, `m4a`, `ogg`, …). A missing `vcodec` or `acodec` otherwise counts as present. When all plain files are sound, an HLS playlist without codecs or height is their copy, not a video.
 
-**Codec rank and container** (lower rank is better): `avc1`/`h264` = 0 → MP4, `hev1`/`hvc1`/`h265` = 1 → MP4, `vp09`/`vp9` = 2 → WebM, `av01` = 3 → MP4, used only if `MuxerSupport.mp4Accepts("av01")`. Any other codec is used only as a progressive file needing no processing (D-05).
+**Quality** of a format is its shorter side (`min(width, height)`; the height when there is no width), so a 1080 × 1920 phone video is 1080p. `VideoOption.height` and `maxHeight` hold this value. Null when the site gives no size.
+
+**Codec rank and container** (lower rank is better): `avc1`/`h264` = 0 → MP4, `hev1`/`hvc1`/`h265` = 1 → MP4, `vp09`/`vp9` = 2 → WebM, `av01` = 3 → MP4, used only if `MuxerSupport.mp4Accepts("av01")`. A video-only stream without a codec name ranks last. Any other codec is used only as a progressive file needing no processing (D-05).
 
 **Size of a format:** `filesize ?: filesize_approx ?: (tbr * 1000 / 8 * duration)` when `tbr` and `duration` are known, else null.
 
-**Audio candidates:** audio-only formats, without `drc` in the id and with at most 2 channels. Ties are broken by `language_preference` (the original track first: some sites offer dubbed tracks), then `abr`.
+**Audio candidates:** audio-only formats, without `drc` in the id, with at most 2 channels and no audio description (unless nothing else is left). Order: `language_preference` (the original track first: some sites offer dubbed tracks), a plain file before HLS, `abr` or `tbr`, then the word at the end of `format_note` (high, medium, low). A later format wins a tie, because yt-dlp lists the worst first.
 
-**Best audio for MP4/M4A:** audio-only with `acodec` starting `mp4a`, highest `abr`. If none, best Opus (highest `abr`), which then needs conversion to AAC 128 kbps.
+**Best audio for MP4/M4A:** AAC (`mp4a…` or `aac`), else Opus, else a track without a codec name (from the video's own playlist if possible), else any. Whatever is not AAC is converted to AAC 128 kbps. The site's codec names only decide the label: `Processor` reads the real track.
 
 **Best audio for WebM:** best Opus, else best Vorbis. MediaMuxer cannot put AAC in WebM, so a VP9 format with no Opus or Vorbis audio on the site is skipped.
 
 **Best audio for MP3:** best Opus (fastest to decode, S-09), else best AAC, else any audio-only format.
 
-**Video options.** For each distinct `height` (≤ 4320) among progressive and video-only formats, highest first:
+**Video options.** One option for each distinct quality (≤ 4320), highest first. If no format has a quality, one option with height 0 for the best file, labelled `Original` without a size (`'Original · MP4'`). Files most phones cannot play (`flv`, `avi`, `ogv`) count only if nothing else can be saved. For one quality:
 
-1. If a progressive MP4 with H.264 + AAC exists at that height → plan `SINGLE`, no processing (SRS-FMT-08). If that format's protocol is `m3u8`/`m3u8_native`, yt-dlp writes MPEG-TS without FFmpeg, so the plan gets `Processing.Rewrap`.
-2. Else take the video-only format with the lowest codec rank, then highest `tbr`. Use AV1 only if no rank 0–2 format exists at that height (SRS-FMT-09).
-3. Pair it with the best audio for its container → plan `VIDEO + AUDIO`, `Merge(container, convertAudioToAac = container is MP4 and audio is not AAC)`. If no video-only format pairs, a progressive file of another codec at that height is saved as it is (HLS only for H.264 or HEVC, with Rewrap).
-4. `estimatedBytes` = video size + audio size (null if both unknown). `codecLabel` from the rank. `mayNotPlayOnOldPhones` = AV1.
+1. Candidates are progressive MP4 with H.264 + AAC, plain MP4 without codec names (H.264 in practice; a `.mov` is not included, since it is often a huge editing copy) and video-only formats with their best audio. Order: codec rank, plain file before HLS (HLS sizes are peaks), named codec before unnamed, one file before two streams (SRS-FMT-08), then highest `tbr`. The first one that has audio for its container wins. AV1 is used only if nothing else exists at that quality (SRS-FMT-09).
+2. One file → plan `SINGLE`, `Processing.None`, or `Rewrap` for HLS, because yt-dlp writes MPEG-TS without FFmpeg. Two streams → plan `VIDEO + AUDIO`, `Merge(container, convertAudioToAac = container is MP4 and audio is not AAC)`.
+3. Else an HLS video without codec names is paired with the audio of the same master playlist.
+4. Else another progressive file is saved as it is, with its own extension (HLS only for H.264, HEVC or no codec name, with Rewrap).
+5. Else, only if the site lists no sound at all, the video alone: `silent = true`, label ends in `No sound`. Sound that exists but cannot be used (DRM, protocol) never leads here.
 
-**Choosing a height for a FormatChoice:** `maxHeight == null` → the highest option. Otherwise the highest option ≤ `maxHeight`; if none, the lowest option (SRS-FMT-06, PL-01).
+`estimatedBytes` = video size + audio size (null if both unknown). `mayNotPlayOnOldPhones` = AV1. `MediaInfo.videoUnavailable` is true when the site has video but no option is left; the sheet then says that only the sound can be saved.
 
-**Audio options.** M4A: best AAC → `Processing.None` (saved as downloaded; `Rewrap` if it is HLS), or best Opus → `ConvertAudio(AAC_128)`, `estimatedBytes = duration × 16 000`. MP3: best audio for MP3 → `ConvertAudio(MP3_192)`; `estimatedBytes = duration × 24 000`. An audio-only MP3 format on the site is saved as it is. If the site has no audio-only stream, MP3 decodes the audio track of the smallest progressive file (part `SINGLE`); M4A is then not offered.
+**Choosing a height for a FormatChoice:** `maxHeight == null` → the highest option. Otherwise the highest option ≤ `maxHeight`; if none, the lowest option (SRS-FMT-06, PL-01). Quick download never picks a silent video by itself. A vertical video queued before 0.15 stored the longer side, so it may resume in another quality.
 
-**Direct links.** `extractorKey == "Generic"` with one progressive http/https format → plan `SINGLE` with `useAria2c = true` (SRS-DL-20), saved with its own extension; codec label `Original` and height 0 when unknown, label e.g. `'MP4'`. Every other site uses yt-dlp's own downloader. Measured: a direct MP4 link resolves in 6 s.
+**Audio options.** M4A: best AAC → `Processing.None` (`Rewrap` if it is HLS); best Opus → `ConvertAudio(AAC_128)`, `estimatedBytes = duration × 16 000`; a track without a codec name → `Rewrap`, which copies AAC and converts anything else; any other → `ConvertAudio(AAC_128)`. MP3: best audio for MP3 → `ConvertAudio(MP3_192)`; `estimatedBytes = duration × 24 000`. An audio-only MP3 file is saved as it is, but MP3 inside HLS is converted.
+
+**Sound from a combined file.** If the site has no audio-only stream, both choices use one progressive file (part `SINGLE`). For M4A, files whose sound can be copied come first (SRS-FMT-07). Take the lowest quality from 360p up, because smaller files often have poor sound, unless it costs over 100 MB more than the best one below 360p (without sizes: unless it is above 540p). Files of unknown quality are taken in listed order. Plain files come before HLS, except that an AAC stream up to 540p beats a plain file with no size that may be huge.
+
+**Direct links.** `extractorKey == "Generic"` with one format that is a plain file (not HLS or DASH) → `useAria2c = true` (SRS-DL-20). A video is planned as `SINGLE`, saved with its own extension; codec label `Original` and height 0 when unknown, label e.g. `'MP4'`. Every other site uses yt-dlp's own downloader. Measured: a direct MP4 link resolves in 6 s.
 
 **Subtitle list.** Uploaded subtitles first, then automatic captions for languages with none; never `live_chat`. YouTube lists about 150 machine translations of its automatic captions and marks the original track with an `-orig` key (`en-orig`, "English (Original)"); when any `-orig` key exists, only those automatic tracks are offered.
 
 **Thumbnail and subtitles.** The thumbnail is always fetched for the library (`ThumbnailSaver`), never embedded. Chosen subtitles are saved beside the video as `<name>.<lang>.srt` (SRS-STO-05); nothing is embedded (D-11).
 
-**Label.** `'<height>p · <codecLabel> · MP4'` or `'<height>p · VP9 · WebM'`, `'M4A'`, `'M4A · AAC 128 kbps'`, `'MP3 · 192 kbps'`.
+**Label.** `'<height>p · <codecLabel> · MP4'` or `'<height>p · VP9 · WebM'`, `'Original · MP4'` (size unknown), `'… · No sound'`, `'M4A'`, `'M4A · AAC 128 kbps'`, `'MP3 · 192 kbps'`.
 
 ### 8.2 Task run (`TaskRunner.run`)
+
+**Second copy.** When the server answers 403, 404 or 410 for a part (`ErrorMapper.isRefusal`) and no media bytes are on disk (`PartDownloader.hasBytes`), the runner tries `FormatResolver.alternative`: the same quality and file type from another kind of link or server, never a dub or audio description in place of the original sound. Its plan has `failOnMissingPieces`, which adds `--abort-on-unavailable-fragments`. The refused format IDs are kept in `refused` in the work folder so that a resumed task stays on the second copy. A final failure deletes the file, unless bytes of the second copy are there and the failure was E05, E06 or a refusal. With bytes on disk a refusal fails the task as before, because Retry continues them with a fresh link. If the second copy fails with E99, the first refusal is reported.
 
 ```mermaid
 flowchart TD
@@ -2120,12 +2162,14 @@ All outputs go to `workDir/out.<ext>.part` through a `RandomAccessFile` descript
 | Processing | Steps |
 | --- | --- |
 | `None` | Return the single part. |
-| `Rewrap` | `Remuxer.mux([s video?, s audio?], out.<ext>, MPEG_4)`, both inputs optional (audio-only HLS → M4A): MediaExtractor reads MPEG-TS, the muxer writes MP4. |
+| `Rewrap` | The one part is SINGLE or AUDIO. MediaExtractor reads MPEG-TS, the muxer writes MP4. For kind VIDEO `Remuxer.mux([s video, s audio?], out.mp4, MPEG_4)`: a missing picture is E10. For kind AUDIO only the sound is copied. |
 | `Merge(MP4, false)` | `Remuxer.mux([v video, a audio], out.mp4, MPEG_4)`. |
-| `Merge(MP4, true)` | `AudioTranscoder.toAac(a, conv.m4a, 128)`, then as above with `conv.m4a`. Stage CONVERTING, then MERGING. |
+| `Rewrap` or `Merge(MP4, _)` when `Remuxer.trackMime` says the sound is not AAC | `AudioTranscoder.toAac(a, conv.m4a, 128)`, then as above with `conv.m4a`. Stage CONVERTING, then MERGING. |
 | `Merge(WEBM, _)` | `Remuxer.mux([v video, a audio], out.webm, WEBM)`; audio is Opus or Vorbis (8.1). |
 | `ConvertAudio(MP3_192)` | `AudioTranscoder.toMp3(a, out.mp3, 192)`; quality 3. |
 | `ConvertAudio(AAC_128)` | `AudioTranscoder.toAac(a, out.m4a, 128)`. |
+
+**Joined clips.** Some streams put an intro or advert in front, and the clock starts again at the join. MediaMuxer refuses times that go back, so `Remuxer` treats a jump back of more than 1 s as a join (reordered frames differ by much less) and continues from where the output is. All tracks use the same shift for the same join, which keeps picture and sound together.
 
 Progress comes from the presentation time of the samples written against the duration. Cancel and system stops set the `cancelled` flag; the step stops between samples and deletes `out.<ext>.part`, keeping the parts. Pause is not offered while processing (PRD task states). Measured on the test phone (Android 15) with real downloads: 720p H.264 + AAC → MP4 (171 MB), 1440p VP9 + Opus → WebM (532 MB), Opus → MP3 192 kbps; all read back with both tracks and full duration. Container support measured in S-09 (Android 15): MP4 takes H.264, AV1 and AAC, but not VP9 or Opus; WebM takes VP9 and Opus, but not AV1.
 
@@ -2151,7 +2195,7 @@ Name: `FileNamer.unique(FileNamer.sanitize(title, id), ext) { nameExists(it) }`.
 
 ### 8.10 Space check (`SpaceChecker.check`)
 
-`required = (plan.estimatedBytes ?: 0) × plan.spaceMultiplier − bytes already in the work dir` (a resumed download has written them; 2.1: the parts, then the processed file or the copy, never three at once, because `Processor` deletes the parts before the copy). Checked against `StatFs(workDir).availableBytes` and, if the target is on another volume (SAF on an SD card), against that volume for `estimatedBytes × 1.1`. With an unknown estimate the check passes and an ENOSPC during the download is mapped to E06.
+`required = estimatedBytes × plan.spaceMultiplier + (plan.downloadBytes − estimatedBytes, if more) − bytes already in the work dir` (the middle part counts a whole video downloaded for its sound; a resumed download has written them; 2.1: the parts, then the processed file or the copy, never three at once, because `Processor` deletes the parts before the copy). Checked against `StatFs(workDir).availableBytes` and, if the target is on another volume (SAF on an SD card), against that volume for `estimatedBytes × 1.1`. `PartDownloader.dropOtherFormats` runs first, so files the plan cannot use do not count as written. If `out.<ext>` is finished, only its copy needs room (its size × 1.1). With an unknown estimate the check passes and an ENOSPC during the download is mapped to E06.
 
 ### 8.11 Update checks
 
@@ -2290,7 +2334,7 @@ sequenceDiagram
 | `FormatResolverTest.kt` | Kotlin unit, JSON fixtures | SRS-FMT-01…09, DL-20 |
 | `YtDlpArgsTest.kt` | Kotlin unit | 8.5 |
 | `WebmAudioReaderTest.kt`, `SubtitleConverterTest.kt` | Kotlin unit; the WebM is built in the test | D-11 |
-| `ProcessorTest.kt` | Android instrumented; the source is a WAV written by the test, so no fixtures | 8.7 audio rows: ConvertAudio to MP3 and AAC, audio-only Rewrap, reuse of `out.<ext>`, cancel within 2 s with the part kept, a broken part is E10. Video merges are checked with real downloads (PROGRESS.md). |
+| `ProcessorTest.kt` | Android instrumented; the source is a WAV written by the test, so no fixtures | 8.7 audio rows: ConvertAudio to MP3 and AAC, audio-only Rewrap, streamed AAC to M4A, unnamed Opus, joined clips, a video without a picture (E10), reuse of `out.<ext>`, cancel within 2 s with the part kept, a broken part is E10. Video merges are checked with real downloads (PROGRESS.md). |
 | `EngineUpdaterTest.kt` | Kotlin unit, temp folder, fake `HttpsClient` | SRS-ENG-04: install, checksum mismatch, engine that does not run, wrong version; release and checksum parsing; version order; SRS-COM-03 host rules |
 | `EngineManagerTest.kt` | Kotlin unit, in-memory SharedPreferences | SRS-ENG-02, 03, 05: due rule, forced check, update waits for an idle queue, failure keeps the version, `syncBundled` |
 | `EngineGateTest.kt` | Kotlin unit | SRS-ENG-05: swap waits for running processes, new ones wait for the swap |
@@ -2344,3 +2388,7 @@ Other findings: the Wi-Fi used had flaky DNS (`[Errno 7] No address associated w
 | 0.12 | 2026-12-25 | Added recovery cleanup, bridge and share engine, task progress notifications and a first Flutter interface. The main engine uses MaterialApp with GetX bindings and a DownloadController. |
 | 0.13 | 2026-12-26 | `EngineManager.updateBundled` with `ServiceLocator.prepareEngine` and `TaskScheduler.beforeStart` (SRS-ENG-07). `enqueue` restarts Failed tasks (`requeueFailed`, SRS-INP-09) and reports duplicates with the code `ALREADY_QUEUED`, shown as a notice. `InfoCache.clear` runs after an engine install. |
 | 0.14 | 2026-12-29 | Audit fixes. `QueueStarter` uses separate names for downloads and network waits (`NetworkWaiter`). `transition` takes `from`. Cancelled rows are removed. `PartDownloader` drops partial files of another format. `BrowserSource.page` returns `WebAddress`, a lenient address parser that accepts what browsers accept and still refuses user info, local hosts and non-HTTPS; `BrowserSource.secure` turns http links into https. `importFiles` replaces a record whose file address was reused. MP3 conversion accepts a combined file. |
+| 0.15 | 2026-12-29 | Format picker checked against 71 real sites (8.1): quality is the shorter side, videos without a size get one `Original` option, sound without a codec name is used, plain files come before HLS, silent clips are labelled, M4A and MP3 can come from combined files. New: `VideoOption.silent`, `MediaInfo.videoUnavailable`, `YtFormat.width` and `formatNote`, `DownloadPlan.downloadBytes`, `Remuxer.trackMime`, `SpaceChecker.copyShortfall`. `dropOtherFormat` became `dropOtherFormats` and runs before the space check. `Remuxer` joins clips whose clock starts again. |
+| 0.16 | 2026-12-29 | The browser follows the Theme setting with the app's Material 3 colours. New: `BrowserColors`, `StrawBrowser.restyle`, `ErrorNote`, the `settings` browser call, `sendBrowserSettings`, `showPrivateTabs`, `Window.blockCapture`, `strawTheme`, `SystemBars`. |
+| 0.17 | 2026-12-30 | Page lookup in the browser: `PageSearch`, `BrowserSource.lookupPage`, `player`, `labels`, `BrowserIdentity.verify(listAllowed)`, `YtInfo.originalUrl`, one-address answers in `YtInfo.parse`, surround sound mixed down to stereo, a second copy after a refused file (8.2), the `BrowserSheet` states and the `entries` and `code` lookup replies. `QueueStarter` replaces a worker left by a killed app. |
+| 0.18 | 2026-12-30 | Unconfirmed lookups stay in memory: `InfoCache.keep` and `store`, `InfoFetcher.confirm`, `YtDlpRunner.run(diskCache)`, no lookup records from private tabs. A failed download continues only with the same video: `BrowserIdentity.sameParts` and `adopt`. `YtInfo.live`, `protected` and `single`. The browser redesign is planned in [BROWSER-DESIGN.md](BROWSER-DESIGN.md). |

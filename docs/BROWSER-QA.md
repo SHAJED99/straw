@@ -29,6 +29,69 @@ After the fixes, analysis was clean and 58 Flutter, 114 JVM and 41 device tests 
 
 Not tested: alternate storage providers, a folder permission loss, process death during a transfer, and other Android versions. Testing stopped at 1% battery.
 
+### Downloads from 156 websites, December 30
+
+Each page was opened in Straw's browser on two Android 15 emulators. Straw found the video, saved the smallest quality or the only sound, and the PC checked the saved file (size, tracks and the first 30 seconds). Most sites were tested once, in one quality.
+
+| Result | Sites |
+|---|---|
+| Saved and checked | 115 |
+| Downloading correctly, but too long to finish in the test (programmes of 18 minutes to over 3 hours) | 8 |
+| Correctly refused or no video on the page: no video (4), live (2), copy-protected (1), members only (1), dead link that opens another page (1) | 9 |
+| Site blocks the downloader: Bloomberg, CBS News, InfoQ, Library of Congress, Mojevideo, NPR, New York Times, Rumble, Bandcamp, Vimeo | 10 |
+| yt-dlp 2026.12.12 cannot read the page: 9News, C-SPAN, Il Post, IMDb, Likee, Microsoft Learn, NFB, RTP, Sky News Australia, Snapchat, Substack | 11 |
+| Other: LEGO (file gone), Reddit list page (no single video), Wikipedia (limited our repeated requests) | 3 |
+
+Except for Reddit, Wikipedia and the "correctly refused" group, the same links also failed on the PC with the same yt-dlp version.
+
+Saved: 23video, 3sat, 9gag, abcnews, acast, AeonCo, AlJazeera, Allstar, Apple Podcasts, archive.org, ARDMediathek, AudioBoom, Audius, bbc, bfmtv, BiliBili, BitChute, blog youtube embed, Bpb, brightcove, Bundesliga, Bundestag, BunnyCdn, cbc.ca, CloudflareStream, Clyp, CNBCVideo, CNN, CondeNast, coverr stock, dailymotion, dash demo player, dlf, Dropbox, drtv, Dumpert, egghead, facebook, facebook reel, Formula1, foxnews, franceinfo, GameJolt, Gettr, GoogleDrive, GoPro, HearThisAt, hls demo player, hrfernsehen, iheartradio, Imgur, Instagram, Jamendo, Kaltura, khanacademy, KickStarter, KTH, LinkedIn, loom, mdn docs, MedalTV, media.ccc.de, megaphone.fm, mixkit stock, MLBVideo, Mux, niconico, NobelPrize, NZZ, Odnoklassniki, Omnyfm, PeerTube, pexels stock, Piksel, Pinterest, pixabay stock, plain mp4, plain webm, plyr, Podchaser, RottenTomatoes, rutube, Screencastify, simplecast, sky, soundcloud, Spreaker, SproutVideo, SteamCommunity, Streamable, Studyflix, ted, TedTalk, telegram, TheSun, TheWeatherChannel, ThisOldHouse, TikTok, TMZ, Tumblr, twitch clips, USAToday, videojs, VideoPress, Vidyard, vk, Vocaroo, w3schools, washingtonpost, Whyp, wikimedia.org, WWE, YleAreena, youtube, zdf.
+
+Still transferring: CGTN, NRKTV, nts.live, parliamentlive.tv, RaiPlay, rtve.es, svt, twitch vod.
+
+Faults found by the test and fixed:
+
+- After Android closed Straw during a download, new downloads could wait for up to about ten minutes.
+- Pages of sites without a detected file could not be looked up. The browser now looks up the page, finds embedded players and lists what it found.
+- Podcast and other sites that give one address without a list of formats showed "No video found".
+- Pages that redirect to another address (CBC, Formula 1, Bundestag) were not recognised.
+- Wiki pages whose address ends in `.webm` were taken for a file and refused.
+- 5.1 surround sound could not be converted to MP3 or M4A. It now becomes stereo.
+- 3sat refuses its plain files. Straw now tries another copy of the same quality and sound. The complete 43:45 video was saved, also after Straw was closed halfway.
+- Sites that block the downloader with 405, 406 or a browser check now say so.
+- A live page with other files on it now says that it is live.
+
+Three reviews of these changes found about 20 defects, all fixed. The last fixes, to the second copy, were checked by tests and on 3sat but not reviewed again. After them, 14 sites were repeated and passed, one (vk) only on a second try. Only the wording for live pages changed after that. Analysis is clean; 65 Flutter, 154 JVM and 57 device tests pass.
+
+Known and unchanged: when a stream misses a few pieces, yt-dlp skips them and the file is saved with a gap. The Wikimedia player's own stream uses a format Android cannot convert; the page itself offers normal files.
+
+Not tested: the Redmi with this build, private tabs, Android versions other than 15, sites that need a login, and every quality of each site. Both emulators used a small relay on the PC, because the emulator's network cuts off some secure connections. A real phone does not need it.
+
+### Light and dark theme, December 30
+
+The browser ignored the Theme setting and was always dark. It now uses the app's Material 3 colours. Analysis was clean, and 64 Flutter, 137 JVM and 52 device tests passed on the Android 15 emulator. A review of the first version found seven gaps, all fixed.
+
+Checked by hand on the emulator:
+
+- Home, page, tabs, tools, dialogs, save sheet and a website's drop-down list. Not every screen was opened in both themes.
+- Changing Light, Dark and System in Settings with a page open. The page stayed loaded and changed its own colours.
+- The phone switching to dark while an address was being typed. The text and cursor stayed.
+- A cold start with Straw set to Dark on a light phone showed no white flash.
+- The Private tab list was black in a screenshot, and visible after turning on **Show private tabs in screenshots**.
+
+Not checked: an open private tab (the emulator's WebView is too old), full-screen video buttons, and any version other than Android 15. The bottom bar fix only matters before Android 15, so it still needs a phone.
+
+### Format picker, December 29
+
+The rules were replayed on the format lists of 71 real sites. Of 18 links whose video was wrongly refused, 17 now offer it. The last sample is a GIF, which stays refused. Analysis was clean, and 60 Flutter, 137 JVM and 50 device tests passed on the Redmi and on the Android emulator. An independent review found ten problems in the first version. Nine are fixed. The tenth stays: a vertical video left unfinished by an older version may resume in another quality.
+
+Saved on the emulator and checked on the PC for tracks and length:
+
+- Picture and sound: Facebook, LinkedIn, Loom, Fox News, Coub, Kick, Dropbox, Niconico, TED, Washington Post and PeerTube. TED failed at first because its intro restarts the clock.
+- Clips marked "No sound": Instagram and Cloudflare Stream.
+- Sound only: Pinterest, MedalTV and Washington Post as M4A, StreetVoice as MP3.
+
+Not confirmed by a download: SoundCloud (the engine could not read the site), X (the sample's video is gone) and BitChute (the site says the video is unavailable). Their rules are covered by tests only.
+
 ### Audit fixes, December 29
 
 An audit of the whole app listed 20 problems. All have a fix. Analysis was clean and 60 Flutter, 117 JVM and 46 device tests passed on the final build.
@@ -72,7 +135,7 @@ Switching from MP4 to MP3 changed the default folder from Movies to Music. Cance
 - [ ] **B03 Video actions.** Test the MDN demo before and after playback. Compare long press, full screen and the toolbar. Rotate and exit full screen. Check that ordinary text selection still works.
 - [ ] **B04 Source accuracy.** Use permitted samples with two videos, an embedded player and an overlay. Verify the selected video or an explicit choice. Change pages or tabs during lookup. No stale candidate may appear.
 - [ ] **B05 Confirmation.** Test Quick download on and off, single files, multiple qualities, unknown sizes, rename, invalid names, folder cancellation, duplicate filenames and repeated taps. Verify the chosen name and folder survive retry.
-- [ ] **B06 Privacy.** Use a test site with disposable session data. Check that normal and private tabs cannot read each other's storage. Close private tabs and restart. Verify no private history, previews or diagnostic URLs remain. Check the save disclosure and that a confirmed download persists.
+- [ ] **B06 Privacy.** Use a test site with disposable session data. Check that normal and private tabs cannot read each other's storage. Close private tabs and restart. Verify no private history, previews or diagnostic URLs remain. Look a video up in a private tab, cancel, and check that `cache/info`, `cache/ytdlp` and the diagnostics did not change. Check the save disclosure and that a confirmed download persists.
 - [ ] **B07 Transfers.** Test public MP4, WebM, unprotected HLS and DASH separately. Background the app, interrupt a transfer and retry. Check progress, saved location and Library playback. Compare direct files against source checksums and verify duration and tracks for merged media.
 - [ ] **B08 Errors.** Exercise no source, offline, expired URL, denied folder access and restricted media using test fixtures. Check the recovery message, lack of credential forwarding and absence of unintended tasks.
 - [ ] **B09 Distribution.** Verify the prerelease workflow before tagging. Check signed APKs and SHA-256 sums. Confirm the GitHub prerelease flag, the stable API, the latest-release redirect, the public download button and Settings > Check now on v0.1.4. Stable users must receive no v0.3.0 update offer.

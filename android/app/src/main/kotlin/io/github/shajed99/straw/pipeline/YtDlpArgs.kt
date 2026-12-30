@@ -22,7 +22,7 @@ object YtDlpArgs {
     fun entries(url: String, offset: Int, limit: Int): List<String> =
         listOf("-J", "--flat-playlist", "--playlist-items", "${offset + 1}-${offset + limit}", url)
 
-    fun part(infoJson: File, part: PartSpec, outDir: File, useAria2c: Boolean, fragments: Int = 4): List<String> {
+    fun part(infoJson: File, part: PartSpec, outDir: File, useAria2c: Boolean, failOnMissingPieces: Boolean = false, fragments: Int = 4): List<String> {
         val args = mutableListOf(
             "--load-info-json", infoJson.absolutePath,
             "-f", part.formatId,
@@ -32,6 +32,7 @@ object YtDlpArgs {
             "--fixup", "never",
             "--progress-template", PROGRESS_TEMPLATE,
         )
+        if (failOnMissingPieces) args += "--abort-on-unavailable-fragments"
         if (useAria2c) args += listOf("--downloader", "aria2c", "--downloader-args", "aria2c:-x 4 -s 4 -k 1M")
         return args
     }

@@ -42,7 +42,12 @@ String videoLabel(VideoOption v) => [
   if (v.height > 0) '${v.height}p',
   v.codecLabel,
   '${v.container}${size(v.estimatedBytes)}',
+  if (v.silent ?? false) 'No sound',
 ].join(' · ');
+
+/// Shown when the site has video that Straw cannot save, so only sound is offered.
+const onlySoundNotice =
+    "Straw can't save this video's picture. Only the sound is available.";
 
 List<(String, FormatChoice)> browserFormats(MediaInfo media) => [
   for (final v in media.videoOptions)

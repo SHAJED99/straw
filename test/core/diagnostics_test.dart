@@ -23,6 +23,12 @@ void main() {
   test('blocked lookups and sign-in errors are distinct', () {
     expect(Diagnostics.classify('TLS fingerprint'), 'TLS rejected');
     expect(
+      Diagnostics.classify(
+        'The extractor is attempting impersonation, but no target is available',
+      ),
+      'TLS rejected',
+    );
+    expect(
       Diagnostics.classify('Account authentication is required'),
       'Login required',
     );

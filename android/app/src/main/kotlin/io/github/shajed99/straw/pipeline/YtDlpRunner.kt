@@ -34,8 +34,11 @@ class YtDlpRunner(
     private val ids = AtomicLong()
     private val processScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
-    /** Returns stdout. [onLine] gets each output line as it arrives (progress). */
-    suspend fun run(args: List<String>, timeoutMs: Long? = null, onLine: ((String) -> Unit)? = null): String {
+    /**
+     * Returns stdout. [onLine] gets each output line as it arrives (progress). Without [diskCache]
+     * yt-dlp keeps nothing between runs; the wrapper then passes --no-cache-dir.
+     */
+    suspend fun run(args: List<String>, timeoutMs: Long? = null, diskCache: Boolean = true, onLine: ((String) -> Unit)? = null): String {
         try {
             engineReady.await()
         } catch (e: CancellationException) {
@@ -43,14 +46,14 @@ class YtDlpRunner(
         } catch (t: Throwable) {
             throw StrawError(ErrorCode.E99, "The download engine failed to start", t.stackTraceToString())
         }
-        return gate.use { execute(args, timeoutMs, onLine) }
+        return gate.use { execute(args, timeoutMs, diskCache, onLine) }
     }
 
-    private suspend fun execute(args: List<String>, timeoutMs: Long?, onLine: ((String) -> Unit)?): String {
+    private suspend fun execute(args: List<String>, timeoutMs: Long?, diskCache: Boolean, onLine: ((String) -> Unit)?): String {
         val pid = "straw-${ids.incrementAndGet()}"
         val request = YoutubeDLRequest(emptyList<String>())
             .addCommands(YtDlpArgs.common + prepare() + args)
-            .addOption("--cache-dir", cacheDir.absolutePath)
+        if (diskCache) request.addOption("--cache-dir", cacheDir.absolutePath)
         // The blocking call runs outside the caller's scope: a timeout or cancel must kill the
         // process first, not wait for the thread stuck inside execute().
         val process = processScope.async {

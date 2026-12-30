@@ -92,4 +92,39 @@ class BrowserSourceTest {
             assertNull(file, BrowserSource.detect("https://cdn.example.org/$file"))
         }
     }
+
+    @Test fun pagesForTheEngineCarryNoKeysOrSections() {
+        assertEquals("https://e.org/a?id=1", BrowserSource.lookupPage("https://e.org/a?id=1#part"))
+        assertEquals("https://e.org/#/watch/1", BrowserSource.lookupPage("https://e.org/#/watch/1"))
+        assertEquals("https://www.youtube.com/watch?v=jNQXAC9IVRw", BrowserSource.lookupPage("https://m.youtube.com/watch?v=jNQXAC9IVRw&t=3"))
+        for (bad in listOf(null, "about:blank", "http://e.org/a", "https://192.168.0.1/", "https://e.org/a?token=1"))
+            assertNull(BrowserSource.lookupPage(bad))
+    }
+
+    @Test fun hidesPiecesOfOneStreamAndTellsSameNamesApart() {
+        fun link(path: String) = BrowserSource.detect("https://hls.example.org/$path")!!
+        val main = link("1/manifest.m3u8")
+        assertEquals(listOf(main), BrowserSource.choices(listOf(main, link("1/index-f1-v1.m3u8"), link("1/index-f8-a1.m3u8"))))
+        val labels = BrowserSource.labels(listOf(main, link("2/manifest.m3u8"), link("2/other.m3u8")))
+        assertEquals(3, labels.distinct().size)
+        assertTrue(labels[0].endsWith("in 1") && labels[1].endsWith("in 2"))
+        assertFalse("in 2" in labels[2])
+    }
+
+    @Test fun filesWithoutARealNameGetThePagesTitle() {
+        for (name in listOf("master", "index", "360p", "manifest_2", "BV3YZtogl89mg9VcNBhhnHm02Y34zI1nlMuMQfAbl3dM",
+            "31c9291ab41fac05471db4e73aa11717", "02-fallback-205ee8e097b99d0525eab0a0dd9b7bb0-1200k"))
+            assertEquals(name, "Sea and sky", BrowserSource.fileName(name, " Sea and sky "))
+        for (name in listOf("flower", "mov_bbb", "big_buck_bunny_720p_surround", "Office Christmas Party Review 2016"))
+            assertEquals(name, BrowserSource.fileName(name, "Sea and sky"))
+        assertEquals("master", BrowserSource.fileName("master", ""))
+        assertEquals("master", BrowserSource.fileName("master", "https://e.org/master.m3u8"))
+    }
+
+    @Test fun playlistAndLivePlayersAreNotVideoIds() {
+        for (url in listOf("https://www.youtube.com/embed/videoseries?list=PL1", "https://www.youtube.com/embed/live_stream?channel=UC1")) {
+            assertNull(BrowserSource.videoPage(url))
+            assertEquals(url, BrowserSource.player(url)?.url)
+        }
+    }
 }
