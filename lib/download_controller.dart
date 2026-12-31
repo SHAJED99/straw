@@ -455,6 +455,14 @@ class DownloadController extends GetxController
               fromBrowser = false;
             }
             return reply;
+          case 'saveFile':
+            return saveFileFromBrowser(call.arguments as Map);
+          case 'openFile':
+            final file = await _savedFile(
+              fileKey(call.arguments as String),
+              fileChoice,
+            );
+            return _open(file);
           case 'openSaved':
             final args = call.arguments as Map;
             final media = info.value;
@@ -463,10 +471,7 @@ class DownloadController extends GetxController
               UrlNormaliser.normalise(Uri.parse(media.sourceUrl)),
               browserFormats(media)[args['choice'] as int].$2,
             );
-            if (file != null) {
-              await api.openFile(file.contentUri, file.mimeType);
-            }
-            return null;
+            return _open(file);
           case 'copyLog':
             await Clipboard.setData(
               ClipboardData(text: await errorLog(site: looked)),
@@ -641,10 +646,6 @@ class DownloadController extends GetxController
   /// Queues what the browser's sheet confirmed. The sheet stays open with its choices
   /// until the reply says 'added'.
   Future<Map<String, Object?>> confirmFromBrowser(Map args) async {
-    Map<String, Object?> failed(String reason) => {
-      'status': 'failed',
-      'error': reason,
-    };
     final media = info.value;
     final private = fromPrivate;
     final options = media == null ? null : browserFormats(media);
@@ -654,15 +655,103 @@ class DownloadController extends GetxController
         args['url'] != media.sourceUrl ||
         index < 0 ||
         index >= options!.length) {
-      return failed('This video is no longer open. Look it up again.');
+      return _refused('This video is no longer open. Look it up again.');
     }
     busy.value = true;
     try {
       final choice = options[index].$2;
       final prefs = settings.value!;
-      final url = UrlNormaliser.normalise(Uri.parse(media.sourceUrl));
-      if (args['again'] != true) {
-        final previous = await _savedFile(url, choice);
+      final standard = choice.kind == MediaKind.video
+          ? prefs.videoFolder
+          : prefs.audioFolder;
+      return await _add(
+        EnqueueRequest(
+          url: media.sourceUrl,
+          normalisedUrl: UrlNormaliser.normalise(Uri.parse(media.sourceUrl)),
+          choice: choice,
+          title: media.title,
+          thumbnailUrl: media.thumbnailUrl,
+          durationSec: media.durationSec,
+          infoToken: media.infoToken,
+          outputName: args['name'] as String,
+          // Fixed now: a later change in Settings must not move this download.
+          outputTreeUri:
+              args['folder'] as String? ?? standard?.treeUri ?? standardFolder,
+          subtitleLangs: (args['selected'] as List).cast<String>(),
+        ),
+        again: args['again'] == true,
+        private: private,
+      );
+    } finally {
+      busy.value = false;
+    }
+  }
+
+  /// Why [file] could not be opened, or null when it was.
+  Future<String?> _open(SavedFileRow? file) async {
+    if (file == null) return 'This file is no longer on your phone.';
+    try {
+      await api.openFile(file.contentUri, file.mimeType);
+      return null;
+    } on PlatformException catch (e) {
+      return e.message ?? 'Could not open this file.';
+    }
+  }
+
+  /// Tells files apart by their whole address: what tracks a video link may name the file here.
+  static String fileKey(String url) => url.split('#').first;
+
+  static final fileChoice = FormatChoice(kind: MediaKind.file);
+
+  /// Queues a file that is no video. It needs no lookup: the site already said what it is.
+  Future<Map<String, Object?>> saveFileFromBrowser(Map args) async {
+    final url = Uri.tryParse(args['url'] as String);
+    if (url == null || url.scheme != 'https' || url.host.isEmpty) {
+      return _refused('This file has no public https address.');
+    }
+    final name = args['name'] as String;
+    final private = args['private'] == true;
+    return _add(
+      EnqueueRequest(
+        // Exactly as the site wrote it; Dart's Uri may rewrite escapes.
+        url: args['url'] as String,
+        normalisedUrl: fileKey(args['url'] as String),
+        choice: fileChoice,
+        title: name,
+        outputName: name,
+        outputTreeUri: standardFolder,
+        subtitleLangs: [],
+        file: FileRequest(
+          name: name,
+          mimeType: args['mime'] as String?,
+          sizeBytes: args['size'] as int?,
+          userAgent: args['userAgent'] as String?,
+          referer: args['referer'] as String?,
+          isPrivate: private,
+        ),
+      ),
+      again: args['again'] == true,
+      private: private,
+    );
+  }
+
+  static Map<String, Object?> _refused(String reason) => {
+    'status': 'failed',
+    'error': reason,
+  };
+
+  /// Everything between a tap on Download in the browser and the task in the queue.
+  Future<Map<String, Object?>> _add(
+    EnqueueRequest request, {
+    required bool again,
+    required bool private,
+  }) async {
+    try {
+      if (!again) {
+        final previous = await _savedFile(
+          request.normalisedUrl,
+          request.choice,
+        );
         if (previous != null) {
           return {'status': 'exists', 'name': previous.displayName};
         }
@@ -676,37 +765,17 @@ class DownloadController extends GetxController
       if (!await api.notificationsAllowed()) {
         await api.requestNotificationPermission();
       }
-      final standard = choice.kind == MediaKind.video
-          ? prefs.videoFolder
-          : prefs.audioFolder;
-      await api.enqueue([
-        EnqueueRequest(
-          url: media.sourceUrl,
-          normalisedUrl: url,
-          choice: choice,
-          title: media.title,
-          thumbnailUrl: media.thumbnailUrl,
-          durationSec: media.durationSec,
-          infoToken: media.infoToken,
-          outputName: args['name'] as String,
-          // Fixed now: a later change in Settings must not move this download.
-          outputTreeUri:
-              args['folder'] as String? ?? standard?.treeUri ?? standardFolder,
-          subtitleLangs: (args['selected'] as List).cast<String>(),
-        ),
-      ]);
+      await api.enqueue([request]);
       await refreshTasks();
       return {'status': 'added'};
     } on PlatformException catch (e, stack) {
       if (e.code == 'ALREADY_QUEUED') return {'status': 'queued'};
       if (e.code == 'FOLDER') return {'status': 'folder', 'error': e.message};
       if (!private) Diagnostics.record('App', e, stack);
-      return failed('Could not add this download.');
+      return _refused('Could not add this download.');
     } catch (e, stack) {
       if (!private) Diagnostics.record('App', e, stack);
-      return failed('Could not add this download.');
-    } finally {
-      busy.value = false;
+      return _refused('Could not add this download.');
     }
   }
 

@@ -66,6 +66,53 @@ internal fun DownloadSheet(w: BrowserWindow, p: DownloadPanel) {
     }
 }
 
+/** A file that is no video: what it is, its name and one button. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun FileSheet(w: BrowserWindow, p: FilePanel) {
+    ModalBottomSheet({ w.file = null }, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+        contentWindowInsets = { WindowInsets.navigationBars.union(WindowInsets.ime) }) {
+        ClearStrip()
+        var naming by remember { mutableStateOf(false) }
+        val free = !p.sending
+        Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 16.dp), Arrangement.spacedBy(12.dp)) {
+            Column {
+                Title(if (p.isApp) "Download this app?" else "Download this file?")
+                Note(listOf(p.file.kind, p.file.size?.let(LinkedFile::sizeText) ?: "Size unknown", p.site).filter { it.isNotEmpty() }.joinToString("  ·  "))
+            }
+            Group {
+                if (naming) NameField(p.name, { p.name = it }, p.valid, free, p.file.end) { naming = false }
+                else ActionRow(p.name + p.file.end, "file", "File name", "edit", free) { naming = true }
+            }
+            if (p.isApp) Surface(Modifier.fillMaxWidth(), RoundedCornerShape(16.dp), MaterialTheme.colorScheme.errorContainer) {
+                Text("Apps from websites can harm your phone or read your data. Download it only if you trust ${p.site.ifEmpty { "this site" }}.",
+                    Modifier.padding(16.dp, 12.dp), style = MaterialTheme.typography.bodyMedium)
+            }
+            Note("Saved in your phone's Downloads folder." + if (p.secret) " It stays there after you close the private tab." else "")
+            Outcome(w, p.result, { p.openSaved() }, { p.download(again = true) }, { p.download() }, null)
+            if (!p.valid) InvalidName(p.tooLong)
+            DownloadButton(p.sending, free && p.valid, if (p.isApp) "Download anyway" else "Download", null) { p.download() }
+            Spacer(Modifier.height(4.dp))
+        }
+    }
+}
+
+@Composable
+private fun InvalidName(tooLong: Boolean = false) = Text(if (tooLong) "This name is too long." else "Enter a valid file name.", Modifier.padding(top = 12.dp).semantics { liveRegion = LiveRegionMode.Polite },
+    color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
+
+@Composable
+private fun DownloadButton(sending: Boolean, enabled: Boolean, text: String, description: String?, click: () -> Unit) =
+    Button(click, Modifier.fillMaxWidth().padding(top = 12.dp).heightIn(min = 52.dp).semantics {
+        if (description != null) contentDescription = description
+    }, enabled = enabled) {
+        if (sending) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp, color = LocalContentColor.current)
+        else Glyph("down", size = 20.dp)
+        Spacer(Modifier.width(8.dp))
+        Text(if (sending) "Adding…" else text)
+    }
+
 @Composable
 private fun Body(content: @Composable ColumnScope.() -> Unit) =
     Column(Modifier.verticalScroll(rememberScrollState()), Arrangement.spacedBy(12.dp), content = content)
@@ -167,18 +214,11 @@ private fun ColumnScope.Formats(w: BrowserWindow, p: DownloadPanel, state: Downl
     // While the queue answers, what was chosen is locked and looks it.
     val free = !p.sending
     val end = @Composable {
-        Outcome(w, p)
-        if (!valid) Text("Enter a valid file name.", Modifier.padding(top = 12.dp).semantics { liveRegion = LiveRegionMode.Polite },
-            color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
+        Outcome(w, p.result, { p.openSaved() }, { p.download(again = true) }, { p.download() }) { w.pickFolder(p) }
+        if (!valid) InvalidName()
         val row = state.rows.firstOrNull { it.position == p.choice }
-        Button({ p.download() }, Modifier.fillMaxWidth().padding(top = 12.dp).heightIn(min = 52.dp).semantics {
-            if (row != null) contentDescription = "Download ${row.name}" + (row.size?.let { ", $it" } ?: "")
-        }, enabled = free && valid && p.choice != null) {
-            if (p.sending) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp, color = LocalContentColor.current)
-            else Glyph("down", size = 20.dp)
-            Spacer(Modifier.width(8.dp))
-            Text(if (p.sending) "Adding…" else "Download")
-        }
+        DownloadButton(p.sending, free && valid && p.choice != null, "Download",
+            row?.let { r -> "Download ${r.name}" + (r.size?.let { ", $it" } ?: "") }) { p.download() }
     }
     // On a low screen, with the keyboard open or with large words there is no room for a fixed button.
     val density = androidx.compose.ui.platform.LocalDensity.current
@@ -204,7 +244,7 @@ private fun ColumnScope.Formats(w: BrowserWindow, p: DownloadPanel, state: Downl
             for (row in if (p.sound) sounds else videos) Quality(row, p.choice == row.position, row.position == if (row.audio) state.audio else state.video, free) { p.pick(row) }
         }
         Group {
-            if (naming) NameField(p, valid, free) { naming = false }
+            if (naming) NameField(p.name, { p.name = it }, valid, free) { naming = false }
             else ActionRow(p.name.ifBlank { "No name" }, "file", "File name", "edit", free) { naming = true }
             ActionRow(p.folder?.displayName ?: if (p.sound) state.audioFolder else state.videoFolder, "folder", "Folder", "edit", free) { w.pickFolder(p) }
             if (!p.sound && state.subtitles.isNotEmpty()) ActionRow(
@@ -221,8 +261,8 @@ private fun ColumnScope.Formats(w: BrowserWindow, p: DownloadPanel, state: Downl
 /** Why the last tap on Download added nothing, with the way out. The choices above are kept. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun Outcome(w: BrowserWindow, p: DownloadPanel) {
-    val result = p.result ?: return
+private fun Outcome(w: BrowserWindow, result: DownloadPanel.Result?, open: () -> Unit, again: () -> Unit, retry: () -> Unit, choose: (() -> Unit)?) {
+    if (result == null) return
     val (text, detail) = when (result) {
         is DownloadPanel.Exists -> "Already downloaded" to result.name
         DownloadPanel.Queued -> "Already in downloads" to null
@@ -237,9 +277,9 @@ private fun Outcome(w: BrowserWindow, p: DownloadPanel) {
                 @Composable fun action(name: String, run: () -> Unit) =
                     TextButton(run, Modifier.heightIn(min = 48.dp)) { Text(name, color = MaterialTheme.colorScheme.secondary) }
                 when (result) {
-                    is DownloadPanel.Exists -> { action("Open") { p.openSaved() }; action("Download again") { p.download(again = true) } }
+                    is DownloadPanel.Exists -> { action("Open", open); action("Download again", again) }
                     DownloadPanel.Queued -> action("View") { w.leave("downloads") }
-                    is DownloadPanel.Refused -> if (result.folder) action("Choose folder") { w.pickFolder(p) } else action("Try again") { p.download() }
+                    is DownloadPanel.Refused -> if (result.folder && choose != null) action("Choose folder", choose) else action("Try again", retry)
                 }
             }
         }
@@ -261,13 +301,13 @@ private fun Quality(row: DownloadFlow.Row, chosen: Boolean, usual: Boolean, enab
     }
 
 @Composable
-private fun NameField(p: DownloadPanel, valid: Boolean, enabled: Boolean, done: () -> Unit) {
+private fun NameField(name: String, change: (String) -> Unit, valid: Boolean, enabled: Boolean, end: String = "", done: () -> Unit) {
     val focus = remember { FocusRequester() }
     LaunchedEffect(Unit) { focus.requestFocus() }
-    var field by remember { mutableStateOf(TextFieldValue(p.name, TextRange(p.name.length))) }
+    var field by remember { mutableStateOf(TextFieldValue(name, TextRange(name.length))) }
     NoLearning {
-        OutlinedTextField(field, { field = it; p.name = it.text }, Modifier.fillMaxWidth().padding(16.dp, 8.dp).focusRequester(focus).noAutofill(), enabled = enabled, singleLine = true,
-            isError = !valid, label = { Text("File name") }, keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, imeAction = ImeAction.Done),
+        OutlinedTextField(field, { field = it; change(it.text) }, Modifier.fillMaxWidth().padding(16.dp, 8.dp).focusRequester(focus).noAutofill(), enabled = enabled, singleLine = true,
+            isError = !valid, label = { Text("File name") }, suffix = if (end.isEmpty()) null else ({ Text(end) }), keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, imeAction = ImeAction.Done),
             keyboardActions = KeyboardActions(onDone = { if (valid) done() }))
     }
 }

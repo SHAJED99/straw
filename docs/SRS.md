@@ -285,9 +285,11 @@ Task states and allowed transitions are those in the PRD state diagram.
 | SRS-STO-01 | On API 29+, the system shall save through MediaStore with `RELATIVE_PATH` `Movies/Straw` (video) or `Music/Straw` (audio), marking the item `IS_PENDING` until the write finishes. | Must | T |
 | SRS-STO-02 | On API 26–28, the system shall save to the public Movies/Straw or Music/Straw folder and register the file with the media scanner. | Must | T |
 | SRS-STO-03 | If a custom folder is set, the system shall save there through the persisted SAF permission; if the permission is lost, it shall save to the default folder and tell the user. | Should | T |
-| SRS-STO-04 | File names shall be `{title}.{ext}`, with control characters and `\ / : * ? " < > |` removed, leading and trailing spaces and dots trimmed, and the title cut to 120 characters; on a clash ` (2)`, ` (3)`, … shall be added before the extension. An empty title shall become the video id. | Must | T |
+| SRS-STO-04 | File names shall be `{title}.{ext}`, with control characters and `\ / : * ? " < > |` removed, leading and trailing spaces and dots trimmed, and the title cut to 120 characters and 200 bytes; on a clash ` (2)`, ` (3)`, … shall be added before the extension. An empty title shall become the video id. | Must | T |
 | SRS-STO-05 | Chosen subtitles shall be saved beside the video as `.srt` files with the same base name plus the language code (`name.en.srt`), converted from WebVTT when the site offers no SRT. | Should | T |
 | SRS-STO-06 | Cover art shall not be embedded in saved files in v1.0 (Straw has no FFmpeg, SDD D-11); the library and player show the saved thumbnail instead. | Won't | I |
+
+| SRS-STO-07 | A file that is no video shall be saved unchanged in the public `Download` folder, under the name shown to the user. Custom folders do not apply. | Must | T |
 
 ### 4.7 Library (FR-08)
 
@@ -380,7 +382,7 @@ These requirements apply to the browser-first development preview. Stable distri
 | ID | Observable requirement | Check |
 | --- | --- | --- |
 | SRS-BRW-01 | The launcher shall open browser home. Download notifications shall open the queue or the completed file. Share shall open the picker. Back from Downloads shall restore the browser. Only normal tab addresses may persist. | B01 |
-| SRS-BRW-02 | Browser shall support search, HTTPS addresses (HTTP links open as HTTPS), favorites, navigation, tab previews, bookmarks, history controls, desktop view and find on page. Desktop view shall give the page the width of a computer screen, for one tab from the menu or for all tabs from Settings. | B02 |
+| SRS-BRW-02 | Browser shall support search, HTTPS addresses (HTTP links open as HTTPS), favorites, navigation, tab previews, bookmarks, history controls, desktop view and find on page. Desktop view shall give the page the width of a computer screen, for one tab from the menu or for all tabs from Settings. Where WebView supports it, Back and Forward in a normal tab shall show the last pages without requesting them again, with the media found on them; clearing history or site data shall remove them. | B02 |
 | SRS-BRW-03 | Long press, the player download control and Scan for videos in the menu shall open a common save flow. The browser shall not search a page or announce a find without one of these actions. A file that is not certain shall be offered, never looked up by itself. Detection shall be scoped to the active tab and document. Without one certain file, the engine shall look up the page address while files and players found on the page stay selectable; a failed file lookup shall continue with the page, and a failed page with the address it was redirected from. The open page's address shall not be looked up when it carries a key or token. Files and list entries from the site's public answer may carry one. Copy-protected videos shall be refused without offering other sources. | B03, B04 |
 | SRS-BRW-04 | The user shall confirm a format, valid filename and destination before enqueue. Cancellation creates no task. Repeated confirmation creates at most one. | B05 |
 | SRS-BRW-05 | Private browsing shall isolate storage and history from normal tabs, avoid persisted previews and clear session data on exit. The address, title and details of a looked-up video shall not be written to the phone unless its download is confirmed. A lookup from a private tab shall also use no engine cache and record no diagnostics. Block screen capture of private tabs unless the user allows it in Settings. Disclose persistent downloads before confirmation. | B06 |
@@ -388,6 +390,7 @@ These requirements apply to the browser-first development preview. Stable distri
 | SRS-BRW-07 | GitHub shall identify the release as a prerelease. Stable discovery shall continue to point to v0.1.4 while it remains latest stable. | B09 |
 | SRS-BRW-08 | While "Block ads and trackers" is on, the browser shall not request parts of a page from the hosts in its packed list, nor offer media from them. It shall never refuse the page the user opened, what a site loads from its own listed host, or a request whose page is unknown. The user can allow ads on one site; a private tab's choice shall not be stored. The list shall come with the app, so the blocker makes no requests of its own. | T |
 | SRS-BRW-09 | A window opened without a tap shall be refused. While the blocker is on, a window or a change of page that leads to a listed advert host shall not open unless the user chooses Open anyway, and a refused window shall not interrupt the page behind it. | T |
+| SRS-BRW-10 | A file that is no video shall be downloaded only after the user confirms its name, with a warning for apps. It shall be requested only from public https addresses. Each address, also of a redirect, may get only its own cookies, and a file from a private tab shall be requested without any. | T |
 
 Check identifiers refer to [Browser QA](BROWSER-QA.md).
 
@@ -452,7 +455,7 @@ All data is stored on the device. Nothing is synced. Each kind of data has one o
 | FR-04 Merge streams | SRS-FMT-03 |
 | FR-05 Background downloads | SRS-DL-01, 04, 13–22, SRS-PERM-03, SRS-DATA-03 |
 | FR-06 Queue control | SRS-DL-02, 03, 05–12 |
-| FR-07 Save to storage | SRS-STO-01–06 |
+| FR-07 Save to storage | SRS-STO-01–07 |
 | FR-08 Library | SRS-LIB-01–06 |
 | FR-09 Error messages | SRS-ERR-01–03, SRS-IF-07 |
 | FR-10 Engine update | SRS-ENG-01–07 |
@@ -465,7 +468,7 @@ All data is stored on the device. Nothing is synced. Each kind of data has one o
 | FR-17 Private folder | Deferred (4.15) |
 | FR-18 Languages | Removed; Straw is English only |
 | FR-19 App update | SRS-UPD-01–12, SRS-REL-01–05 |
-| FR-20 Browser and Downloads | SRS-BRW-01 through SRS-BRW-09, SRS-REL-05 |
+| FR-20 Browser and Downloads | SRS-BRW-01 through SRS-BRW-10, SRS-REL-05 |
 | BRD legal and compliance | SRS-ONB-01, 02, C-03–C-06, SRS-NFR-16 |
 | BRD privacy and security | SRS-COM-01–04, SRS-PERM-01, SRS-NFR-08–10 |
 

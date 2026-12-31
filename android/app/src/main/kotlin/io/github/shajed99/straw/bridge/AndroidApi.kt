@@ -7,6 +7,7 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.provider.DocumentsContract
+import android.provider.MediaStore
 import android.provider.Settings
 import android.widget.Toast
 import androidx.core.app.NotificationManagerCompat
@@ -133,9 +134,18 @@ abstract class AndroidApi(private val activity: BridgeActivity) : StrawHostApi {
             } catch (e: Exception) {
                 if (isMissing(e)) true else throw e
             }
-        } else resolver.delete(uri, null, null) > 0
+        } else deleteMedia(uri)
         if (removed) sl.targets.forgetSubtitles(contentUri)
         removed
+    }
+    /** Before Android 10 only pictures and videos go with their entry; other files would stay on the phone. */
+    private fun deleteMedia(uri: Uri): Boolean {
+        @Suppress("DEPRECATION") val column = MediaStore.MediaColumns.DATA
+        val path = if (Build.VERSION.SDK_INT >= 29 || uri.authority != MediaStore.AUTHORITY) null
+        else resolver.query(uri, arrayOf(column), null, null, null)?.use { if (it.moveToFirst()) it.getString(0) else null }
+        val file = path?.let(::File)
+        if (file != null && file.exists() && !file.delete()) return false
+        return resolver.delete(uri, null, null) > 0 || file != null
     }
     override fun takeSharedText() = activity.sharedText.also { activity.sharedText = null }
     override fun takeLaunchUri() = activity.launchUri.also { activity.launchUri = null }

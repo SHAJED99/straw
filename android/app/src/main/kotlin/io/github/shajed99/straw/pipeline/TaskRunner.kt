@@ -1,7 +1,9 @@
 package io.github.shajed99.straw.pipeline
 
 import android.util.Log
+import android.webkit.MimeTypeMap
 import io.github.shajed99.straw.bridge.FormatChoice
+import io.github.shajed99.straw.bridge.MediaKind
 import io.github.shajed99.straw.bridge.TaskStage
 import io.github.shajed99.straw.bridge.TaskStatus
 import io.github.shajed99.straw.data.Progress
@@ -44,6 +46,7 @@ class TaskRunner(
     private val workDirs: WorkDirs,
     private val thumbsDir: File,
     private val lowRam: Boolean,
+    private val files: FileDownloader,
     private val av1InMp4: () -> Boolean = { false },
 ) : TaskRun {
 
@@ -73,6 +76,7 @@ class TaskRunner(
             targets.discard(it)
             repo.clearOutput(id)
         }
+        if (task.kind == MediaKind.FILE) return saveFile(workDir)
 
         val (ytInfo, infoJson) = withRetries(TaskStage.PREPARING) { info.forTask(task, workDir) }
         val choice = FormatChoice(task.kind, task.maxHeight?.toLong(), task.audioFormat)
@@ -141,13 +145,37 @@ class TaskRunner(
             task.kind, title, ytInfo.id.ifEmpty { "video-$id" }, plan.outputExt, plan.outputMime,
             customName = task.customName, customTreeUri = task.customTreeUri,
         )
-        repo.setOutput(id, target)
-        repo.setStage(id, TaskStage.SAVING)
-        val saved = commitOrAbort(target, file)
+        val saved = save(target, file)
         saveSubtitles(saved, subtitles)
 
         workDirs.delete(id)
         return TaskOutcome.Completed(saved, thumbPath)
+    }
+
+    /** A file that is no video: no engine, no formats, saved as it comes. */
+    private suspend fun saveFile(workDir: File): TaskOutcome.Completed {
+        val id = task.id
+        val request = FileTask.parse(task.fileRequest) ?: throw StrawError(ErrorCode.E99, "The file's details are missing")
+        val ext = request.ext
+        // By the name the user sees: a type that does not fit it would make Android change the name.
+        val mime = MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext.lowercase()) ?: "application/octet-stream"
+        val plan = DownloadPlan(listOf(PartSpec(PartRole.SINGLE, "file", ext, request.size)), Processing.None, ext, mime,
+            MediaKind.FILE, emptyList(), request.size, useAria2c = false, label = ext.uppercase().ifEmpty { "File" })
+        repo.setPlan(id, plan, task.title, null, null)
+        val file = withRetries(TaskStage.DOWNLOADING) {
+            withProgress { files.download(task.sourceUrl, request, workDir, it) }
+        }
+        targets.published(file, mime)?.let { return TaskOutcome.Completed(it, null) }
+        val target = targets.create(MediaKind.FILE, request.name.removeSuffix(".$ext"), "file-$id", ext, mime,
+            customName = task.customName, customTreeUri = task.customTreeUri)
+        // The work dir goes when the queue knows that the task is done (ServiceLocator): a link may work only once.
+        return TaskOutcome.Completed(save(target, file), null)
+    }
+
+    private suspend fun save(target: OutputTarget, file: File): FinalFile {
+        repo.setOutput(task.id, target)
+        repo.setStage(task.id, TaskStage.SAVING)
+        return commitOrAbort(target, file)
     }
 
     /** Network errors (E05) are retried after 5 s, 30 s and 2 min (SRS-DL-07). */
@@ -169,19 +197,22 @@ class TaskRunner(
         }
     }
 
-    /** yt-dlp reports on its own thread; a conflated flow hands the latest value to the repository. */
     private suspend fun downloadOnce(plan: DownloadPlan, infoJson: File, workDir: File): DownloadedParts =
+        withProgress { downloader.download(plan, infoJson, workDir, lowRam, it) }
+
+    /** Progress comes on another thread; a conflated flow hands the latest value to the repository. */
+    private suspend fun <T> withProgress(download: suspend ((Progress) -> Unit) -> T): T =
         coroutineScope {
             val latest = MutableStateFlow<Progress?>(null)
             val writer = launch { latest.filterNotNull().collect { repo.progress(task.id, it) } }
-            val parts = try {
-                downloader.download(plan, infoJson, workDir, lowRam) { latest.value = it }
+            val done = try {
+                download { latest.value = it }
             } finally {
                 writer.cancel()
             }
             // The writer may not have seen the final value; status changes copy it into the row.
             latest.value?.let { repo.progress(task.id, it) }
-            parts
+            done
         }
 
     /** The media step reports from the IO thread; a conflated flow hands the percent to the repository. */

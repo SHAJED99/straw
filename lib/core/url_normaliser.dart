@@ -2,6 +2,17 @@
 abstract final class UrlNormaliser {
   static const _dropExact = {'si', 'feature'};
 
+  /// Old sites write names in other character sets, which Dart refuses to read.
+  static String _decode(String name) {
+    try {
+      return Uri.decodeQueryComponent(name);
+    } on FormatException {
+      return name;
+    } on ArgumentError {
+      return name;
+    }
+  }
+
   static String normalise(Uri url) {
     final scheme = url.scheme.toLowerCase();
     final host = url.host.toLowerCase();
@@ -14,9 +25,7 @@ abstract final class UrlNormaliser {
     if (url.query.isNotEmpty) {
       for (final part in url.query.split('&')) {
         if (part.isEmpty) continue;
-        final name = Uri.decodeQueryComponent(
-          part.split('=').first,
-        ).toLowerCase();
+        final name = _decode(part.split('=').first).toLowerCase();
         if (_dropExact.contains(name) || name.startsWith('utm_')) continue;
         kept.add(part);
       }

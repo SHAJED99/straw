@@ -76,7 +76,7 @@ abstract class BrowserBehaviour {
             message!!.flip()
             val call: MethodCall = StandardMethodCodec.INSTANCE.decodeMethodCall(message)
             if (call.method == "cancelLookup") cancelled.incrementAndGet()
-            if (call.method == "confirm") {
+            if (call.method == "confirm" || call.method == "saveFile") {
                 confirmed += call.arguments as Map<*, *>
                 return callback?.reply(StandardMethodCodec.INSTANCE.encodeSuccessEnvelope(queue(call.arguments as Map<*, *>)).apply { flip() }) ?: Unit
             }
@@ -102,6 +102,8 @@ abstract class BrowserBehaviour {
         runner.targetContext.getSharedPreferences("test-browser", 0).edit().clear().putBoolean("scan_tip", true).commit()
         activity = runner.startActivitySync(Intent(runner.targetContext, BrowserTestActivity::class.java)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as BrowserTestActivity
+        // A phone on a desk goes to sleep between two runs, and then nothing is drawn. Its lock stays.
+        if (android.os.Build.VERSION.SDK_INT >= 27) main { activity.setShowWhenLocked(true); activity.setTurnScreenOn(true) }
         create()
     }
 
@@ -163,7 +165,15 @@ abstract class BrowserBehaviour {
             Point((at[0] + box.getDouble(0) * view.width).toInt(), (at[1] + box.getDouble(1) * view.width).toInt())
         }
     }
-    internal fun tapPage(selector: String) = spot(selector).let { device.click(it.x, it.y) }
+    /** Android drops a tap on a page that has not been drawn yet. */
+    internal fun tapPage(selector: String) {
+        drawn()
+        spot(selector).let { device.click(it.x, it.y) }
+    }
+    internal fun drawn() {
+        js("window.drawn=0;requestAnimationFrame(()=>requestAnimationFrame(()=>window.drawn=1))")
+        waitFor("the page is drawn") { js("window.drawn") == "1" }
+    }
     internal fun hold(p: Point) = device.swipe(p.x, p.y, p.x, p.y, 200)
 
     /** Only in Straw: the phone's own buttons are also called Back and Home. */
@@ -1335,7 +1345,8 @@ class NewBrowserTest : BrowserBehaviour() {
     @Test fun aHeldLinkOpensInANewTab() {
         page("/one", "<a id=a href='$site/two' style='display:block;padding:40px'>Open</a>")
         open("/one")
-        spot("#a").let { device.swipe(it.x, it.y, it.x, it.y, 200) }
+        drawn()
+        hold(spot("#a"))
         assertTrue(shown(written("$site/two")))
         assertTrue(shown(written("Copy link")) && shown(written("Open in private tab")))
         find(written("Open in new tab")).click()
@@ -1488,6 +1499,67 @@ class NewBrowserTest : BrowserBehaviour() {
         find(said("Menu.*")).click()
         assertTrue(shown(written("Scan for videos")))
         assertFalse(device.hasObject(written("Block ads on this site")))
+    }
+
+    /** The page left behind still says that it started or ended when the next one already asks for its parts. */
+    @Test fun leavingASiteWithAllowedAdsAtOnceAllowsNoneOnTheNext() {
+        ads(true)
+        page("/one", "<img src='$advert/a.png'>")
+        pages["https://other.example.net/"] = "<img src='$advert/b.png'><p>Other</p>"
+        open("/one")
+        find(said("Menu.*")).click()
+        find(written("Block ads on this site")).click()
+        waitFor("allowed") { asked("/a.png") && loaded() }
+        val answers = BrowserFixture.answer!!
+        repeat(24) { round ->
+            requests.clear()
+            val left = java.util.concurrent.atomic.AtomicBoolean()
+            BrowserFixture.answer = { url ->
+                if ("/a.png" in url && left.compareAndSet(false, true)) android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
+                    web()!!.loadUrl("https://other.example.net/")
+                    if (round % 2 == 1) SystemClock.sleep(60) // a busy phone
+                }, round / 2L * 4)
+                answers(url)
+            }
+            main { web()!!.loadUrl("$site/one") }
+            waitFor("the other site") { url() == "https://other.example.net/" && loaded() && asked("other.example.net") }
+            SystemClock.sleep(150)
+            assertFalse("round $round: $requests", asked("/b.png"))
+        }
+    }
+
+    @Test fun aFileOfTheSiteLeftBehindAllowsNoAdsOnTheNext() {
+        ads(true)
+        page("/one", "<img src='$advert/a.png'>")
+        pages["https://other.example.net/"] = "<img src='$advert/b.png'><p>Other</p>"
+        open("/one")
+        find(said("Menu.*")).click()
+        find(written("Block ads on this site")).click()
+        waitFor("allowed") { asked("/a.png") && loaded() }
+        val answers = BrowserFixture.answer!!
+        val looper = android.os.Handler(android.os.Looper.getMainLooper())
+        BrowserFixture.answer = { url ->
+            when {
+                "/hidden" in url -> {
+                    requests += url
+                    SystemClock.sleep(400)
+                    WebResourceResponse("application/pdf", null, 200, "OK", mapOf("Content-Disposition" to "attachment"), ByteArray(64).inputStream())
+                }
+                url == "https://other.example.net/" -> {
+                    SystemClock.sleep(1500)
+                    looper.postDelayed({ SystemClock.sleep(80) }, 5) // a busy phone
+                    answers(url)
+                }
+                else -> answers(url)
+            }
+        }
+        js("document.body.append(Object.assign(document.createElement('iframe'), {src: '/hidden'}))")
+        waitFor("the hidden frame") { asked("/hidden") }
+        main { web()!!.loadUrl("https://other.example.net/") }
+        assertTrue("the file came first", shown(written("hidden.*")) && !asked("other.example.net"))
+        waitFor("the other site") { url() == "https://other.example.net/" && loaded() }
+        SystemClock.sleep(300)
+        assertFalse("$requests", asked("/b.png"))
     }
 
     @Test fun theMenuAllowsAdsOnOneSiteAndRemembersIt() {
@@ -1874,6 +1946,330 @@ class NewBrowserTest : BrowserBehaviour() {
         assertTrue(shown(written("This link needs another app.*")))
         assertEquals("$site/one", url())
         tabs(1)
+    }
+
+    // Pages kept in memory
+
+    private fun loads(path: String) = requests.count { it == site + path }
+    private fun back(path: String) { main { (browser as BrowserWindow).back() }; waitFor("back on $path") { url() == site + path && loaded() } }
+    private fun ahead(path: String) { main { browser.current!!.load(site + path) }; waitFor("page $path") { url() == site + path && loaded() } }
+    private fun keeps() = org.junit.Assume.assumeTrue("this WebView keeps no pages", BrowserTab.keepsPages)
+
+    @Test fun backShowsThePageAsItWasLeft() {
+        keeps()
+        page("/one", "<input id=i><p style='height:4000px'>One</p>")
+        open("/one")
+        js("window.mark='live';i.value='typed';scrollTo(0,1500)")
+        waitFor("the scroll") { js("Math.round(scrollY)") == "1500" }
+        ahead("/two")
+        val before = loads("/one")
+        back("/one")
+        assertEquals("\"live typed 1500\"", js("[window.mark,i.value,Math.round(scrollY)].join(' ')"))
+        assertEquals("the site is not asked again", before, loads("/one"))
+        assertEquals("the page to open at the next start", "$site/one", main { browser.current!!.sessionUrl })
+        assertFalse(main { browser.current!!.loading })
+        main { (browser as BrowserWindow).forward() }
+        waitFor("forward") { url() == "$site/two" }
+        assertEquals("$site/two", main { browser.current!!.sessionUrl })
+    }
+
+    /** The page asks for nothing when it comes back, so Straw must remember. */
+    @Test fun aPageFromMemoryStillHasItsVideos() {
+        keeps()
+        page("/one", "<script>fetch('https://media.example.org/a.m3u8').catch(()=>{})</script>")
+        page("/two", "<script>fetch('https://media.example.org/b.m3u8').catch(()=>{})</script>")
+        val a = listOf("https://media.example.org/a.m3u8"); val b = listOf("https://media.example.org/b.m3u8")
+        open("/one")
+        waitFor("the first stream") { sources() == a }
+        ahead("/two")
+        waitFor("the second stream") { sources() == b }
+        back("/one")
+        waitFor("the first again") { sources() == a }
+        assertTrue("with its request details", main { browser.current!!.playlist(a[0]) != null })
+        main { (browser as BrowserWindow).forward() }
+        waitFor("the second again") { sources() == b }
+        main { web()!!.reload() }
+        waitFor("a reload asks again") { requests.count { it == b[0] } == 2 && sources() == b }
+        // A move inside the page, then away and back to it.
+        js("history.pushState(0,'','/three')")
+        waitFor("the move") { url() == "$site/three" }
+        ahead("/one")
+        back("/three")
+        waitFor("the stream of the moved page") { sources() == b }
+    }
+
+    @Test fun clearedPagesAreLoadedAgain() {
+        keeps()
+        open("/one")
+        val w = browser as BrowserWindow
+        for ((what, clear) in listOf<Pair<String, () -> Unit>>("site data" to { w.clearSiteData() }, "ads on the site" to { w.blockAds(false) })) {
+            js("window.mark='live'")
+            ahead("/two")
+            val before = loads("/one")
+            main(clear)
+            waitFor("two is there after $what") { url() == "$site/two" && loaded() }
+            back("/one")
+            waitFor("loaded again after $what") { loads("/one") > before }
+            assertEquals(what, "true", js("window.mark===undefined"))
+            if (what == "site data") {
+                // The page on screen knows it too.
+                js("window.mark='live'")
+                main(clear)
+                ahead("/two")
+                back("/one")
+                assertEquals("true", js("window.mark===undefined"))
+                js("window.mark='live'")
+                ahead("/two")
+                back("/one")
+                assertEquals("later pages are kept again", "false", js("window.mark===undefined"))
+            }
+        }
+    }
+
+    /** The next page is asked for, and fails, while the one before is still here. */
+    @Test fun whatTheNextPageAsksForIsNotThePagesOwn() {
+        keeps()
+        page("/one", "<script>fetch('https://media.example.org/a.m3u8').catch(()=>{})</script>")
+        page("/login", "Log in")
+        open("/one")
+        val a = listOf("https://media.example.org/a.m3u8")
+        waitFor("the stream") { sources() == a }
+        val before = BrowserFixture.answer!!
+        BrowserFixture.answer = { url -> if (url == "$site/list.m3u8") { SystemClock.sleep(600); before("$site/login") } else before(url) }
+        main { browser.current!!.load("$site/list.m3u8") }
+        waitFor("the page in its place") { url() == "$site/list.m3u8" && loaded() }
+        back("/one")
+        waitFor("only its own") { sources() == a }
+        SystemClock.sleep(300)
+        assertEquals(a, sources())
+    }
+
+    /** Not kept, so also on an older WebView. */
+    @Test fun aPageThatNeverCameLeavesNoVideo() {
+        page("/one", "<p>One</p>")
+        open("/one")
+        val before = BrowserFixture.answer!!
+        BrowserFixture.answer = { url -> if (url == "$site/list.m3u8") SystemClock.sleep(1500); before(url) }
+        main { browser.current!!.load("$site/list.m3u8") }
+        waitFor("the request") { "$site/list.m3u8" in requests }
+        SystemClock.sleep(200)
+        main { browser.current!!.stop() }
+        SystemClock.sleep(300)
+        assertEquals(emptyList<String>(), sources())
+    }
+
+    @Test fun clearedHistoryStaysCleared() {
+        open("/one")
+        waitFor("history") { main { browser.current!!.sessionUrl } == "$site/one" }
+        main { (browser as BrowserWindow).clearSaved(history = true) }
+        js("location.hash='x'")
+        waitFor("the move") { url() == "$site/one#x" }
+        SystemClock.sleep(500)
+        assertNull(main { browser.current!!.sessionUrl })
+        ahead("/two")
+        waitFor("the next page counts") { main { browser.current!!.sessionUrl } == "$site/two" }
+    }
+
+    @Test fun anotherLookIsNotLostOnTheWayBack() {
+        keeps()
+        open("/one")
+        js("window.mark='live'")
+        ahead("/two")
+        main { browser.current!!.setDesktop(true) }
+        waitFor("desktop") { js("navigator.userAgent.includes('X11')") == "true" && loaded() }
+        back("/one")
+        waitFor("the new look here too") { js("navigator.userAgent.includes('X11') && window.mark===undefined") == "true" }
+        assertTrue(main { browser.current!!.showsDesktop })
+    }
+
+    @Test fun onlyAFewPagesAreKept() {
+        keeps()
+        for (i in 1..5) page("/p$i", "$i")
+        open("/p1")
+        for (i in 1..5) { if (i > 1) ahead("/p$i"); js("window.mark='live'") }
+        for (i in 4 downTo 1) {
+            back("/p$i")
+            assertEquals("page $i", (i > 1).toString(), js("window.mark==='live'"))
+        }
+    }
+
+    // Files that are no video
+
+    /** Links to files: the server says what they are. */
+    private fun files() {
+        val pagesOnly = BrowserFixture.answer
+        fun file(type: String, disposition: String?) = WebResourceResponse(type, null, 200, "OK",
+            disposition?.let { mapOf("Content-Disposition" to it) } ?: emptyMap(), ByteArray(3_565_158).inputStream())
+        BrowserFixture.answer = { url ->
+            requests += url
+            when {
+                url.endsWith("/report.pdf") -> file("application/pdf", null)
+                "/get" in url -> file("application/octet-stream", "attachment; filename=\"Game one.apk\"")
+                else -> pagesOnly!!(url)
+            }
+        }
+    }
+    private val save = By.text("Download")
+    private val fileSheet = "Download this file\\?"
+
+    @Test fun aLinkedFileShowsItsNameAndSizeAndIsAddedOnce() {
+        files()
+        page("/one", "<a id=a href='/report.pdf' style='display:block;padding:40px'>Report</a>")
+        open("/one?x=1")
+        tapPage("#a")
+        assertTrue(shown(written(fileSheet)))
+        assertTrue(shown(written("report\\.pdf")))
+        assertTrue(shown(written("PDF  ·  3\\.4 MB  ·  site\\.example\\.org")))
+        assertTrue("nothing is saved before Download", confirmed.isEmpty())
+        assertFalse(device.hasObject(written(".*harm your phone.*")))
+        find(written("File name")).click()
+        type(By.clazz("android.widget.EditText"), "Mine")
+        assertTrue("typed", shown(By.clazz("android.widget.EditText").text(Pattern.compile("Mine.*"))))
+        assertTrue("the ending stays", shown(written("(Mine)?\\.pdf")))
+        find(save).click()
+        waitFor("the file") { confirmed.size == 1 }
+        val sent = confirmed.single()
+        assertEquals("$site/report.pdf", sent["url"])
+        assertEquals("Mine.pdf", sent["name"])
+        assertEquals("$site/one?x=1", sent["referer"])
+        assertEquals(false, sent["private"])
+        assertTrue("Mozilla" in sent["userAgent"].toString())
+        assertTrue(shown(written("Added to downloads")))
+        assertEquals("the page stays", "$site/one?x=1", url())
+    }
+
+    @Test fun anAppWarnsAndBackSavesNothing() {
+        files()
+        page("/one", "<a id=a href='/get' style='display:block;padding:40px'>Game</a>")
+        open("/one")
+        tapPage("#a")
+        assertTrue(shown(written("Download this app\\?")))
+        assertTrue(shown(written("Game one\\.apk")))
+        assertTrue(shown(written(".*harm your phone.*")))
+        assertTrue(device.hasObject(written("Download anyway")))
+        device.pressBack()
+        assertTrue(device.wait(Until.gone(written("Download this app\\?")), 4000) == true)
+        assertEquals("$site/one", url())
+        assertTrue(confirmed.isEmpty())
+        tapPage("#a")
+        find(written("Download anyway")).click()
+        waitFor("the app") { confirmed.size == 1 }
+        assertEquals("Game one.apk", confirmed.single()["name"])
+    }
+
+    @Test fun aFileInANewWindowLeavesNoEmptyTab() {
+        files()
+        page("/one", "<a id=a href='/report.pdf' target=_blank style='display:block;padding:40px'>Report</a>")
+        open("/one")
+        tapPage("#a")
+        assertTrue(shown(written(fileSheet)))
+        SystemClock.sleep(1200)
+        assertEquals("$site/one", url())
+        assertEquals(0, main { (browser as BrowserWindow).session.behind.size })
+        find(save).click()
+        waitFor("the file") { confirmed.size == 1 }
+        assertEquals("$site/one", confirmed.single()["referer"])
+        tabs(1)
+    }
+
+    @Test fun theSheetStaysWhenThePageMovesOn() {
+        files()
+        page("/one", "<a id=a href='/report.pdf' onclick=\"setTimeout(()=>location='/two',1200)\" style='display:block;padding:40px'>Report</a>")
+        open("/one")
+        tapPage("#a")
+        assertTrue(shown(written(fileSheet)))
+        waitFor("the thank-you page") { url() == "$site/two" }
+        SystemClock.sleep(500)
+        find(save).click()
+        waitFor("the file") { confirmed.size == 1 }
+        assertEquals("$site/one", confirmed.single()["referer"])
+    }
+
+    @Test fun aSiteThatWantsNoNameIsNotNamed() {
+        files()
+        page("/one", "<a id=a rel=noreferrer href='/report.pdf' style='display:block;padding:40px'>Report</a>")
+        open("/one")
+        tapPage("#a")
+        find(save).click()
+        waitFor("the file") { confirmed.size == 1 }
+        assertNull(confirmed.single()["referer"])
+        assertTrue(shown(written("Added to downloads")))
+        main { (browser as BrowserWindow).go("https://other.example.org/report.pdf") }
+        find(save).click()
+        waitFor("the typed file") { confirmed.size == 2 }
+        assertNull("the page before a typed address is nobody's business", confirmed.last()["referer"])
+    }
+
+    @Test fun aSavedFileCanBeSavedAgain() {
+        files()
+        queue = { if (it["again"] == true) mapOf("status" to "added") else mapOf("status" to "exists", "name" to "report.pdf") }
+        page("/one", "<a id=a href='/report.pdf' style='display:block;padding:40px'>Report</a>")
+        open("/one")
+        tapPage("#a")
+        find(save).click()
+        assertTrue(shown(written("Open")))
+        find(written("Download again")).click()
+        assertTrue(shown(written("Added to downloads")))
+        assertEquals(listOf(false, true), confirmed.map { it["again"] })
+    }
+
+    @Test fun aFileTheSiteStartsAsksOncePerTouch() {
+        files()
+        page("/one", "<p>Page one</p>")
+        open("/one")
+        js("location='$site/report.pdf'")
+        assertTrue(shown(written(fileSheet)))
+        device.pressBack()
+        assertTrue(device.wait(Until.gone(written(fileSheet)), 4000) == true)
+        js("location='$site/get'")
+        SystemClock.sleep(1200)
+        assertFalse("not a second time by itself", device.hasObject(written("Download this app\\?")))
+    }
+
+    @Test fun aTypedAddressOfAFileStaysAtHome() {
+        files()
+        open("/one")
+        main { (browser as BrowserWindow).run { newTab(); go("$site/report.pdf") } }
+        assertTrue(shown(written(fileSheet)))
+        device.pressBack()
+        assertTrue(device.wait(Until.gone(written(fileSheet)), 4000) == true)
+        assertTrue(main { browser.isShowing() })
+        assertTrue("Home is behind it", main { (browser as BrowserWindow).current!!.home })
+    }
+
+    @Test fun whatCannotBeSavedSaysWhy() {
+        files()
+        page("/one", "<div id=a onclick=\"let l=document.createElement('a');l.href=window.URL.createObjectURL(new Blob(['hi']));l.download='a.txt';l.click()\" style='padding:40px'>Make</div>" +
+            "<form method=post action='/get'><button id=b style='padding:40px'>Send</button></form>")
+        open("/one")
+        tapPage("#a")
+        assertTrue(shown(written("This page makes the file itself.*")))
+        tapPage("#b")
+        assertTrue(shown(written("This file is the answer to a form.*")))
+        assertFalse(device.hasObject(written("Download this.*")))
+    }
+
+    @Test fun aFormInAHiddenFrameSaysWhyToo() {
+        files()
+        page("/one", "<iframe name=f style='display:none'></iframe><form method=post action='/get' target=f><button id=b style='padding:40px'>Send</button></form>")
+        open("/one")
+        tapPage("#b")
+        assertTrue(shown(written("This file is the answer to a form.*")))
+        assertFalse(device.hasObject(written("Download this.*")))
+    }
+
+    /** A page may ask the same address how its form is doing. */
+    @Test fun aQuestionAboutAFormDoesNotHideIt() {
+        files()
+        val before = BrowserFixture.answer
+        BrowserFixture.answer = { url -> if ("/get" in url && requests.none { "/get" in it }) before!!(url).also { SystemClock.sleep(1500) } else before!!(url) }
+        page("/one", "<iframe name=f style='display:none'></iframe><form method=post action='/get' target=f onsubmit=\"setTimeout(()=>fetch('/get'),400)\"><button id=b style='padding:40px'>Send</button></form>")
+        open("/one")
+        tapPage("#b")
+        waitFor("the question") { requests.count { "/get" in it } == 2 }
+        assertFalse("before the answer", device.hasObject(written("This file is the answer to a form.*")))
+        assertTrue(shown(written("This file is the answer to a form.*")))
+        assertFalse(device.hasObject(written("Download this.*")))
     }
 
     @Test fun aRefusedDownloadKeepsTheSheet() {

@@ -11,6 +11,7 @@ import io.github.shajed99.straw.core.cutUtf8
 import io.github.shajed99.straw.errors.ErrorCode
 import io.github.shajed99.straw.errors.StrawError
 import io.github.shajed99.straw.pipeline.DownloadPlan
+import io.github.shajed99.straw.pipeline.FileTask
 import io.github.shajed99.straw.queue.ProgressThrottle
 import io.github.shajed99.straw.queue.TaskEventBus
 import io.github.shajed99.straw.queue.TaskStateMachine
@@ -83,6 +84,7 @@ class TaskRepository(
                 audioFormat = r.choice.audioFormat,
                 subtitleLangs = r.subtitleLangs.joinToString(","),
                 infoToken = r.infoToken,
+                fileRequest = r.fileTask()?.toJson(),
                 createdAtMs = now,
                 updatedAtMs = now,
                 customName = FileNamer.cleanCustomName(r.outputName),
@@ -118,6 +120,7 @@ class TaskRepository(
                 audioFormat = r.choice.audioFormat,
                 subtitleLangs = r.subtitleLangs.joinToString(","),
                 infoToken = r.infoToken,
+                fileRequest = r.fileTask()?.toJson(),
                 customName = FileNamer.cleanCustomName(r.outputName),
                 customTreeUri = FileNamer.cleanTreeUri(r.outputTreeUri),
                 formatLabel = null,
@@ -389,3 +392,6 @@ class TaskRepository(
         val RECOVER = listOf(TaskStatus.DOWNLOADING, TaskStatus.PROCESSING, TaskStatus.WAITING_FOR_NETWORK)
     }
 }
+
+/** The file the browser asked for; null for a video. */
+internal fun EnqueueRequest.fileTask() = file?.let { FileTask(it.name, it.mimeType, it.sizeBytes, it.userAgent, it.referer, it.isPrivate) }

@@ -39,6 +39,8 @@ Progress and failure notifications open the queue. A completion opens the saved 
 
 **Browser navigation.** Show tab previews with new and close actions. Separate normal and private tabs. The menu gives access to bookmarks, history, find on page, desktop view, sharing, Downloads and Settings. Back exits full screen or a sheet before navigating away. A user can check a transfer and return to the same tab.
 
+**Other files.** Tapping a link to a file that is no video, such as a PDF, a ZIP or an app, shows its name, size and site. **Download** adds it to Downloads, where it can be paused, resumed and retried like a video. Apps come with a warning. In Downloads the **Files** filter shows them, and a tap opens one in another app. Files that a page makes itself, or sends as the answer to a form, cannot be saved yet.
+
 **Appearance.** The browser, its dialogs and the save sheet use the same Material 3 colours as the rest of Straw and follow the Theme setting. Changing the theme keeps open pages. Sites that offer a dark version follow it too. Private pages have their own background colour.
 
 **Save a video**
@@ -221,6 +223,7 @@ flowchart TD
 ### Storage and file naming (FR-07)
 
 - Video saved to **Movies/Straw**, audio to **Music/Straw**, through MediaStore so files appear in the gallery and music apps.
+- Other files from the browser go to the phone's **Download** folder, with the name the site gives them. That folder cannot be changed.
 - Settings lets the user choose a different folder through the system folder picker (Storage Access Framework).
 - File name: `{title}.{ext}` with characters not allowed in file names removed and the title cut to 120 characters. A name clash adds ` (2)`, ` (3)`, …
 - Subtitles are saved beside the video as `.srt` files with the same name plus the language (`My video.en.srt`); most players load them automatically. Nothing is embedded inside files, and audio files get no cover art in v1.0; the library and player show the saved thumbnail.

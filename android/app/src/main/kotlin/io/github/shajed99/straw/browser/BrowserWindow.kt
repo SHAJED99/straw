@@ -108,6 +108,9 @@ internal class BrowserWindow(
         }
     var download by mutableStateOf<DownloadPanel?>(null)
         private set
+    /** The sheet for a file that is no video. */
+    var file by mutableStateOf<FilePanel?>(null)
+    private var fileFrom: BrowserTab? = null
     /** A link that was held. */
     var held by mutableStateOf<String?>(null)
     /** A page waits for an answer. */
@@ -294,6 +297,7 @@ internal class BrowserWindow(
         choices = null
         layer = null
         closeDownload()
+        file = null
     }
 
     fun back() {
@@ -303,6 +307,7 @@ internal class BrowserWindow(
             finding -> endFinding()
             fullscreen != null -> exitFull()
             download != null -> closeDownload()
+            file != null -> file = null
             choices != null -> choices = null
             held != null -> held = null
             layer != null -> layer = null
@@ -454,6 +459,7 @@ internal class BrowserWindow(
         val tab = current ?: return
         ads.choose(tab.shownUrl, tab.privateTab, on)
         tab.listenAgain()
+        if (!tab.privateTab) BrowserSession.forgetPages()
         tab.openAgain()
         val site = if (tab.privateTab) "this site" else bar.host
         message(if (on) "Ads are blocked on $site" else "Ads are allowed on $site")
@@ -462,7 +468,9 @@ internal class BrowserWindow(
     fun clearSiteData() {
         icons.clear()
         store.blockAllAds()
-        val done = Runnable { message("Site data cleared") }
+        BrowserSession.forgetPages()
+        // Again at the end: a page may have come meanwhile.
+        val done = Runnable { BrowserSession.forgetPages(); message("Site data cleared") }
         if (WebViewFeature.isFeatureSupported(WebViewFeature.DELETE_BROWSING_DATA)) {
             WebStorageCompat.deleteBrowsingData(WebStorage.getInstance(), done)
         } else {
@@ -607,7 +615,12 @@ internal class BrowserWindow(
         session.visited(tab, url)
         giveTip(tab)
     }
-    override fun close(tab: BrowserTab) = session.close(tab)
+    override fun close(tab: BrowserTab) {
+        // A window can close itself right after its file.
+        val kept = file.takeUnless { tab.privateTab && tab === fileFrom }
+        session.close(tab)
+        file = kept
+    }
     override fun lost(tab: BrowserTab) {
         val shown = current === tab
         val kept = session.lost(tab)
@@ -661,15 +674,36 @@ internal class BrowserWindow(
         if (!tab.isBlank) return if (!isInFront(tab)) Unit else afterUndo("Ad page blocked") { if (isOpen(tab)) { select(tab); tab.load(page) } }
         val from = tab.opener
         val shown = isInFront(tab)
-        val atHome = tab === current && tab.home
-        session.close(tab)
-        if (atHome) current?.let { session.goHome(it) }
-        else if (shown && from === current) from?.goOn()
+        closeEmpty(tab)
         // About a page that is not on screen there is nothing to say.
         if (!shown && !isInFront(from) || current?.privateTab != tab.privateTab) return
         afterUndo("Pop-up blocked") {
             session.add(tab.privateTab, page)?.let { if (from != null && isOpen(from)) it.opener = from }
         }
+    }
+    /** Closes a window that got no page. The user stays where they are, and the video behind it goes on. */
+    private fun closeEmpty(tab: BrowserTab) {
+        val from = tab.opener
+        val shown = isInFront(tab)
+        val atHome = tab === current && tab.home
+        session.close(tab)
+        if (atHome) current?.let { session.goHome(it) }
+        else if (shown && from === current) from?.goOn()
+    }
+    override fun onlyFile(tab: BrowserTab) = closeEmpty(tab)
+    override fun file(tab: BrowserTab, file: LinkedFile) {
+        if (channel == null) return message("Open this page in Straw itself to download files.")
+        closeSheets()
+        // The address of a file typed on the start page brought no page.
+        if (tab.isBlank) session.select(tab, true)
+        lateinit var panel: FilePanel
+        panel = FilePanel(file, BrowserSource.page(file.url)?.host?.removePrefix("www.").orEmpty(), tab.privateTab, ::ask) {
+            if (this.file === panel) this.file = null
+            addedAt = SystemClock.uptimeMillis()
+            message("Added to downloads", "View") { leave("downloads") }
+        }
+        this.file = panel
+        fileFrom = tab
     }
     /** Undo for a closed tab is worth more than a word about an advert, so that waits. */
     private fun afterUndo(text: String, open: () -> Unit) {
@@ -679,7 +713,7 @@ internal class BrowserWindow(
             if (current === here) message(text, "Open anyway", open)
         }
     }
-    private val busy get() = held != null || question != null || layer != null || choices != null || download != null
+    private val busy get() = held != null || question != null || layer != null || choices != null || download != null || file != null
     override fun canOffer(tab: BrowserTab) = !busy
 
     override fun offer(tab: BrowserTab, offer: Offer) {
@@ -706,12 +740,17 @@ internal class BrowserWindow(
 
     private fun ask(method: String, args: Any?, answer: (Any?) -> Unit) {
         channel?.invokeMethod(method, args, object : MethodChannel.Result {
-            override fun success(result: Any?) = answer(result)
+            override fun success(result: Any?) {
+                // Opening a saved file answers only when that failed.
+                if (method in setOf("openFile", "openSaved") && result is String) message(result)
+                answer(result)
+            }
             override fun error(code: String, message: String?, details: Any?) = answer(null)
             override fun notImplemented() = answer(null)
         })
     }
 
+    /** The sheet of a file stays: it needs nothing from the page, and many sites go to a "thank you" page. */
     fun closeDownload() {
         download?.close()
         download = null

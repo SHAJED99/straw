@@ -28,7 +28,9 @@ abstract final class SettingsCodec {
   static AppSettings decode(Map<String, String> e) {
     const d = AppSettings();
     return AppSettings(
-      defaultKind: _enum(MediaKind.values, e[kind]) ?? d.defaultKind,
+      defaultKind:
+          _enum(const [MediaKind.video, MediaKind.audio], e[kind]) ??
+          d.defaultKind,
       defaultMaxHeight: switch (e[maxHeight]) {
         null => d.defaultMaxHeight,
         'best' => null,

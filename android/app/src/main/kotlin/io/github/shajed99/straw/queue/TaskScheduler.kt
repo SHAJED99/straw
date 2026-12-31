@@ -3,6 +3,7 @@ package io.github.shajed99.straw.queue
 import android.util.Log
 import io.github.shajed99.straw.bridge.DownloadConfig
 import io.github.shajed99.straw.bridge.TaskStage
+import io.github.shajed99.straw.bridge.MediaKind
 import io.github.shajed99.straw.bridge.TaskStatus
 import io.github.shajed99.straw.data.TaskEntity
 import io.github.shajed99.straw.data.TaskRepository
@@ -38,6 +39,8 @@ class TaskScheduler(
     private val notifier: TaskNotifier,
     /** Runs after a running task is cancelled: deletes its work dir and leftovers (SRS-DL-12). */
     private val onCancelled: suspend (Long) -> Unit = {},
+    /** Runs when a finished task is stored: what it still has in its work dir is no longer needed. */
+    private val onCompleted: suspend (Long) -> Unit = {},
     /** Runs before a task starts while none is running: the engine may be replaced here (SRS-ENG-07). */
     private val beforeStart: suspend () -> Unit = {},
 ) {
@@ -198,7 +201,10 @@ class TaskScheduler(
             when (outcome) {
                 is TaskOutcome.Completed ->
                     if (repo.complete(t.id, outcome.file, outcome.thumbnailPath)) {
-                        notifier.taskCompleted(t.id, outcome.file.displayName.substringBeforeLast('.'), outcome.file)
+                        runCatching { onCompleted(t.id) }.onFailure { Log.w(TAG, "task ${t.id}: cleanup failed", it) }
+                        // Of a file the ending says most.
+                        val name = outcome.file.displayName.let { if (t.kind == MediaKind.FILE) it else it.substringBeforeLast('.') }
+                        notifier.taskCompleted(t.id, name, outcome.file)
                     }
                 is TaskOutcome.Failed ->
                     if (repo.transition(t.id, TaskStatus.FAILED, error = outcome.error)) {

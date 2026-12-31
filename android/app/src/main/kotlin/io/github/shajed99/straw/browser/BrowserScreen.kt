@@ -65,6 +65,7 @@ internal fun BrowserScreen(w: BrowserWindow) {
                 }
                 w.layer?.let { Panels(w, it) }
                 w.download?.let { key(it) { DownloadSheet(w, it) } }
+                w.file?.let { key(it) { FileSheet(w, it) } }
                 w.held?.let { LinkSheet(w, it) }
                 w.question?.let { key(it) { QuestionDialog(w, it) } }
                 w.choices?.let { ChoiceDialog(it) { w.choices = null } }

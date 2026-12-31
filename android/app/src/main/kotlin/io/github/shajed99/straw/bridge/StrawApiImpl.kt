@@ -1,11 +1,13 @@
 package io.github.shajed99.straw.bridge
 
 import io.github.shajed99.straw.core.ServiceLocator as sl
+import io.github.shajed99.straw.data.fileTask
 import io.github.shajed99.straw.queue.QueueStarter
 import io.flutter.plugin.common.BinaryMessenger
 import io.github.shajed99.straw.errors.ErrorCode
 import io.github.shajed99.straw.errors.StrawError
 import io.github.shajed99.straw.pipeline.BrowserIdentity
+import io.github.shajed99.straw.pipeline.FileDownloader
 import io.github.shajed99.straw.pipeline.InfoFetcher
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
@@ -93,7 +95,7 @@ class StrawApiImpl(activity: BridgeActivity, messenger: BinaryMessenger) : Andro
     }
 
     override fun enqueue(requests: List<EnqueueRequest>, callback: (Result<List<Long>>) -> Unit) = io(callback) {
-        require(requests.isNotEmpty() && requests.all { isWebUrl(it.url) })
+        require(requests.isNotEmpty() && requests.all { isWebUrl(it.url) && (it.choice.kind == MediaKind.FILE) == (it.file != null) })
         for (request in requests) {
             val tree = io.github.shajed99.straw.storage.FileNamer.cleanTreeUri(request.outputTreeUri) ?: continue
             if (tree == io.github.shajed99.straw.storage.FileNamer.STANDARD_FOLDER) continue
@@ -109,7 +111,8 @@ class StrawApiImpl(activity: BridgeActivity, messenger: BinaryMessenger) : Andro
                 if (tasks.findActive(r.normalisedUrl) != null) continue
                 // Before the task exists: a running queue may start it at once.
                 val video = r.infoToken?.let(sl.info::confirm)
-                val failed = tasks.findFailed(r.normalisedUrl)
+                // A finished file that could not be saved stays for Retry. The same address may give another one now.
+                val failed = tasks.findFailed(r.normalisedUrl)?.takeUnless { java.io.File(sl.workDirs.of(it), FileDownloader.DONE).exists() }
                 if (failed == null) ids += tasks.insert(listOf(r)).onEach { id ->
                     video?.let { BrowserIdentity.remember(r.url, it, sl.workDirs.of(id)) }
                 }
@@ -126,7 +129,7 @@ class StrawApiImpl(activity: BridgeActivity, messenger: BinaryMessenger) : Andro
         val old = tasks.get(id) ?: return false
         val same = old.kind == r.choice.kind && old.maxHeight == r.choice.maxHeight?.toInt() &&
             old.audioFormat == r.choice.audioFormat && old.subtitleLangs == r.subtitleLangs.joinToString(",") &&
-            BrowserIdentity.sameParts(r.url, video, sl.workDirs.of(id))
+            (r.fileTask()?.continues(old, r.url) ?: BrowserIdentity.sameParts(r.url, video, sl.workDirs.of(id)))
         if (!same) sl.cleanUpCancelled(id)
         video?.let { BrowserIdentity.remember(r.url, it, sl.workDirs.of(id)) }
         return tasks.requeueFailed(id, r)

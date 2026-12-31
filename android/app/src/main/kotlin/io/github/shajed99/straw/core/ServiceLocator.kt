@@ -19,6 +19,7 @@ import io.github.shajed99.straw.engine.EngineManager
 import io.github.shajed99.straw.engine.EngineUpdater
 import io.github.shajed99.straw.engine.JsChallengeBridge
 import io.github.shajed99.straw.notify.Notifications
+import io.github.shajed99.straw.pipeline.FileDownloader
 import io.github.shajed99.straw.pipeline.InfoFetcher
 import io.github.shajed99.straw.pipeline.PartDownloader
 import io.github.shajed99.straw.pipeline.Processor
@@ -80,6 +81,7 @@ object ServiceLocator {
     lateinit var thumbsDir: File
         private set
     val processor = Processor()
+    private val files = FileDownloader({ runCatching { android.webkit.CookieManager.getInstance().getCookie(it) }.getOrNull() })
     /** SRS-DL-21: parts one after the other on low-RAM phones. */
     var lowRam = false
     lateinit var muxerSupport: MuxerSupport
@@ -124,7 +126,7 @@ object ServiceLocator {
         thumbsDir = File(app.filesDir, "thumbs")
         targets = OutputTargetFactory(app, config)
         scheduler = TaskScheduler(tasks, config.changes, network.state, ::runnerFor, notifications,
-            ::finishCancelled, ::prepareEngine)
+            ::finishCancelled, { workDirs.delete(it) }, ::prepareEngine)
         infoCache = InfoCache(File(app.cacheDir, "info"), clock)
         http = HttpsClient("Straw/${BuildConfig.VERSION_NAME}")
         jsBridge = JsChallengeBridge(app)
@@ -207,7 +209,7 @@ object ServiceLocator {
     }
 
     private fun runnerFor(task: TaskEntity): TaskRun =
-        TaskRunner(task, tasks, info, downloader, processor, targets, workDirs, thumbsDir, lowRam) {
+        TaskRunner(task, tasks, info, downloader, processor, targets, workDirs, thumbsDir, lowRam, files) {
             muxerSupport.mp4Accepts("av01")
         }
 

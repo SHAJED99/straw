@@ -113,7 +113,7 @@ ksp {
 }
 
 dependencies {
-    implementation("androidx.webkit:webkit:1.14.0")
+    implementation("androidx.webkit:webkit:1.18.0")
     // The browser's screens (docs/BROWSER-DESIGN.md). All Apache-2.0. The last version for compileSdk 36.
     implementation(platform("androidx.compose:compose-bom:2026.06.01"))
     implementation("androidx.compose.ui:ui")

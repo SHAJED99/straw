@@ -8,16 +8,22 @@ import android.provider.MediaStore
 import androidx.annotation.RequiresApi
 import io.github.shajed99.straw.bridge.MediaKind
 
-/** Straw's items in Movies/Straw and Music/Straw, API 29+ (SDD 7.6, SRS-STO-01). */
+/** Straw's items in Movies/Straw, Music/Straw and Download, API 29+ (SDD 7.6, SRS-STO-01). */
 @RequiresApi(Build.VERSION_CODES.Q)
 class MediaStoreGateway(private val resolver: ContentResolver) {
 
     private fun collection(kind: MediaKind): Uri = when (kind) {
         MediaKind.VIDEO -> MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
         MediaKind.AUDIO -> MediaStore.Audio.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+        MediaKind.FILE -> MediaStore.Downloads.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
     }
 
-    fun relativePath(kind: MediaKind) = if (kind == MediaKind.VIDEO) "Movies/Straw/" else "Music/Straw/"
+    fun relativePath(kind: MediaKind) = when (kind) {
+        MediaKind.VIDEO -> "Movies/Straw/"
+        MediaKind.AUDIO -> "Music/Straw/"
+        // Where every browser puts files, so other apps find them.
+        MediaKind.FILE -> "Download/"
+    }
 
     /** Inserts an item with IS_PENDING = 1, hidden from other apps until [publish]. */
     fun insertPending(kind: MediaKind, displayName: String, mime: String): Uri {

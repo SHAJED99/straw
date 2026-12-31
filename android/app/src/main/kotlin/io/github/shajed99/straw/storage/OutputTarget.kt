@@ -6,8 +6,11 @@ import android.media.MediaScannerConnection
 import android.net.Uri
 import android.os.Build
 import android.provider.DocumentsContract
+import android.system.Os
 import androidx.annotation.RequiresApi
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -57,13 +60,21 @@ sealed interface OutputTarget {
         }
     }
 
-    /** API 26–28, default folder: hidden '.<name>.part' in the public folder, renamed, then scanned. */
+    /**
+     * API 26–28, default folder: a hidden '.straw<number>.part' of this task alone in the public folder,
+     * renamed, then scanned. Unless [replace], a file that took the name meanwhile is kept.
+     */
     class LegacyFile(
         private val ctx: Context,
         val partFile: File,
-        val finalFile: File,
+        finalFile: File,
         override val mime: String,
+        private val replace: Boolean = false,
     ) : OutputTarget {
+        var finalFile = finalFile
+            private set
+        private var published = false
+        private var source: File? = null
         override val displayName: String get() = finalFile.name
         override val location: String get() = partFile.absolutePath
 
@@ -71,19 +82,68 @@ sealed interface OutputTarget {
             withContext(Dispatchers.IO) {
                 partFile.parentFile?.mkdirs()
                 FileOutputStream(partFile).use { copy(file, it, onPercent) }
-                if (!partFile.renameTo(finalFile)) throw IOException("cannot rename ${partFile.name}")
+                val done = synchronized(names) {
+                    // Renaming replaces what is there, also a file of another app. An empty one of our own keeps the name free.
+                    while (!replace && !finalFile.createNewFile()) {
+                        val dir = finalFile.parentFile
+                        finalFile = File(dir, FileNamer.unique(finalFile.nameWithoutExtension, finalFile.extension) { File(dir, it).exists() })
+                    }
+                    // Straw may end before the queue learns the name ([published]).
+                    if (!replace) { source = file; note(file).writeText(finalFile.path) }
+                    partFile.renameTo(finalFile).also { published = it; if (!it && !replace) finalFile.delete() }
+                }
+                if (!done) throw IOException("cannot rename ${partFile.name}")
             }
-            val uri = withTimeoutOrNull(SCAN_TIMEOUT_MS) { scan(finalFile) } ?: Uri.fromFile(finalFile)
-            return FinalFile(uri.toString(), displayName, mime, finalFile.length())
+            return known(ctx, finalFile, mime)
         }
 
         override suspend fun abort() {
-            withContext(Dispatchers.IO) { partFile.delete() }
+            withContext(Dispatchers.IO) {
+                partFile.delete()
+                // Stopped after the file got its name: the queue does not know it, so nobody else would delete it.
+                if (published && source?.let { runCatching { same(finalFile, it) }.getOrDefault(false) } != false) finalFile.delete()
+                source?.let { note(it).delete() }
+            }
         }
 
-        private suspend fun scan(f: File): Uri? = suspendCancellableCoroutine { cont ->
-            MediaScannerConnection.scanFile(ctx, arrayOf(f.absolutePath), arrayOf(mime)) { _, uri ->
-                if (cont.isActive) cont.resume(uri)
+        companion object {
+            private fun note(file: File) = File("${file.path}.saved")
+
+            /** Where an earlier run already put [file] from the work dir, or null. */
+            suspend fun published(ctx: Context, file: File, mime: String): FinalFile? {
+                val saved = withContext(Dispatchers.IO) {
+                    val f = runCatching { File(note(file).readText()) }.getOrNull() ?: return@withContext null
+                    // Somebody may have put another file there since.
+                    f.takeIf { runCatching { same(it, file) }.getOrDefault(false) }.also { if (it == null) note(file).delete() }
+                } ?: return null
+                return known(ctx, saved, mime)
+            }
+
+            private fun same(a: File, b: File): Boolean {
+                if (!a.isFile || a.length() != b.length()) return false
+                val one = ByteArray(BLOCK); val two = ByteArray(BLOCK)
+                a.inputStream().use { open -> val x = java.io.DataInputStream(open); java.io.DataInputStream(b.inputStream()).use { y ->
+                    var left = a.length()
+                    while (left > 0) {
+                        val n = minOf(left, BLOCK.toLong()).toInt()
+                        x.readFully(one, 0, n); y.readFully(two, 0, n)
+                        if (!one.contentEquals(two)) return false
+                        left -= n
+                    }
+                    // Another app may have put its own file there while this one was read.
+                    val read = Os.fstat(open.fd); val now = Os.stat(a.path)
+                    return read.st_ino == now.st_ino && read.st_dev == now.st_dev && now.st_size == b.length()
+                } }
+            }
+
+            /** Tells Android about the finished [f]. */
+            private suspend fun known(ctx: Context, f: File, mime: String): FinalFile {
+                val uri = withTimeoutOrNull(SCAN_TIMEOUT_MS) {
+                    suspendCancellableCoroutine<Uri?> { cont ->
+                        MediaScannerConnection.scanFile(ctx, arrayOf(f.absolutePath), arrayOf(mime)) { _, uri -> if (cont.isActive) cont.resume(uri) }
+                    }
+                } ?: Uri.fromFile(f)
+                return FinalFile(uri.toString(), f.name, mime, f.length())
             }
         }
     }
@@ -111,13 +171,18 @@ sealed interface OutputTarget {
     companion object {
         private const val BLOCK = 1 shl 20
         private const val SCAN_TIMEOUT_MS = 10_000L
+        /** Two downloads that end together must not choose the same name. */
+        private val names = Any()
 
-        internal fun copy(file: File, out: OutputStream, onPercent: (Double) -> Unit) {
+        /** Stops when the download is cancelled. */
+        internal suspend fun copy(file: File, out: OutputStream, onPercent: (Double) -> Unit) {
+            val here = currentCoroutineContext()
             val total = file.length().coerceAtLeast(1)
             val buf = ByteArray(BLOCK)
             var done = 0L
             file.inputStream().use { input ->
                 while (true) {
+                    here.ensureActive()
                     val n = input.read(buf)
                     if (n < 0) break
                     out.write(buf, 0, n)

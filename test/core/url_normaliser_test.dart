@@ -40,6 +40,13 @@ void main() {
     expect(n('https://example.com:8443/a'), 'https://example.com:8443/a');
   });
 
+  test('a name in another character set stays as it is', () {
+    expect(
+      n('https://e.org/d.php?caf%E9.pdf&utm_a=1'),
+      'https://e.org/d.php?caf%E9.pdf',
+    );
+  });
+
   test('same video shared two ways compares equal', () {
     expect(n('https://youtu.be/abc?si=XYZ'), n('https://YOUTU.BE/abc#x'));
   });

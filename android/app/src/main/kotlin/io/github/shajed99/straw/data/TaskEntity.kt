@@ -55,4 +55,6 @@ data class TaskEntity(
     val customName: String? = null,
     /** Per-task SAF tree from EnqueueRequest.outputTreeUri; null = folder from settings (DB v2). */
     val customTreeUri: String? = null,
+    /** FileTask as JSON, for a file that is no video (DB v3). */
+    val fileRequest: String? = null,
 )

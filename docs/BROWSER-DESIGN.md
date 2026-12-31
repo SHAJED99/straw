@@ -82,6 +82,7 @@ A thin line on the top edge shows loading progress.
 | Start page after a page crashed | Grey | Loads the page again |
 
 - A new address opened on a start page that was reached with Back replaces the pages that were ahead.
+- In a normal tab, Back and Forward show a page as the user left it, without loading it again: scroll position, typed text and its videos included. This holds for the last 3 pages of a tab, for 10 minutes. A page loads again when it forbids being kept, when the phone is short of memory or has an older WebView, and after history, site data, the look or the ad choice for a site changed. Private tabs keep no pages.
 - The Back arrow never leaves the app. Android's own Back does the same as the arrow, and leaves the app where the arrow is grey.
 
 The address pill can move to the top in Settings later. It is not part of the first version.
@@ -148,6 +149,17 @@ Failures replace the content of the sheet and keep any other files selectable:
 
 Every failure with a code also offers Copy log. A private tab does not offer Copy log, because the raw error can name the video.
 
+### Other files
+
+A tap on a link to a file that the page cannot show (PDF, ZIP, app and so on) opens a smaller sheet. A site gets one sheet for each touch.
+
+- **What it is:** "Download this file?", then the kind, the size or "Size unknown", and the site that sends it.
+- **File name** with a pencil. The ending is shown but cannot be changed, so an app cannot pass for a document.
+- **An app** (APK and similar) asks "Download this app?", warns in red that apps from websites can harm the phone, and its button says **Download anyway**.
+- The file goes to the phone's Downloads folder. After **Download** the outcomes are the same as for a video.
+- A link that opens a new window only for the file leaves no empty tab. An address typed on Home stays at Home.
+- Files that the page makes itself (`blob:`, `data:`) and answers to a form cannot be saved yet. A line above the bar says so.
+
 Technical rules:
 
 - The file name is always sent, also when the user did not change it. `InfoFetcher.forTask` uses it to know that the video must be verified again.
@@ -213,6 +225,7 @@ The rows keep today's states, stages and wording (`lib/core/format_labels.dart`)
 | Bookmarks | Address and title | Not available |
 | Site icons | From `onReceivedIcon` only, at most 200 small files, removed with site data. Clear history removes those of sites that are neither a favourite nor a bookmark. A letter until a site was visited | Never stored |
 | Tab previews | Memory only | None |
+| Pages for Back and Forward | Memory only, 3 for each tab, for 10 minutes. Removed with history and with site data | None |
 | Normal tabs | Addresses only | Never stored |
 | Sites on which ads are allowed | Their names, removed with site data | Memory only, until the last private tab closes |
 

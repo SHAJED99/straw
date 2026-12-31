@@ -4,6 +4,7 @@ import '../data/native/straw_api.g.dart';
 String size(int? bytes) => switch (bytes) {
   null => '',
   >= 1073741824 => ' · ${(bytes / 1073741824).toStringAsFixed(2)} GB',
+  > 0 && < 1048576 => ' · ${(bytes / 1024).ceil()} KB',
   _ => ' · ${(bytes / 1048576).toStringAsFixed(1)} MB',
 };
 

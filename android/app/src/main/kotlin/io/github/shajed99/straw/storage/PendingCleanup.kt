@@ -33,8 +33,8 @@ object PendingCleanup {
         val protected = tasks.visible().filterNot { it.status == TaskStatus.FAILED }
             .mapNotNull { it.outputUri?.substringAfterLast('/')?.toLongOrNull() }.toSet()
         val collection = MediaStore.Files.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
-        val where = "is_pending=1 AND owner_package_name=? AND relative_path IN (?,?,?)"
-        val args = arrayOf(context.packageName, "Movies/Straw/", "Music/Straw/", "Download/Straw/")
+        val where = "is_pending=1 AND owner_package_name=? AND relative_path IN (?,?,?,?)"
+        val args = arrayOf(context.packageName, "Movies/Straw/", "Music/Straw/", "Download/Straw/", "Download/")
         val resolver = context.contentResolver
         val ids = mutableListOf<Long>()
         @Suppress("DEPRECATION")

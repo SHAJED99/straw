@@ -5,7 +5,7 @@
     -->
     <uses-permission android:name="android.permission.INTERNET"/>
 
-    <application>
+    <application android:networkSecurityConfig="@xml/debug_network">
         <!-- Hosts the browser window in tests, with its own storage (BrowserBehaviourTest). -->
         <activity
             android:name=".debug.BrowserTestActivity"

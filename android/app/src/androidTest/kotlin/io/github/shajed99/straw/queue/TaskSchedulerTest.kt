@@ -122,6 +122,15 @@ class TaskSchedulerTest {
         assertEquals(listOf("prepare", "run"), order.toList())
     }
 
+    /** Only then may the last copy of a one-time download go. */
+    @Test fun aFinishedTaskIsStoredBeforeItsWorkDirGoes() = test {
+        val seen = mutableListOf<TaskStatus?>()
+        val id = add("a").single()
+        TaskScheduler(repo, config, net, { t -> TaskRun { done(t.id) } }, notifier, onCompleted = { seen += repo.get(it)?.status }).runUntilIdle()
+        assertEquals(listOf<TaskStatus?>(TaskStatus.COMPLETED), seen)
+        assertEquals(TaskStatus.COMPLETED, repo.get(id)?.status)
+    }
+
     @Test fun crashInRunFailsWithE99() = test {
         val id = add("a").single()
         val s = TaskScheduler(repo, config, net, { TaskRun { error("boom") } }, notifier)

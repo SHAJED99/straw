@@ -29,7 +29,8 @@ abstract class SavedFile with _$SavedFile {
 
 enum LibrarySort { newest, oldest, name, size }
 
-enum LibraryFilter { all, video, audio }
+/// The names of the kinds, and all of them.
+enum LibraryFilter { all, video, audio, file }
 
 @freezed
 abstract class LibraryQuery with _$LibraryQuery {

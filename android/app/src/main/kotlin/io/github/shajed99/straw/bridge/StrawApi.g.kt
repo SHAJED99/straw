@@ -195,9 +195,11 @@ class FlutterError (
   val details: Any? = null
 ) : RuntimeException()
 
+/** Saved by position in the library, so new kinds go at the end. */
 enum class MediaKind(val raw: Int) {
   VIDEO(0),
-  AUDIO(1);
+  AUDIO(1),
+  FILE(2);
 
   companion object {
     fun ofRaw(raw: Int): MediaKind? {
@@ -676,6 +678,67 @@ data class FormatChoice (
   }
 }
 
+/**
+ * What the browser knew about a linked file that is no video.
+ *
+ * Generated class from Pigeon that represents data sent in messages.
+ */
+data class FileRequest (
+  val name: String,
+  val mimeType: String? = null,
+  val sizeBytes: Long? = null,
+  val userAgent: String? = null,
+  val referer: String? = null,
+  val isPrivate: Boolean
+)
+ {
+  companion object {
+    fun fromList(pigeonVar_list: List<Any?>): FileRequest {
+      val name = pigeonVar_list[0] as String
+      val mimeType = pigeonVar_list[1] as String?
+      val sizeBytes = pigeonVar_list[2] as Long?
+      val userAgent = pigeonVar_list[3] as String?
+      val referer = pigeonVar_list[4] as String?
+      val isPrivate = pigeonVar_list[5] as Boolean
+      return FileRequest(name, mimeType, sizeBytes, userAgent, referer, isPrivate)
+    }
+  }
+  fun toList(): List<Any?> {
+    return listOf(
+      name,
+      mimeType,
+      sizeBytes,
+      userAgent,
+      referer,
+      isPrivate,
+    )
+  }
+  override fun equals(other: Any?): Boolean {
+    if (other == null || other.javaClass != javaClass) {
+      return false
+    }
+    if (this === other) {
+      return true
+    }
+    val other = other as FileRequest
+    return StrawApiPigeonUtils.deepEquals(this.name, other.name) && StrawApiPigeonUtils.deepEquals(this.mimeType, other.mimeType) && StrawApiPigeonUtils.deepEquals(this.sizeBytes, other.sizeBytes) && StrawApiPigeonUtils.deepEquals(this.userAgent, other.userAgent) && StrawApiPigeonUtils.deepEquals(this.referer, other.referer) && StrawApiPigeonUtils.deepEquals(this.isPrivate, other.isPrivate)
+  }
+
+  override fun hashCode(): Int {
+    var result = javaClass.hashCode()
+    result = 31 * result + StrawApiPigeonUtils.deepHash(this.name)
+    result = 31 * result + StrawApiPigeonUtils.deepHash(this.mimeType)
+    result = 31 * result + StrawApiPigeonUtils.deepHash(this.sizeBytes)
+    result = 31 * result + StrawApiPigeonUtils.deepHash(this.userAgent)
+    result = 31 * result + StrawApiPigeonUtils.deepHash(this.referer)
+    result = 31 * result + StrawApiPigeonUtils.deepHash(this.isPrivate)
+    return result
+  }
+  override fun toString(): String {
+    return "FileRequest(name=$name, mimeType=$mimeType, sizeBytes=$sizeBytes, userAgent=$userAgent, referer=$referer, isPrivate=$isPrivate)"
+  }
+}
+
 /** Generated class from Pigeon that represents data sent in messages. */
 data class EnqueueRequest (
   val url: String,
@@ -687,7 +750,8 @@ data class EnqueueRequest (
   val subtitleLangs: List<String>,
   val infoToken: String? = null,
   val outputName: String? = null,
-  val outputTreeUri: String? = null
+  val outputTreeUri: String? = null,
+  val file: FileRequest? = null
 )
  {
   companion object {
@@ -702,7 +766,8 @@ data class EnqueueRequest (
       val infoToken = pigeonVar_list[7] as String?
       val outputName = pigeonVar_list[8] as String?
       val outputTreeUri = pigeonVar_list[9] as String?
-      return EnqueueRequest(url, normalisedUrl, title, thumbnailUrl, durationSec, choice, subtitleLangs, infoToken, outputName, outputTreeUri)
+      val file = pigeonVar_list[10] as FileRequest?
+      return EnqueueRequest(url, normalisedUrl, title, thumbnailUrl, durationSec, choice, subtitleLangs, infoToken, outputName, outputTreeUri, file)
     }
   }
   fun toList(): List<Any?> {
@@ -717,6 +782,7 @@ data class EnqueueRequest (
       infoToken,
       outputName,
       outputTreeUri,
+      file,
     )
   }
   override fun equals(other: Any?): Boolean {
@@ -727,7 +793,7 @@ data class EnqueueRequest (
       return true
     }
     val other = other as EnqueueRequest
-    return StrawApiPigeonUtils.deepEquals(this.url, other.url) && StrawApiPigeonUtils.deepEquals(this.normalisedUrl, other.normalisedUrl) && StrawApiPigeonUtils.deepEquals(this.title, other.title) && StrawApiPigeonUtils.deepEquals(this.thumbnailUrl, other.thumbnailUrl) && StrawApiPigeonUtils.deepEquals(this.durationSec, other.durationSec) && StrawApiPigeonUtils.deepEquals(this.choice, other.choice) && StrawApiPigeonUtils.deepEquals(this.subtitleLangs, other.subtitleLangs) && StrawApiPigeonUtils.deepEquals(this.infoToken, other.infoToken) && StrawApiPigeonUtils.deepEquals(this.outputName, other.outputName) && StrawApiPigeonUtils.deepEquals(this.outputTreeUri, other.outputTreeUri)
+    return StrawApiPigeonUtils.deepEquals(this.url, other.url) && StrawApiPigeonUtils.deepEquals(this.normalisedUrl, other.normalisedUrl) && StrawApiPigeonUtils.deepEquals(this.title, other.title) && StrawApiPigeonUtils.deepEquals(this.thumbnailUrl, other.thumbnailUrl) && StrawApiPigeonUtils.deepEquals(this.durationSec, other.durationSec) && StrawApiPigeonUtils.deepEquals(this.choice, other.choice) && StrawApiPigeonUtils.deepEquals(this.subtitleLangs, other.subtitleLangs) && StrawApiPigeonUtils.deepEquals(this.infoToken, other.infoToken) && StrawApiPigeonUtils.deepEquals(this.outputName, other.outputName) && StrawApiPigeonUtils.deepEquals(this.outputTreeUri, other.outputTreeUri) && StrawApiPigeonUtils.deepEquals(this.file, other.file)
   }
 
   override fun hashCode(): Int {
@@ -742,10 +808,11 @@ data class EnqueueRequest (
     result = 31 * result + StrawApiPigeonUtils.deepHash(this.infoToken)
     result = 31 * result + StrawApiPigeonUtils.deepHash(this.outputName)
     result = 31 * result + StrawApiPigeonUtils.deepHash(this.outputTreeUri)
+    result = 31 * result + StrawApiPigeonUtils.deepHash(this.file)
     return result
   }
   override fun toString(): String {
-    return "EnqueueRequest(url=$url, normalisedUrl=$normalisedUrl, title=$title, thumbnailUrl=$thumbnailUrl, durationSec=$durationSec, choice=$choice, subtitleLangs=$subtitleLangs, infoToken=$infoToken, outputName=$outputName, outputTreeUri=$outputTreeUri)"
+    return "EnqueueRequest(url=$url, normalisedUrl=$normalisedUrl, title=$title, thumbnailUrl=$thumbnailUrl, durationSec=$durationSec, choice=$choice, subtitleLangs=$subtitleLangs, infoToken=$infoToken, outputName=$outputName, outputTreeUri=$outputTreeUri, file=$file)"
   }
 }
 
@@ -1277,40 +1344,45 @@ private open class StrawApiPigeonCodec : StandardMessageCodec() {
       }
       142.toByte() -> {
         return (readValue(buffer) as? List<Any?>)?.let {
-          EnqueueRequest.fromList(it)
+          FileRequest.fromList(it)
         }
       }
       143.toByte() -> {
         return (readValue(buffer) as? List<Any?>)?.let {
-          TaskSnapshot.fromList(it)
+          EnqueueRequest.fromList(it)
         }
       }
       144.toByte() -> {
         return (readValue(buffer) as? List<Any?>)?.let {
-          TaskEvent.fromList(it)
+          TaskSnapshot.fromList(it)
         }
       }
       145.toByte() -> {
         return (readValue(buffer) as? List<Any?>)?.let {
-          CompletedTask.fromList(it)
+          TaskEvent.fromList(it)
         }
       }
       146.toByte() -> {
         return (readValue(buffer) as? List<Any?>)?.let {
-          DownloadConfig.fromList(it)
+          CompletedTask.fromList(it)
         }
       }
       147.toByte() -> {
         return (readValue(buffer) as? List<Any?>)?.let {
-          EngineState.fromList(it)
+          DownloadConfig.fromList(it)
         }
       }
       148.toByte() -> {
         return (readValue(buffer) as? List<Any?>)?.let {
-          DeviceInfo.fromList(it)
+          EngineState.fromList(it)
         }
       }
       149.toByte() -> {
+        return (readValue(buffer) as? List<Any?>)?.let {
+          DeviceInfo.fromList(it)
+        }
+      }
+      150.toByte() -> {
         return (readValue(buffer) as? List<Any?>)?.let {
           FolderPick.fromList(it)
         }
@@ -1372,36 +1444,40 @@ private open class StrawApiPigeonCodec : StandardMessageCodec() {
         stream.write(141)
         writeValue(stream, value.toList())
       }
-      is EnqueueRequest -> {
+      is FileRequest -> {
         stream.write(142)
         writeValue(stream, value.toList())
       }
-      is TaskSnapshot -> {
+      is EnqueueRequest -> {
         stream.write(143)
         writeValue(stream, value.toList())
       }
-      is TaskEvent -> {
+      is TaskSnapshot -> {
         stream.write(144)
         writeValue(stream, value.toList())
       }
-      is CompletedTask -> {
+      is TaskEvent -> {
         stream.write(145)
         writeValue(stream, value.toList())
       }
-      is DownloadConfig -> {
+      is CompletedTask -> {
         stream.write(146)
         writeValue(stream, value.toList())
       }
-      is EngineState -> {
+      is DownloadConfig -> {
         stream.write(147)
         writeValue(stream, value.toList())
       }
-      is DeviceInfo -> {
+      is EngineState -> {
         stream.write(148)
         writeValue(stream, value.toList())
       }
-      is FolderPick -> {
+      is DeviceInfo -> {
         stream.write(149)
+        writeValue(stream, value.toList())
+      }
+      is FolderPick -> {
+        stream.write(150)
         writeValue(stream, value.toList())
       }
       else -> super.writeValue(stream, value)

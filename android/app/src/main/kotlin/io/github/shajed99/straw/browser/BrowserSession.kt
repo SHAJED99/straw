@@ -40,6 +40,7 @@ internal class BrowserSession(
     }
 
     init {
+        live += this
         // Left over when Android closed the app with private tabs open.
         if (canBePrivate) ProfileStore.getInstance().run {
             allProfileNames.filter { it.startsWith(PREFIX) }.forEach { runCatching { deleteProfile(it) } }
@@ -326,8 +327,8 @@ internal class BrowserSession(
     /** Clears history, also the way back in the open tabs. */
     fun clearHistory() {
         store.clearHistory()
-        finishClosing()
-        open.forEach { it.sessionUrl = null; it.web.clearHistory() }
+        live.toList().forEach { it.finishClosing(); it.open.forEach { tab -> tab.forgetHistory() } }
+        forgetPages()
     }
 
     fun dispose() {
@@ -353,6 +354,10 @@ internal class BrowserSession(
     }
 
     companion object {
+        /** The app and the share sheet can each have a browser, with the same history and site data. */
+        private val live: MutableSet<BrowserSession> = java.util.Collections.newSetFromMap(java.util.WeakHashMap())
+        /** Pages in memory may still show what was cleared, or load what is no longer wanted. */
+        fun forgetPages() = live.toList().forEach { s -> (s.open + s.behind + listOfNotNull(s.closed?.tab)).forEach { it.forgetPages() } }
         const val MAX_TABS = 12
         private const val MAX_BEHIND = 3
         private const val PREFIX = "straw-private-"

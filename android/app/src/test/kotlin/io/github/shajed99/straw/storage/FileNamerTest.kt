@@ -1,5 +1,6 @@
 package io.github.shajed99.straw.storage
 
+import org.junit.Assert.assertTrue
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
@@ -19,6 +20,17 @@ class FileNamerTest {
         assertEquals(120, FileNamer.sanitize("x".repeat(200), "id").length)
         val s = FileNamer.sanitize("x".repeat(119) + "😀" + "y", "id")
         assertEquals("x".repeat(119), s)
+    }
+
+    @Test fun aLongNameFitsTheStorageInEveryScript() {
+        for (letter in listOf("a", "é", "文", "😀")) {
+            val name = FileNamer.sanitize(letter.repeat(120), "id")
+            assertTrue(letter, FileNamer.unique(name, "pdf") { "(" !in it }.toByteArray().size < 255)
+            assertEquals("no half letter", "", name.replace(letter, ""))
+            assertTrue(name.length >= 60)
+            assertTrue(FileNamer.fits(name))
+            assertEquals(letter, letter == "a", FileNamer.fits(letter.repeat(120)))
+        }
     }
 
     @Test fun uniqueAddsNumbers() {
@@ -49,6 +61,12 @@ class FileNamerTest {
         assertEquals("Video title", FileNamer.baseName("??/..", "Video title", "id", "mp4"))
         assertEquals("Video title", FileNamer.baseName(".mp4", "Video title", "id", "mp4"))
         assertEquals("id", FileNamer.baseName("***", null, "id", "mp4"))
+    }
+
+    @Test fun aFileWithoutAnEndingGetsNoDot() {
+        assertEquals("README", FileNamer.unique("README", "") { false })
+        assertEquals("README (2)", FileNamer.unique("README", "") { it == "README" })
+        assertEquals("README", FileNamer.baseName("README", null, "id", ""))
     }
 
     @Test fun cleansRequestValues() {

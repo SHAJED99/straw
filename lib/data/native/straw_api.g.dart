@@ -107,9 +107,11 @@ int _deepHash(Object? value) {
 }
 
 
+/// Saved by position in the library, so new kinds go at the end.
 enum MediaKind {
   video,
   audio,
+  file,
 }
 
 enum AudioFormat {
@@ -644,6 +646,77 @@ class FormatChoice {
   }
 }
 
+/// What the browser knew about a linked file that is no video.
+class FileRequest {
+  FileRequest({
+    required this.name,
+    this.mimeType,
+    this.sizeBytes,
+    this.userAgent,
+    this.referer,
+    required this.isPrivate,
+  });
+
+  String name;
+
+  String? mimeType;
+
+  int? sizeBytes;
+
+  String? userAgent;
+
+  String? referer;
+
+  bool isPrivate;
+
+  List<Object?> _toList() {
+    return <Object?>[
+      name,
+      mimeType,
+      sizeBytes,
+      userAgent,
+      referer,
+      isPrivate,
+    ];
+  }
+
+  Object encode() {
+    return _toList();  }
+
+  static FileRequest decode(Object result) {
+    result as List<Object?>;
+    return FileRequest(
+      name: result[0]! as String,
+      mimeType: result[1] as String?,
+      sizeBytes: result[2] as int?,
+      userAgent: result[3] as String?,
+      referer: result[4] as String?,
+      isPrivate: result[5]! as bool,
+    );
+  }
+
+  @override
+  // ignore: avoid_equals_and_hash_code_on_mutable_classes
+  bool operator ==(Object other) {
+    if (other is! FileRequest || other.runtimeType != runtimeType) {
+      return false;
+    }
+    if (identical(this, other)) {
+      return true;
+    }
+    return _deepEquals(name, other.name) && _deepEquals(mimeType, other.mimeType) && _deepEquals(sizeBytes, other.sizeBytes) && _deepEquals(userAgent, other.userAgent) && _deepEquals(referer, other.referer) && _deepEquals(isPrivate, other.isPrivate);
+  }
+
+  @override
+  // ignore: avoid_equals_and_hash_code_on_mutable_classes
+  int get hashCode => _deepHash(<Object?>[runtimeType, ..._toList()]);
+
+  @override
+  String toString() {
+    return 'FileRequest(name: $name, mimeType: $mimeType, sizeBytes: $sizeBytes, userAgent: $userAgent, referer: $referer, isPrivate: $isPrivate)';
+  }
+}
+
 class EnqueueRequest {
   EnqueueRequest({
     required this.url,
@@ -656,6 +729,7 @@ class EnqueueRequest {
     this.infoToken,
     this.outputName,
     this.outputTreeUri,
+    this.file,
   });
 
   String url;
@@ -678,6 +752,8 @@ class EnqueueRequest {
 
   String? outputTreeUri;
 
+  FileRequest? file;
+
   List<Object?> _toList() {
     return <Object?>[
       url,
@@ -690,6 +766,7 @@ class EnqueueRequest {
       infoToken,
       outputName,
       outputTreeUri,
+      file,
     ];
   }
 
@@ -709,6 +786,7 @@ class EnqueueRequest {
       infoToken: result[7] as String?,
       outputName: result[8] as String?,
       outputTreeUri: result[9] as String?,
+      file: result[10] as FileRequest?,
     );
   }
 
@@ -721,7 +799,7 @@ class EnqueueRequest {
     if (identical(this, other)) {
       return true;
     }
-    return _deepEquals(url, other.url) && _deepEquals(normalisedUrl, other.normalisedUrl) && _deepEquals(title, other.title) && _deepEquals(thumbnailUrl, other.thumbnailUrl) && _deepEquals(durationSec, other.durationSec) && _deepEquals(choice, other.choice) && _deepEquals(subtitleLangs, other.subtitleLangs) && _deepEquals(infoToken, other.infoToken) && _deepEquals(outputName, other.outputName) && _deepEquals(outputTreeUri, other.outputTreeUri);
+    return _deepEquals(url, other.url) && _deepEquals(normalisedUrl, other.normalisedUrl) && _deepEquals(title, other.title) && _deepEquals(thumbnailUrl, other.thumbnailUrl) && _deepEquals(durationSec, other.durationSec) && _deepEquals(choice, other.choice) && _deepEquals(subtitleLangs, other.subtitleLangs) && _deepEquals(infoToken, other.infoToken) && _deepEquals(outputName, other.outputName) && _deepEquals(outputTreeUri, other.outputTreeUri) && _deepEquals(file, other.file);
   }
 
   @override
@@ -730,7 +808,7 @@ class EnqueueRequest {
 
   @override
   String toString() {
-    return 'EnqueueRequest(url: $url, normalisedUrl: $normalisedUrl, title: $title, thumbnailUrl: $thumbnailUrl, durationSec: $durationSec, choice: $choice, subtitleLangs: $subtitleLangs, infoToken: $infoToken, outputName: $outputName, outputTreeUri: $outputTreeUri)';
+    return 'EnqueueRequest(url: $url, normalisedUrl: $normalisedUrl, title: $title, thumbnailUrl: $thumbnailUrl, durationSec: $durationSec, choice: $choice, subtitleLangs: $subtitleLangs, infoToken: $infoToken, outputName: $outputName, outputTreeUri: $outputTreeUri, file: $file)';
   }
 }
 
@@ -1346,29 +1424,32 @@ class _PigeonCodec extends StandardMessageCodec {
     }    else if (value is FormatChoice) {
       buffer.putUint8(141);
       writeValue(buffer, value.encode());
-    }    else if (value is EnqueueRequest) {
+    }    else if (value is FileRequest) {
       buffer.putUint8(142);
       writeValue(buffer, value.encode());
-    }    else if (value is TaskSnapshot) {
+    }    else if (value is EnqueueRequest) {
       buffer.putUint8(143);
       writeValue(buffer, value.encode());
-    }    else if (value is TaskEvent) {
+    }    else if (value is TaskSnapshot) {
       buffer.putUint8(144);
       writeValue(buffer, value.encode());
-    }    else if (value is CompletedTask) {
+    }    else if (value is TaskEvent) {
       buffer.putUint8(145);
       writeValue(buffer, value.encode());
-    }    else if (value is DownloadConfig) {
+    }    else if (value is CompletedTask) {
       buffer.putUint8(146);
       writeValue(buffer, value.encode());
-    }    else if (value is EngineState) {
+    }    else if (value is DownloadConfig) {
       buffer.putUint8(147);
       writeValue(buffer, value.encode());
-    }    else if (value is DeviceInfo) {
+    }    else if (value is EngineState) {
       buffer.putUint8(148);
       writeValue(buffer, value.encode());
-    }    else if (value is FolderPick) {
+    }    else if (value is DeviceInfo) {
       buffer.putUint8(149);
+      writeValue(buffer, value.encode());
+    }    else if (value is FolderPick) {
+      buffer.putUint8(150);
       writeValue(buffer, value.encode());
     } else {
       super.writeValue(buffer, value);
@@ -1411,20 +1492,22 @@ class _PigeonCodec extends StandardMessageCodec {
       case 141:
         return FormatChoice.decode(readValue(buffer)!);
       case 142:
-        return EnqueueRequest.decode(readValue(buffer)!);
+        return FileRequest.decode(readValue(buffer)!);
       case 143:
-        return TaskSnapshot.decode(readValue(buffer)!);
+        return EnqueueRequest.decode(readValue(buffer)!);
       case 144:
-        return TaskEvent.decode(readValue(buffer)!);
+        return TaskSnapshot.decode(readValue(buffer)!);
       case 145:
-        return CompletedTask.decode(readValue(buffer)!);
+        return TaskEvent.decode(readValue(buffer)!);
       case 146:
-        return DownloadConfig.decode(readValue(buffer)!);
+        return CompletedTask.decode(readValue(buffer)!);
       case 147:
-        return EngineState.decode(readValue(buffer)!);
+        return DownloadConfig.decode(readValue(buffer)!);
       case 148:
-        return DeviceInfo.decode(readValue(buffer)!);
+        return EngineState.decode(readValue(buffer)!);
       case 149:
+        return DeviceInfo.decode(readValue(buffer)!);
+      case 150:
         return FolderPick.decode(readValue(buffer)!);
       default:
         return super.readValueOfType(type, buffer);

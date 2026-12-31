@@ -31,6 +31,16 @@ enum ErrorCode {
   bool get suggestsEngineUpdate => this == e01 || this == e07 || this == e99;
 }
 
+/// The same for a file that is no video. The engine has no part in it, but a link often works only once.
+String fileFailureReason(String? code) => switch (ErrorCode.fromCode(code)) {
+  ErrorCode.e05 || ErrorCode.e06 || ErrorCode.e09 => failureReason(code),
+  ErrorCode.e07 => 'The site no longer has this file.',
+  ErrorCode.e12 =>
+    'The site sent a web page instead of the file. Open the page again and tap the link once more.',
+  _ =>
+    'The site did not send this file. Open the page again and tap the link once more.',
+};
+
 String failureReason(String? code) => switch (ErrorCode.fromCode(code)) {
   ErrorCode.e01 => "Straw can't download from this link.",
   ErrorCode.e02 =>

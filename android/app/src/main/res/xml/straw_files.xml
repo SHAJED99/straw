@@ -1,5 +1,6 @@
 <paths>
     <external-path name="videos" path="Movies/Straw/" />
     <external-path name="audio" path="Music/Straw/" />
+    <external-path name="files" path="Download/" />
     <cache-path name="updates" path="updates/" />
 </paths>

@@ -26,6 +26,7 @@ class OutputFolderTest {
         config.config = config.config.copy(videoTreeUri = other, audioTreeUri = other)
         assertNull(targets.treeFor(MediaKind.VIDEO, FileNamer.STANDARD_FOLDER))
         assertNull(targets.treeFor(MediaKind.AUDIO, FileNamer.STANDARD_FOLDER))
+        assertNull("files have no folder setting", targets.treeFor(MediaKind.FILE, null))
         assertEquals("without a folder the setting decides", other, targets.treeFor(MediaKind.VIDEO, null))
         assertThrows(SecurityException::class.java) { targets.treeFor(MediaKind.VIDEO, "content://gone/tree/x") }
     }

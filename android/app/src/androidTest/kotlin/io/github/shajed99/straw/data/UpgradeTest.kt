@@ -12,6 +12,23 @@ import org.junit.runner.RunWith
 class UpgradeTest {
     @get:Rule val migration = MigrationTestHelper(InstrumentationRegistry.getInstrumentation(), NativeDb::class.java)
 
+    @Test fun aQueueWithoutFilesKeepsItsTasks() {
+        val name = "straw-migration-test-3"
+        migration.createDatabase(name, 2).apply {
+            execSQL("INSERT INTO tasks (sourceUrl,normalisedUrl,kind,subtitleLangs,status,customName,createdAtMs,updatedAtMs) " +
+                "VALUES ('https://example.org/a','a','AUDIO','','PAUSED','Mine',1,2)")
+            close()
+        }
+        migration.runMigrationsAndValidate(name, 3, true, NativeDb.MIGRATION_2_3).use { migrated ->
+            migrated.query("SELECT status,customName,fileRequest FROM tasks").use { rows ->
+                assertTrue(rows.moveToFirst())
+                assertEquals("PAUSED", rows.getString(0))
+                assertEquals("Mine", rows.getString(1))
+                assertTrue(rows.isNull(2))
+            }
+        }
+    }
+
     @Test fun preservesOldQueue() {
         val name = "straw-migration-test"
         migration.createDatabase(name, 1).apply {

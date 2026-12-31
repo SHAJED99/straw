@@ -728,6 +728,7 @@ internal class StrawBrowser(private val owner: Activity,
                     .setMessage("Remove cookies, cached pages and website storage in normal tabs. This signs you out. History, bookmarks and downloads stay.")
                     .setNegativeButton("Cancel",null)
                     .setPositiveButton("Clear") { _, _ ->
+                        BrowserSession.forgetPages()
                         if (WebViewFeature.isFeatureSupported(WebViewFeature.DELETE_BROWSING_DATA)) {
                             WebStorageCompat.deleteBrowsingData(WebStorage.getInstance()) { message("Site data cleared") }
                         } else {

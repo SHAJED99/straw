@@ -195,7 +195,9 @@ class LibraryView extends GetView<DownloadController> {
             children: [
               for (final f in LibraryFilter.values)
                 ChoiceChip(
-                  label: Text(f.name.capitalizeFirst!),
+                  label: Text(
+                    f == LibraryFilter.file ? 'Files' : f.name.capitalizeFirst!,
+                  ),
                   selected: c.filter.value == f,
                   onSelected: (_) {
                     c.filter.value = f;
@@ -221,7 +223,8 @@ class LibraryView extends GetView<DownloadController> {
               )
             : _Cover(f),
         title: Text(
-          fileLabel(f.displayName),
+          // Of a file the ending says most.
+          f.kind == MediaKind.file ? f.displayName : fileLabel(f.displayName),
           maxLines: 2,
           overflow: TextOverflow.ellipsis,
         ),
@@ -230,6 +233,10 @@ class LibraryView extends GetView<DownloadController> {
         onTap: () {
           if (selection.isNotEmpty) {
             toggle(f);
+            return;
+          }
+          if (f.kind == MediaKind.file) {
+            c.guard(() => c.api.openFile(f.contentUri, f.mimeType));
             return;
           }
           Navigator.push(
@@ -285,19 +292,18 @@ class LibraryView extends GetView<DownloadController> {
   }
 }
 
-/// The file's picture with a play mark: a tap on the row plays it.
+/// The file's picture with a play mark: a tap on the row plays it. Other files open in another app.
 class _Cover extends StatelessWidget {
   const _Cover(this.file);
   final SavedFileRow file;
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
-    final plain = Icon(
-      file.kind == MediaKind.video
-          ? Icons.play_arrow_rounded
-          : Icons.music_note,
-      color: colors.onSecondaryContainer,
-    );
+    final plain = Icon(switch (file.kind) {
+      MediaKind.video => Icons.play_arrow_rounded,
+      MediaKind.audio => Icons.music_note,
+      MediaKind.file => Icons.insert_drive_file_outlined,
+    }, color: colors.onSecondaryContainer);
     return ClipRRect(
       borderRadius: BorderRadius.circular(10),
       child: Container(

@@ -51,7 +51,8 @@ extension AppSettingsX on AppSettings {
   );
 
   FormatChoice get defaultChoice => switch (defaultKind) {
-    MediaKind.video => FormatChoice(
+    // Files are saved as they are; there is nothing to prefer.
+    MediaKind.video || MediaKind.file => FormatChoice(
       kind: MediaKind.video,
       maxHeight: defaultMaxHeight,
     ),

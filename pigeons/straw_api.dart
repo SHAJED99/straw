@@ -11,7 +11,8 @@ import 'package:pigeon/pigeon.dart';
 
 // ---------- Enums ----------
 
-enum MediaKind { video, audio }
+/// Saved by position in the library, so new kinds go at the end.
+enum MediaKind { video, audio, file }
 
 enum AudioFormat { m4a, mp3 }
 
@@ -104,6 +105,16 @@ class FormatChoice {
   AudioFormat? audioFormat;      // audio only; required when kind == audio
 }
 
+/// What the browser knew about a linked file that is no video.
+class FileRequest {
+  late String name;              // with its extension
+  String? mimeType;
+  int? sizeBytes;
+  String? userAgent;
+  String? referer;               // the page with the link
+  late bool isPrivate;           // from a private tab: sent without cookies
+}
+
 class EnqueueRequest {
   late String url;
   late String normalisedUrl;     // from Dart UrlNormaliser
@@ -115,6 +126,7 @@ class EnqueueRequest {
   String? infoToken;             // from MediaInfo, single videos only
   String? outputName;            // per-task file base name (no folder); null = from title
   String? outputTreeUri;         // per-task SAF tree (content://…); 'standard' = Movies/Straw or Music/Straw; null = folder from settings
+  FileRequest? file;             // required when choice.kind == file
 }
 
 class TaskSnapshot {

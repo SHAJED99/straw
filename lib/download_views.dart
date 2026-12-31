@@ -854,11 +854,14 @@ class QueueView extends GetView<DownloadController> {
   });
 }
 
-String taskFailure(TaskSnapshot task) => task.refused
+String taskFailure(TaskSnapshot task) => task.isFile
+    ? fileFailureReason(task.errorCode)
+    : task.refused
     ? 'The site refused the download. Update the engine, or retry with fresh links.'
     : failureReason(task.errorCode);
 
 extension on TaskSnapshot {
+  bool get isFile => choice.kind == MediaKind.file;
   bool get refused => rawError?.contains('HTTP Error 403') == true;
 }
 
@@ -1013,7 +1016,8 @@ Future<void> showFailure(
             onPressed: () => leave(() => reportIssue(c, task)),
             child: const Text('Report a problem'),
           ),
-          if (ErrorCode.fromCode(task.errorCode).suggestsEngineUpdate)
+          if (!task.isFile &&
+              ErrorCode.fromCode(task.errorCode).suggestsEngineUpdate)
             Obx(() {
               if (!task.refused && c.engine.value?.latestKnown == null) {
                 return TextButton(

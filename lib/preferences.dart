@@ -155,7 +155,7 @@ class Preferences extends GetView<DownloadController> {
           select(
             'Default format',
             s.defaultKind,
-            MediaKind.values,
+            const [MediaKind.video, MediaKind.audio],
             (v) => v.name.capitalizeFirst!,
             (v) => s.copyWith(defaultKind: v),
           ),

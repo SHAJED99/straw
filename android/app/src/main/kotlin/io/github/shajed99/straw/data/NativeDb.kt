@@ -13,8 +13,9 @@ import androidx.sqlite.db.SupportSQLiteDatabase
  * from backup (SRS-DATA-02).
  *
  * v2: tasks.customName and tasks.customTreeUri (per-task file name and folder).
+ * v3: tasks.fileRequest (files that are no video).
  */
-@Database(entities = [TaskEntity::class], version = 2, exportSchema = true)
+@Database(entities = [TaskEntity::class], version = 3, exportSchema = true)
 abstract class NativeDb : RoomDatabase() {
     abstract fun tasks(): TaskDao
 
@@ -33,9 +34,15 @@ abstract class NativeDb : RoomDatabase() {
             }
         }
 
+        const val MIGRATION_2_3_SQL = "ALTER TABLE `tasks` ADD COLUMN `fileRequest` TEXT"
+
+        val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) = db.execSQL(MIGRATION_2_3_SQL)
+        }
+
         fun open(context: Context): NativeDb =
             Room.databaseBuilder(context, NativeDb::class.java, FILE)
-                .addMigrations(MIGRATION_1_2)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
                 .build()
     }
 }

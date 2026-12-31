@@ -48,7 +48,7 @@ class OutputTargetFactory(private val ctx: Context, private val config: ConfigSt
             } else {
                 val dir = legacyDir(kind)
                 val name = FileNamer.unique(base, ext) { File(dir, it).exists() }
-                OutputTarget.LegacyFile(ctx, File(dir, ".$name.part"), File(dir, name), mime)
+                OutputTarget.LegacyFile(ctx, part(dir), File(dir, name), mime)
             }
         }
 
@@ -74,9 +74,13 @@ class OutputTargetFactory(private val ctx: Context, private val config: ConfigSt
                 OutputTarget.MediaStoreItem(gateway, resolver, uri, gateway.displayName(uri) ?: name, SRT_MIME)
             } else {
                 val dir = legacyDir(kind)
-                OutputTarget.LegacyFile(ctx, File(dir, ".$name.part"), File(dir, name), SRT_MIME)
+                OutputTarget.LegacyFile(ctx, part(dir), File(dir, name), SRT_MIME, replace = true)
             }
         }
+
+    /** Before Android 10: where a run that ended too soon already put [file]. Later versions drop the unfinished item instead. */
+    suspend fun published(file: File, mime: String): FinalFile? =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) null else OutputTarget.LegacyFile.published(ctx, file, mime)
 
     /** Deletes what an earlier, interrupted run left at [location] (TaskEntity.outputUri). */
     suspend fun discard(location: String) = withContext(Dispatchers.IO) {
@@ -93,12 +97,13 @@ class OutputTargetFactory(private val ctx: Context, private val config: ConfigSt
     }
 
     @Suppress("DEPRECATION")
-    private fun legacyDir(kind: MediaKind) = File(
-        Environment.getExternalStoragePublicDirectory(
-            if (kind == MediaKind.VIDEO) Environment.DIRECTORY_MOVIES else Environment.DIRECTORY_MUSIC,
-        ),
-        "Straw",
-    )
+    private fun part(dir: File) = File.createTempFile(".straw", ".part", dir.apply { mkdirs() })
+
+    private fun legacyDir(kind: MediaKind): File = when (kind) {
+        MediaKind.VIDEO -> File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MOVIES), "Straw")
+        MediaKind.AUDIO -> File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MUSIC), "Straw")
+        MediaKind.FILE -> Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
+    }
 
     private val captions get() = ctx.getSharedPreferences("saved_subtitles", Context.MODE_PRIVATE)
 
@@ -140,7 +145,13 @@ class OutputTargetFactory(private val ctx: Context, private val config: ConfigSt
             if (hasPermission(customTreeUri)) return customTreeUri
             throw SecurityException("Access to the selected download folder was lost")
         }
-        return config.config.let { if (kind == MediaKind.VIDEO) it.videoTreeUri else it.audioTreeUri }
+        return config.config.let {
+            when (kind) {
+                MediaKind.VIDEO -> it.videoTreeUri
+                MediaKind.AUDIO -> it.audioTreeUri
+                MediaKind.FILE -> null
+            }
+        }
     }
 
     private fun hasPermission(tree: String): Boolean =

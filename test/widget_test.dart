@@ -81,6 +81,15 @@ class FakeApi extends StrawHostApi {
     shown = shown.where((t) => t.id != taskId).toList();
   }
 
+  final opened = <String>[];
+  @override
+  Future<void> openFile(String contentUri, String mimeType) async {
+    if (noApp) throw PlatformException(code: 'E99', message: 'No app');
+    opened.add(contentUri);
+  }
+
+  bool noApp = false;
+
   final deleted = <String>[];
   @override
   Future<bool> deleteFile(String contentUri) async {
@@ -246,6 +255,127 @@ void main() {
       await tester.pumpAndSettle();
     },
   );
+  testWidgets('a file from the browser is queued as the site described it', (
+    tester,
+  ) async {
+    const channel = DownloadController.browserChannel;
+    final messenger = tester.binding.defaultBinaryMessenger;
+    final api = FakeApi();
+    final db = AppDatabase(NativeDatabase.memory());
+    Get.put(DownloadController(api, db, const Stream.empty()));
+    Future<Object?> send(String method, [Object? args]) async {
+      Object? reply;
+      await messenger.handlePlatformMessage(
+        channel.name,
+        channel.codec.encodeMethodCall(MethodCall(method, args)),
+        (data) => reply = channel.codec.decodeEnvelope(data!),
+      );
+      return reply;
+    }
+
+    Map file({bool again = false, String url = 'https://e.org/a%2Fb.pdf'}) => {
+      'url': url,
+      'name': 'Report.pdf',
+      'mime': 'application/pdf',
+      'size': 12,
+      'userAgent': 'UA',
+      'referer': 'https://e.org/',
+      'private': true,
+      'again': again,
+    };
+    // While the browser is open.
+    Future<void> checks() async {
+      expect(await send('saveFile', file()), {'status': 'added'});
+      final task = api.queued.single;
+      expect(task.url, 'https://e.org/a%2Fb.pdf');
+      expect(task.choice.kind, MediaKind.file);
+      expect(task.outputName, 'Report.pdf');
+      expect(task.outputTreeUri, standardFolder);
+      expect(task.file!.name, 'Report.pdf');
+      expect(task.file!.sizeBytes, 12);
+      expect(task.file!.referer, 'https://e.org/');
+      expect(task.file!.isPrivate, isTrue);
+
+      api.duplicate = true;
+      expect(await send('saveFile', file()), {'status': 'queued'});
+      api.duplicate = false;
+      for (final bad in ['http://e.org/a', 'blob:https://e.org/1', 'x']) {
+        expect(
+          (await send('saveFile', file(url: bad)) as Map)['status'],
+          'failed',
+        );
+      }
+      expect(api.queued, hasLength(1));
+
+      await importFiles(db, [
+        CompletedTask(
+          taskId: 1,
+          sourceUrl: task.url,
+          normalisedUrl: task.normalisedUrl,
+          title: 'Report.pdf',
+          kind: MediaKind.file,
+          choice: FormatChoice(kind: MediaKind.file),
+          formatLabel: 'PDF',
+          contentUri: 'content://downloads/1',
+          displayName: 'Report.pdf',
+          mimeType: 'application/pdf',
+          sizeBytes: 12,
+          completedAtMs: 1,
+        ),
+      ]);
+      expect(await send('saveFile', file()), {
+        'status': 'exists',
+        'name': 'Report.pdf',
+      });
+      expect(await send('openFile', task.url), isNull);
+      expect(api.opened, ['content://downloads/1']);
+      api.noApp = true;
+      expect(await send('openFile', task.url), 'No app');
+      expect(
+        await send('openFile', 'https://e.org/other'),
+        'This file is no longer on your phone.',
+      );
+      expect(await send('saveFile', file(again: true)), {'status': 'added'});
+    }
+
+    var done = 0;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      if (call.method == 'home' && done++ == 0) await checks();
+      return null;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    await tester.pumpWidget(const StrawApp());
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('I agree'));
+    await tester.pumpAndSettle();
+    expect(done, greaterThan(0));
+    expect(api.queued, hasLength(2));
+    await tester.pumpWidget(const SizedBox());
+    Get.delete<DownloadController>();
+    await tester.pumpAndSettle();
+  });
+
+  test('a failed file never blames the engine', () {
+    TaskSnapshot task(String code, {String? raw}) => TaskSnapshot(
+      id: 1,
+      sourceUrl: 'https://e.org/a.pdf',
+      normalisedUrl: 'https://e.org/a.pdf',
+      title: 'a.pdf',
+      choice: FormatChoice(kind: MediaKind.file),
+      status: TaskStatus.failed,
+      downloadedBytes: 0,
+      errorCode: code,
+      rawError: raw,
+      createdAtMs: 0,
+    );
+    for (final code in ['E02', 'E07', 'E12', 'E99', 'E05', 'E06', 'E09']) {
+      final text = taskFailure(task(code, raw: 'HTTP Error 403')).toLowerCase();
+      expect(text, isNot(contains('engine')), reason: code);
+      expect(text, isNot(contains('video')), reason: code);
+    }
+    expect(taskFailure(task('E07')), 'The site no longer has this file.');
+  });
+
   testWidgets('the new browser sheet adds a download without closing', (
     tester,
   ) async {
@@ -1705,6 +1835,7 @@ void main() {
     expect(names('flower'), hasLength(2));
     expect(size(1306109854), ' · 1.22 GB');
     expect(size(1128375), ' · 1.1 MB');
+    expect(size(12), ' · 1 KB');
   });
 
   test('engine words map to the right reason', () {
