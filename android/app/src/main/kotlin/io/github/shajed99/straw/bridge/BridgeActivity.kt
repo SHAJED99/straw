@@ -1,5 +1,6 @@
 package io.github.shajed99.straw.bridge
 
+import io.github.shajed99.straw.browser.AdBlocker
 import io.github.shajed99.straw.browser.BrowserSource
 import io.github.shajed99.straw.browser.Browser
 import io.github.shajed99.straw.browser.BrowserWindow
@@ -120,6 +121,7 @@ abstract class BridgeActivity : FlutterActivity() {
                     call.method == "settings" -> {
                         showPrivate = call.argument<Boolean>("showPrivate") == true
                         desktopSites = call.argument<Boolean>("desktopSites") == true
+                        AdBlocker.use(call.argument<Boolean>("blockAds") == true, this@BridgeActivity)
                         viewer?.protect()
                         val next = call.argument<String>("theme") ?: "system"
                         if (next != theme || !themeSent) rememberTheme(next)

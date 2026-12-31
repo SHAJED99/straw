@@ -6,6 +6,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -40,7 +41,7 @@ internal fun Panels(w: BrowserWindow, layer: Layer) = when (layer) {
     Layer.Bookmarks -> SavedPanel(w, false)
     Layer.Speed -> SpeedSheet(w)
     Layer.ClearData -> Confirm("Clear site data?",
-        "Remove cookies, cached pages and website storage in normal tabs. This signs you out. History, bookmarks and downloads stay.",
+        "Remove cookies, cached pages and website storage in normal tabs. This signs you out. Sites where you allowed ads are forgotten too. History, bookmarks and downloads stay.",
         "Clear", { w.layer = null }) { w.clearSiteData() }
 }
 
@@ -181,6 +182,16 @@ private fun TabCard(w: BrowserWindow, tab: BrowserTab, number: Int) {
     }
 }
 
+/** A sheet is a window of its own, where Android would shade the strip behind the phone's buttons. */
+@Composable
+internal fun ClearStrip() {
+    val view = androidx.compose.ui.platform.LocalView.current
+    LaunchedEffect(view) {
+        val window = generateSequence(view as android.view.ViewParent) { it.parent }.firstNotNullOfOrNull { (it as? androidx.compose.ui.window.DialogWindowProvider)?.window }
+        if (android.os.Build.VERSION.SDK_INT >= 29) window?.isNavigationBarContrastEnforced = false
+    }
+}
+
 // Menu
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -191,6 +202,7 @@ private fun MenuSheet(w: BrowserWindow) {
     fun run(action: () -> Unit): () -> Unit = { w.layer = null; action() }
     ModalBottomSheet({ w.layer = null }, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         containerColor = MaterialTheme.colorScheme.surfaceContainerLow) {
+        ClearStrip()
         Column(Modifier.verticalScroll(rememberScrollState()).padding(start = 16.dp, end = 16.dp, bottom = 16.dp), Arrangement.spacedBy(12.dp)) {
             if (!bar.home) {
                 val saved = w.store.isBookmarked(tab.url.orEmpty())
@@ -203,7 +215,16 @@ private fun MenuSheet(w: BrowserWindow) {
                 for (line in quick.chunked(if (largeText()) 2 else 4)) Row(Modifier.fillMaxWidth()) { line.forEach { it() } }
             }
             // A page with an error has nothing to scan. It offers Try again itself.
-            if (!bar.home && bar.problem == null) Sheet { MenuRow("Scan for videos", "scan", run { w.scan() }, below = "Look for videos on this page") }
+            val ads = w.adsBlocked
+            if (!bar.home && (bar.problem == null || ads != null)) Sheet {
+                if (bar.problem == null) MenuRow("Scan for videos", "scan", run { w.scan() }, below = "Look for videos on this page")
+                if (ads != null) Row(Modifier.fillMaxWidth().toggleable(ads, role = Role.Switch) { on -> w.layer = null; w.blockAds(on) }
+                    .heightIn(min = 52.dp).padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Glyph("shield", size = 22.dp, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("Block ads on this site", Modifier.weight(1f).padding(horizontal = 16.dp, vertical = 12.dp), style = MaterialTheme.typography.bodyLarge)
+                    Switch(ads, null)
+                }
+            }
             // The share sheet's browser has no Downloads, so its private start page would have an empty menu.
             Sheet {
                 if (w.hasDownloads) MenuRow("Downloads", "down", run { w.leave("downloads") }, if (w.downloads > 0) "${w.downloads} active" else null)
@@ -254,6 +275,7 @@ private fun MenuRow(name: String, icon: String, click: () -> Unit, detail: Strin
 @Composable
 private fun SpeedSheet(w: BrowserWindow) = ModalBottomSheet({ w.layer = null }, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
     containerColor = MaterialTheme.colorScheme.surfaceContainerLow) {
+    ClearStrip()
     Column(Modifier.verticalScroll(rememberScrollState()).padding(start = 16.dp, end = 16.dp, bottom = 16.dp)) {
         Text("Playback speed", Modifier.padding(4.dp, 0.dp, 4.dp, 12.dp).semantics { heading() }, style = MaterialTheme.typography.titleMedium)
         Group {
@@ -363,6 +385,7 @@ internal fun LinkSheet(w: BrowserWindow, url: String) {
     fun run(action: () -> Unit): () -> Unit = { w.held = null; action() }
     ModalBottomSheet({ w.held = null }, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         containerColor = MaterialTheme.colorScheme.surfaceContainerLow) {
+        ClearStrip()
         Column(Modifier.verticalScroll(rememberScrollState()).padding(start = 16.dp, end = 16.dp, bottom = 16.dp), Arrangement.spacedBy(12.dp)) {
             Text(url, Modifier.padding(horizontal = 4.dp), color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 3, overflow = TextOverflow.Ellipsis,
                 style = MaterialTheme.typography.bodyMedium)

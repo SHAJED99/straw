@@ -271,6 +271,7 @@ A link can hold more than one video. Straw handles all of these with the same Mu
 | Theme | System / Light / Dark | System |
 | Show private tabs in screenshots | On / Off | Off |
 | Desktop site | On / Off; the browser menu changes it for one tab | Off |
+| Block ads and trackers | On / Off; also pop-up ads. The browser menu allows ads on one site | On |
 | Download engine | Version, Check for updates, auto-check on/off | Auto-check on |
 | App updates | Installed version, Check for updates, auto-check on/off | Auto-check on |
 | About | Opens About screen | — |

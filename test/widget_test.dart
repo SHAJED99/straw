@@ -1002,6 +1002,36 @@ void main() {
     Get.delete<DownloadController>();
     await tester.pumpAndSettle();
   });
+  testWidgets('the last choice stands above the phone buttons', (tester) async {
+    const strip = 48.0;
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(390, 400);
+    tester.view.padding = const FakeViewPadding(bottom: strip);
+    tester.view.viewPadding = const FakeViewPadding(bottom: strip);
+    addTearDown(tester.view.reset);
+    String? chosen;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: ChoiceRow<String>(
+            'Theme',
+            value: 'System',
+            values: const ['System', 'Light', 'Dark'],
+            label: (v) => v,
+            onChosen: (v) => chosen = v,
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('Theme'));
+    await tester.pumpAndSettle();
+    final last = find.widgetWithText(ListTile, 'Dark');
+    expect(tester.getRect(last).bottom, lessThanOrEqualTo(400 - strip));
+    await tester.tap(last);
+    await tester.pumpAndSettle();
+    expect(chosen, 'Dark');
+  });
+
   testWidgets('home rejects missing links and switches to settings', (
     tester,
   ) async {
@@ -1398,63 +1428,69 @@ void main() {
     await leave(tester);
   });
 
-  testWidgets(
-    'Settings rows open a list, and Desktop site reaches the browser',
-    (tester) async {
-      tester.view.physicalSize = const Size(393, 2400);
-      tester.view.devicePixelRatio = 1;
-      addTearDown(tester.view.reset);
-      final db = AppDatabase(NativeDatabase.memory());
-      final c = Get.put(
-        DownloadController(
-          FakeApi()..launch = 'downloads',
-          db,
-          const Stream.empty(),
-        ),
-      );
-      final desktop = <bool>[];
-      final messenger = tester.binding.defaultBinaryMessenger;
-      const channel = DownloadController.browserChannel;
-      messenger.setMockMethodCallHandler(channel, (call) async {
-        if (call.method == 'settings') {
-          desktop.add((call.arguments as Map)['desktopSites'] as bool);
-        }
-        return null;
-      });
-      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
-      await tester.pumpWidget(const StrawApp());
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('I agree'));
-      await tester.pumpAndSettle();
-      c.inSettings.value = true;
-      await tester.pumpAndSettle();
+  testWidgets('Settings rows open a list, and the switches reach the browser', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(393, 2400);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final db = AppDatabase(NativeDatabase.memory());
+    final c = Get.put(
+      DownloadController(
+        FakeApi()..launch = 'downloads',
+        db,
+        const Stream.empty(),
+      ),
+    );
+    final desktop = <bool>[];
+    final ads = <bool>[];
+    final messenger = tester.binding.defaultBinaryMessenger;
+    const channel = DownloadController.browserChannel;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      if (call.method == 'settings') {
+        desktop.add((call.arguments as Map)['desktopSites'] as bool);
+        ads.add((call.arguments as Map)['blockAds'] as bool);
+      }
+      return null;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    await tester.pumpWidget(const StrawApp());
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('I agree'));
+    await tester.pumpAndSettle();
+    c.inSettings.value = true;
+    await tester.pumpAndSettle();
 
-      // Anywhere on the row, not only at its end.
-      await tester.tap(find.text('Video quality'));
-      await tester.pumpAndSettle();
-      expect(find.byIcon(Icons.check), findsOneWidget);
-      await tester.tap(find.text('Best'));
-      await tester.pumpAndSettle();
-      expect(c.settings.value!.defaultMaxHeight, isNull);
-      expect(find.text('Best'), findsOneWidget);
+    // Anywhere on the row, not only at its end.
+    await tester.tap(find.text('Video quality'));
+    await tester.pumpAndSettle();
+    expect(find.byIcon(Icons.check), findsOneWidget);
+    await tester.tap(find.text('Best'));
+    await tester.pumpAndSettle();
+    expect(c.settings.value!.defaultMaxHeight, isNull);
+    expect(find.text('Best'), findsOneWidget);
 
-      // Leaving the list changes nothing.
-      await tester.tap(find.text('Parallel downloads'));
-      await tester.pumpAndSettle();
-      await tester.tapAt(const Offset(200, 20));
-      await tester.pumpAndSettle();
-      expect(c.settings.value!.parallelDownloads, 2);
+    // Leaving the list changes nothing.
+    await tester.tap(find.text('Parallel downloads'));
+    await tester.pumpAndSettle();
+    await tester.tapAt(const Offset(200, 20));
+    await tester.pumpAndSettle();
+    expect(c.settings.value!.parallelDownloads, 2);
 
-      expect(desktop, everyElement(isFalse));
-      await tester.tap(find.text('Desktop site'));
-      await tester.pumpAndSettle();
-      expect(c.settings.value!.desktopSites, isTrue);
-      expect(desktop.last, isTrue);
-      await tester.pumpWidget(const SizedBox());
-      Get.delete<DownloadController>();
-      await tester.pumpAndSettle();
-    },
-  );
+    expect(desktop, everyElement(isFalse));
+    await tester.tap(find.text('Desktop site'));
+    await tester.pumpAndSettle();
+    expect(c.settings.value!.desktopSites, isTrue);
+    expect(desktop.last, isTrue);
+    expect(ads, everyElement(isTrue));
+    await tester.tap(find.text('Block ads and trackers'));
+    await tester.pumpAndSettle();
+    expect(c.settings.value!.blockAds, isFalse);
+    expect(ads.last, isFalse);
+    await tester.pumpWidget(const SizedBox());
+    Get.delete<DownloadController>();
+    await tester.pumpAndSettle();
+  });
   testWidgets('a notification and Add link show the top of a long list', (
     tester,
   ) async {

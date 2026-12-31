@@ -84,7 +84,7 @@ internal data class BrowserSource(val url: String, val format: String, val label
             return page("https://$rest")?.toString()
         }
 
-        private val identity = setOf("v", "id", "video", "video_id", "vid", "clip", "watch", "p", "part", "episode", "ep")
+        private val identity = setOf("v", "id", "video", "video_id", "vid", "clip", "watch", "p", "part", "season", "episode", "ep")
         /** Whether two addresses of one tab show the same video page; seek times and tracking don't count. */
         fun sameVideoPage(a: String?, b: String?): Boolean {
             val x = page(a) ?: return a == b

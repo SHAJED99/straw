@@ -1,6 +1,6 @@
 # Straw progress
 
-Last updated: 2026-12-30
+Last updated: 2026-12-31
 
 ## Current work: v0.3.0 prerelease only
 
@@ -44,8 +44,12 @@ Last updated: 2026-12-30
   - [x] New bars and one Downloads list, as the owner chose: Home in the middle, **Scan for videos** in the menu instead of an automatic search, a mask on the Tabs button for private tabs, and **+ Add link** on Downloads.
   - [x] Fix what two Codex reviews and two of our own found in the new bars, Downloads and joined streams.
   - [x] Codex checks the last fixes, in seven rounds. The two fixes of its last findings (the Desktop site setting keeps open pages, episodes in the address) were checked by a reviewer of our own, because Codex reached its usage limit.
-  - [ ] Two small faults while a page still loads: the menu can show Desktop site as off (`showsDesktop` should look at `pageUrl`), and changing the setting makes Android load the page again (`followDesktopSetting` should wait for `onPageFinished`).
-  - [ ] Codex checks those last two fixes.
+  - [x] Two small faults while a page still loads: the menu could show Desktop site as off, and changing the setting made Android load the page again.
+  - [x] Codex checks those last two fixes. It found more in the Desktop site setting: an open page changed its width, and a second quick tap did not undo the first. Fixed.
+  - [x] The bottom bar keeps its two lines while scrolling and is 88 dp high instead of 112, as the owner chose from drawings.
+  - [x] No shaded strip behind the phone's buttons under an open sheet, and the last choice of a Settings list no longer lies behind them.
+  - [x] Adverts, trackers and pop-up ads are blocked, with a switch in Settings and one per site in the menu.
+  - [ ] Make `blocklist.txt` again before each release (`tool/make_blocklist.py`). A refresh from GitHub inside the app can come later.
   - [x] Solid Home icon, no Add link in the menu, a working Desktop site with a setting for all tabs, and a clearer Settings screen.
   - [ ] Private tabs of the new browser on the Redmi. The emulator's WebView is too old for them.
   - [x] The fixed site list with the new browser. See [results](BROWSER-QA.md).
@@ -62,7 +66,7 @@ Last updated: 2026-12-30
 ### Follow-up browser candidates
 
 - [x] Implement swipe-to-switch tabs and playback speed for accessible web players.
-- [ ] Evaluate per-site ad and tracker controls, QR input, translation and reader mode.
+- [ ] Evaluate QR input, translation and reader mode.
 - [ ] Evaluate picture-in-picture, subtitle selection and volume/brightness gestures in the web player. Track locked files separately under FR-17.
 
 ### Existing downloader work
@@ -209,6 +213,8 @@ Legend: `[x]` done · `[ ]` outstanding · *(Should)* may slip to v1.1
 
 | Date | What changed |
 | --- | --- |
+| 2026-12-31 | The browser leaves out adverts and trackers and stops pop-up ads. The hosts come from EasyList and EasyPrivacy, packed in the app by `tool/make_blocklist.py`; nothing about the pages is sent anywhere. One switch in Settings, on by default, and **Block ads on this site** in the menu. A blocked pop-up never takes the screen, and **Open anyway** opens it after all. It does not remove adverts that a site or YouTube serves from its own address. More than 30 real sites were compared with it on and off: no video that plays without it was lost to it, and heavy pages finish loading much sooner. Imgur's server often gives no answer, also without Straw. Codex reviewed it in seven rounds and we reviewed it once ourselves. 84 Flutter, 215 JVM and 211 device tests pass; one needs a newer WebView. Left as it is: a pop-up that holds only an invisible field shows as an empty tab. Installed on the Pixel 8 Pro. SDD 0.27. |
+| 2026-12-31 | The browser's bottom bar keeps both lines while scrolling and is lower: 88 dp instead of 112. Android no longer shades the strip behind the phone's buttons under an open sheet, and the last choice of a Settings list no longer lies behind those buttons. The Desktop site setting leaves an open page exactly as it is, and also reaches a favourite opened from the start page. Codex reviewed it in four rounds; what it found is fixed, except one rare case noted in the SDD. 84 Flutter, 210 JVM and 184 device tests pass, with button and gesture navigation; one needs a newer WebView. Installed on the Pixel 8 Pro. SDD 0.26. |
 | 2026-12-30 | On the start page the Home button is a solid green house with nothing around it, as the owner chose from three options. **Add link** left the browser menu; it is on Downloads. Desktop site now really gives the computer layout: before, most sites stayed narrow. It fits the screen, and a new switch in Settings turns it on for all tabs. Settings is easier to read: values under the names, whole rows to tap, Folders and Browser groups, equal update rows, and room for 200% text. Repeated reviews by Codex and by us found more, all fixed with tests: suggestions did not follow what was typed, a stream asked for at the very start of a page was missed or could belong to the page before, a token in an unusual address could reach the downloader, Try again forgot the choice of the whole page, and joined clips lost sound or got a pause when picture and sound are separate files. 83 Flutter, 210 JVM and 178 device tests pass; one needs a newer WebView. SDD 0.25. |
 | 2026-12-30 | New bottom bar and Downloads. The bar is Back, Forward, Home, Tabs, Menu on every screen. Straw no longer searches pages by itself: **Scan for videos** in the menu or a long press on a video does. Active and Completed are one Downloads list with **+ Add link**. Codex checked the design first and then the code twice; all important findings are fixed, except Home left of the address on wide screens, which the owner chose. Also fixed: a missing message for pages that answer 404, text copied in a private tab being offered as a link, and videos that failed to save or lost step with their sound after a short advert. 81 Flutter, 206 JVM and 153 device tests pass; one needs a newer WebView. Dark theme, 200% text and a 320 dp screen looked at on the emulator. SDD 0.24. |
 | 2026-12-30 | Back and Forward in the browser follow one set of rules: the arrows are grey where they lead nowhere, the Back arrow never closes the app, Forward returns to a page left with Back, and Back in a tab opened from a link returns to that link. 72 Flutter, 201 JVM and 135 device tests pass; one needs a newer WebView. Installed on the Pixel 8 Pro (Android 17). SDD 0.23. |

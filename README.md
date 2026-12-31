@@ -53,3 +53,5 @@ Open an issue on GitHub. In the app, **Copy error log** gives the details to inc
 ## Licence
 
 GPL-3.0-or-later. See [LICENSE](LICENSE).
+
+The browser's list of advert and tracker hosts is made from EasyList and EasyPrivacy by [the EasyList authors](https://easylist.to/), GPL-3.0-or-later.

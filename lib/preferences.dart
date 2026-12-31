@@ -141,6 +141,15 @@ class Preferences extends GetView<DownloadController> {
             value: s.desktopSites,
             onChanged: (v) => c.saveSettings(s.copyWith(desktopSites: v)),
           ),
+          SwitchListTile(
+            title: const Text('Block ads and trackers'),
+            subtitle: const Text(
+              'Also stops pop-up ads. If a page breaks, the browser menu '
+              'allows ads on that site.',
+            ),
+            value: s.blockAds,
+            onChanged: (v) => c.saveSettings(s.copyWith(blockAds: v)),
+          ),
         ]),
         Section('Downloads', [
           select(
@@ -289,7 +298,13 @@ class ChoiceRow<T> extends StatelessWidget {
         isScrollControlled: true,
         useSafeArea: true,
         builder: (sheet) => SingleChildScrollView(
-          padding: const EdgeInsets.fromLTRB(18, 0, 18, 18),
+          // The sheet reaches below the phone's own buttons.
+          padding: EdgeInsets.fromLTRB(
+            18,
+            0,
+            18,
+            18 + MediaQuery.viewPaddingOf(sheet).bottom,
+          ),
           child: Section(title, [
             for (final v in values)
               ListTile(
@@ -426,7 +441,7 @@ class AboutSection extends GetView<DownloadController> {
         children: [
           Text('Engine yt-dlp ${controller.engine.value?.version}'),
           const Text(
-            'Native components\nyoutubedl-android · GPL-3.0\nyt-dlp · Unlicense\nPython · PSF\naria2c · GPL-2.0 or later\nLAME · LGPL-2.0 or later\nOpus · BSD-3-Clause',
+            'Native components\nyoutubedl-android · GPL-3.0\nyt-dlp · Unlicense\nPython · PSF\naria2c · GPL-2.0 or later\nLAME · LGPL-2.0 or later\nOpus · BSD-3-Clause\n\nAd and tracker list: EasyList and EasyPrivacy by the EasyList authors (https://easylist.to/) · GPL-3.0-or-later',
           ),
         ],
       ),

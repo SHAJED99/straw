@@ -80,8 +80,9 @@ internal class BrowserWindow(
         if (visible && secretShown) prefs.edit().putLong(SECRET_CLIP, clipboard.primaryClipDescription?.timestamp ?: 0).apply()
     }
     val store = BrowserStore(prefs)
+    override val ads = AdBlocker(owner, store)
     val icons = SiteIcons(java.io.File(owner.filesDir, "site_icons"))
-    private val session by lazy {
+    internal val session by lazy {
         BrowserSession(context, store, this, channel != null, ::message, ::display) { exitFull(); if (!it.home) closeSheets() }
     }
     val tabs: List<BrowserTab> get() = session.tabs
@@ -114,11 +115,6 @@ internal class BrowserWindow(
         private set
     /** The address field is open. */
     var typing by mutableStateOf(false)
-    /** The address pill slides away at once; the page gets its room when the movement has ended. */
-    var pillShown by mutableStateOf(true)
-        private set
-    var pillAtRest by mutableStateOf(true)
-        private set
     var fullscreen by mutableStateOf<View?>(null)
         private set
     /** Counts touches on a full-screen video, to show its buttons again. */
@@ -154,6 +150,7 @@ internal class BrowserWindow(
     private var fullCallback: WebChromeClient.CustomViewCallback? = null
     private var complete: ((Any?) -> Unit)? = null
     private var notice: Job? = null
+    private var noticeIsSecret = false
     private val goBack = object : OnBackPressedCallback(true) { override fun handleOnBackPressed() = back() }
 
     init {
@@ -166,6 +163,7 @@ internal class BrowserWindow(
         setCancelable(false)
         paint()
         session.undoEnded = { undoNotice?.cancel() }
+        session.privateEnded = ads::forgetPrivate
         clipboard.addPrimaryClipChangedListener(clipNoted)
     }
     private var undoNotice: Job? = null
@@ -369,6 +367,7 @@ internal class BrowserWindow(
         // A sheet would cover the line.
         if (!isShowing || busy && layer != Layer.Tabs) return Toast.makeText(context, text, Toast.LENGTH_SHORT).show()
         notice?.cancel()
+        noticeIsSecret = current?.privateTab == true
         notice = lifecycleScope.launch {
             val answer = withTimeoutOrNull(noticeTime(if (action == null) 4000 else 5000).toLong()) {
                 snackbars.showSnackbar(text, action, duration = SnackbarDuration.Indefinite)
@@ -449,8 +448,20 @@ internal class BrowserWindow(
         current?.setSpeed(rate) { message(if (it) "$rate×" else "This player does not expose speed controls.") }
     }
 
+    /** "Block ads on this site": null where there is nothing to choose. */
+    val adsBlocked: Boolean? get() = current?.takeIf { !it.home }?.let { ads.blocksOn(it.shownUrl, it.privateTab) }
+    fun blockAds(on: Boolean) {
+        val tab = current ?: return
+        ads.choose(tab.shownUrl, tab.privateTab, on)
+        tab.listenAgain()
+        tab.openAgain()
+        val site = if (tab.privateTab) "this site" else bar.host
+        message(if (on) "Ads are blocked on $site" else "Ads are allowed on $site")
+    }
+
     fun clearSiteData() {
         icons.clear()
+        store.blockAllAds()
         val done = Runnable { message("Site data cleared") }
         if (WebViewFeature.isFeatureSupported(WebViewFeature.DELETE_BROWSING_DATA)) {
             WebStorageCompat.deleteBrowsingData(WebStorage.getInstance(), done)
@@ -487,7 +498,8 @@ internal class BrowserWindow(
 
     private fun display(tab: BrowserTab) {
         typing = false
-        showPill()
+        // It may name the private page, or open it again.
+        if (noticeIsSecret && !tab.privateTab) notice?.cancel()
         stage.removeAllViews()
         if (!tab.home) stage.addView(tab.web, -1, -1)
         protect()
@@ -525,45 +537,7 @@ internal class BrowserWindow(
     var pageTyping = false
     private var tipGiven = prefs.getBoolean("scan_tip", false)
 
-    private var travelled = 0
-    private var finger = false
-    private var quietUntil = 0L
-    private val settle = Runnable {
-        if (finger || pillAtRest == pillShown) return@Runnable
-        // The page gets its new height now. The scroll this causes is not the user's.
-        quietUntil = SystemClock.uptimeMillis() + 300
-        pillAtRest = pillShown
-    }
-    private fun showPill() {
-        travelled = 0
-        pillShown = true
-        pillAtRest = true
-    }
-    private fun settleSoon() {
-        handler.removeCallbacks(settle)
-        handler.postDelayed(settle, 160)
-    }
-
-    override fun scrolled(tab: BrowserTab, y: Int, before: Int) {
-        val density = context.resources.displayMetrics.density
-        val step = y - before
-        if (SystemClock.uptimeMillis() > quietUntil) {
-            travelled = if (step > 0 == travelled > 0) travelled + step else step
-            if (y < 60 * density || travelled < -24 * density) pillShown = true
-            else if (travelled > 40 * density) pillShown = false
-        }
-        settleSoon()
-    }
-
-    override fun touched(tab: BrowserTab) {
-        finger = true
-        handler.removeCallbacks(settle)
-        if (typing) typing = false
-    }
-    override fun released(tab: BrowserTab) {
-        finger = false
-        settleSoon()
-    }
+    override fun touched(tab: BrowserTab) { if (typing) typing = false }
 
     /** The sheet disappears at once; the second tap of a double tap on Download must not reach what is behind it. */
     private var addedAt = -1000L
@@ -615,7 +589,7 @@ internal class BrowserWindow(
     override val desktopSites get() = wantsDesktop()
     override fun isShown(tab: BrowserTab) = current === tab && !tab.home && isShowing
     override fun isCurrent(tab: BrowserTab) = current === tab
-    override fun isOpen(tab: BrowserTab) = tab in tabs
+    override fun isOpen(tab: BrowserTab) = tab in session
     override fun changed(tab: BrowserTab) { if (current === tab) refresh() }
     override fun replaced(tab: BrowserTab) {
         if (current !== tab) return
@@ -627,7 +601,6 @@ internal class BrowserWindow(
         endFinding()
         closeDownload()
         if (layer == Layer.Speed) layer = null
-        showPill()
         refresh()
     }
     override fun visited(tab: BrowserTab, url: String) {
@@ -673,7 +646,38 @@ internal class BrowserWindow(
         owner.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, url), "Share link"))
     override fun popup(from: BrowserTab): BrowserTab? {
         if (current !== from || !isShowing || busy || tabs.size >= BrowserSession.MAX_TABS) return null
-        return session.add(from.privateTab)?.also { session.select(it, false) }
+        return session.addBehind(from.privateTab)
+    }
+    override fun arrived(tab: BrowserTab) {
+        if (!session.bringIn(tab)) return
+        // The user has gone on in the meantime: the page waits in the list of tabs.
+        if (isInFront(tab.opener) && visible && !busy && !typing) session.select(tab, false)
+        else { tab.pause(); refresh() }
+    }
+    /** Not when the user has gone from its page to Home. */
+    private fun isInFront(tab: BrowserTab?) = tab != null && tab === current && !tab.home
+    override fun refused(tab: BrowserTab, url: String) {
+        val page = BrowserSource.secure(url) ?: url
+        if (!tab.isBlank) return if (!isInFront(tab)) Unit else afterUndo("Ad page blocked") { if (isOpen(tab)) { select(tab); tab.load(page) } }
+        val from = tab.opener
+        val shown = isInFront(tab)
+        val atHome = tab === current && tab.home
+        session.close(tab)
+        if (atHome) current?.let { session.goHome(it) }
+        else if (shown && from === current) from?.goOn()
+        // About a page that is not on screen there is nothing to say.
+        if (!shown && !isInFront(from) || current?.privateTab != tab.privateTab) return
+        afterUndo("Pop-up blocked") {
+            session.add(tab.privateTab, page)?.let { if (from != null && isOpen(from)) it.opener = from }
+        }
+    }
+    /** Undo for a closed tab is worth more than a word about an advert, so that waits. */
+    private fun afterUndo(text: String, open: () -> Unit) {
+        val here = current
+        lifecycleScope.launch {
+            undoNotice?.join()
+            if (current === here) message(text, "Open anyway", open)
+        }
     }
     private val busy get() = held != null || question != null || layer != null || choices != null || download != null
     override fun canOffer(tab: BrowserTab) = !busy

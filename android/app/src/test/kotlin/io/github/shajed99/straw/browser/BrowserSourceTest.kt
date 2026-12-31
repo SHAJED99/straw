@@ -98,7 +98,7 @@ class BrowserSourceTest {
         for (hash in listOf("#/watch/2", "#!/watch/2", "#/watch/1?v=2", "")) assertFalse(hash, BrowserSource.sameVideoPage("$app#/watch/1", app + hash))
         assertTrue(BrowserSource.sameVideoPage("$app#/watch/1", "$app#/watch/1?t=20"))
         assertTrue(BrowserSource.sameVideoPage(base, "$base&t=90#c"))
-        for (other in listOf("https://e.org/watch?v=2", "https://e.org/watch?v=1&part=2", "https://e.org/watch?v=1&episode=2", "https://e.org/clip/9?v=1", "https://f.org/watch?v=1"))
+        for (other in listOf("https://e.org/watch?v=2", "https://e.org/watch?v=1&season=2", "https://e.org/watch?v=1&part=2", "https://e.org/watch?v=1&episode=2", "https://e.org/clip/9?v=1", "https://f.org/watch?v=1"))
             assertFalse(other, BrowserSource.sameVideoPage(base, other))
     }
 

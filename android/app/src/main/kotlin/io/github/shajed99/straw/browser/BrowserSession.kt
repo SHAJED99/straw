@@ -24,9 +24,14 @@ internal class BrowserSession(
 ) {
     private val open = mutableListOf<BrowserTab>()
     val tabs: List<BrowserTab> get() = open
+    /** Windows a page has opened in which nothing has come yet. In no list, because the user cannot use them. */
+    internal val behind = mutableListOf<BrowserTab>()
+    operator fun contains(tab: BrowserTab) = tab in open || tab in behind
     var current: BrowserTab? = null
         private set
     private var privateProfile: String? = null
+    /** Nothing private is open any more. */
+    var privateEnded: () -> Unit = {}
 
     /** Private tabs need a WebView with separate profiles that can be erased. */
     val canBePrivate by lazy {
@@ -94,6 +99,27 @@ internal class BrowserSession(
         return tab
     }
 
+    /** A window that a page opens. It stays behind until something has come into it. */
+    fun addBehind(secret: Boolean): BrowserTab? {
+        if (open.size >= MAX_TABS) return null
+        // Forgotten ones must not pile up.
+        while (behind.size >= MAX_BEHIND) behind.removeAt(0).destroy()
+        return tab(secret).also { it.home = false; behind += it }
+    }
+
+    /** Puts it in the list. False when no more tabs fit, and it is gone. */
+    fun bringIn(tab: BrowserTab): Boolean {
+        if (!behind.remove(tab)) return false
+        // The page that opened it was closed and only waits for Undo.
+        if (open.size >= MAX_TABS || tab.opener != null && tab.opener !in open) {
+            tab.destroy()
+            return false
+        }
+        finishClosing()
+        open += tab
+        return true
+    }
+
     fun select(tab: BrowserTab, home: Boolean = tab.home) {
         current?.let { old ->
             leave(old)
@@ -114,10 +140,11 @@ internal class BrowserSession(
 
     /** Lets the shown page run. Nothing loads or plays while the browser is behind another screen. */
     fun resume() {
-        val tab = current?.takeIf { !it.home && host.visible } ?: return
-        tab.web.onResume()
-        // Settings may have been open in the meantime.
+        val tab = current?.takeIf { host.visible } ?: return
+        // Settings may have been open in the meantime. Also for the start page: a favourite opens in this tab.
         tab.followDesktopSetting()
+        if (tab.home) return
+        tab.web.onResume()
         tab.loadDeferred()
         tab.showWhole()
     }
@@ -210,6 +237,7 @@ internal class BrowserSession(
     fun finishClosing() {
         val tab = closed?.tab ?: return
         closed = null
+        behind.filter { it.opener === tab }.forEach { behind.remove(it); it.destroy() }
         open.forEach { if (it.opener === tab) it.opener = null }
         tab.destroy()
         undoEnded()
@@ -221,6 +249,7 @@ internal class BrowserSession(
      * crash in a loop. False when the tab is closed.
      */
     fun lost(tab: BrowserTab): Boolean {
+        if (behind.remove(tab)) { tab.destroy(); return true }
         val url = tab.lostPage
         val at = open.indexOf(tab)
         if (at < 0) {
@@ -244,7 +273,7 @@ internal class BrowserSession(
     }
     /** Also the tab that waits for Undo must not keep a dead one. */
     private fun reopenedBy(old: BrowserTab, next: BrowserTab?) =
-        (open + listOfNotNull(closed?.tab)).forEach { if (it.opener === old) it.opener = next }
+        (open + behind + listOfNotNull(closed?.tab)).forEach { if (it.opener === old) it.opener = next }
     private fun BrowserTab.replacement(url: String) = tab(false).also {
         // As it was: Clear history may have removed it.
         it.sessionUrl = sessionUrl
@@ -268,7 +297,9 @@ internal class BrowserSession(
     /** True when tabs remain to show; otherwise a new one is already open. */
     private fun drop(group: List<BrowserTab>): Boolean {
         val gone = group.filter { open.remove(it) }
-        if (gone.isEmpty()) return false
+        // Also those that only the closed pages could have filled.
+        behind.filter { it in group || it.opener in gone }.forEach { behind.remove(it); it.destroy() }
+        if (gone.isEmpty()) return open.isNotEmpty()
         current?.takeIf { it in gone }?.let { leave(it); current = null }
         gone.forEach { reopenedBy(it, null) }
         gone.forEach { it.destroy() }
@@ -301,8 +332,9 @@ internal class BrowserSession(
 
     fun dispose() {
         finishClosing()
-        open.forEach { it.destroy() }
+        (open + behind).forEach { it.destroy() }
         open.clear()
+        behind.clear()
         current = null
         clearPrivate()
     }
@@ -310,14 +342,19 @@ internal class BrowserSession(
     private fun clearPrivate() {
         val name = privateProfile ?: return
         privateProfile = null
+        privateEnded()
         val profiles = ProfileStore.getInstance()
-        val storage = profiles.getOrCreateProfile(name).webStorage
+        val storage = profiles.getOrCreateProfile(name).run {
+            serviceWorkerController.setServiceWorkerClient(null)
+            webStorage
+        }
         // The data goes now. The empty profile stays in use by this process, so the next start removes it.
         WebStorageCompat.deleteBrowsingData(storage) { runCatching { profiles.deleteProfile(name) } }
     }
 
     companion object {
         const val MAX_TABS = 12
+        private const val MAX_BEHIND = 3
         private const val PREFIX = "straw-private-"
     }
 }

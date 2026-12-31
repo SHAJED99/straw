@@ -33,11 +33,12 @@ internal class PageQuestion(
     val text: String, val kind: Kind, val initial: String, private val result: JsResult,
     /** Ends all further messages of this page. Offered when it keeps asking. */
     val silence: (() -> Unit)?,
+    private val refused: () -> Unit = {},
 ) {
     enum class Kind { Alert, Confirm, Prompt, Leave }
     private var open = true
     fun yes(text: String = "") { if (open) { open = false; (result as? JsPromptResult)?.confirm(text) ?: result.confirm() } }
-    fun no() { if (open) { open = false; result.cancel() } }
+    fun no() { if (open) { open = false; result.cancel(); refused() } }
 }
 
 /** What a tab needs from the window around it. */
@@ -46,6 +47,7 @@ internal interface TabHost {
     val visible: Boolean
     /** The setting for tabs in which the user chose nothing else. */
     val desktopSites: Boolean get() = false
+    val ads: AdBlocker? get() = null
     /** The tab is on screen with its page, not with the start page. */
     fun isShown(tab: BrowserTab): Boolean
     fun isCurrent(tab: BrowserTab): Boolean
@@ -56,8 +58,12 @@ internal interface TabHost {
     fun replaced(tab: BrowserTab)
     fun visited(tab: BrowserTab, url: String)
     fun message(text: String)
-    /** A new tab for a link the user tapped, or null when none may open. */
+    /** A new tab for a link the user tapped, or null when none may open. It may stay behind until [arrived]. */
     fun popup(from: BrowserTab): BrowserTab?
+    /** The new tab opens a page, not an advert, so it can be shown. */
+    fun arrived(tab: BrowserTab) {}
+    /** An advert wanted to take the place of the page, or to open as [tab], which now has nothing to show. */
+    fun refused(tab: BrowserTab, url: String) {}
     fun close(tab: BrowserTab)
     fun offer(tab: BrowserTab, offer: Offer)
     /** A media file the site wants to download by itself. */
@@ -65,9 +71,7 @@ internal interface TabHost {
     fun enterFullScreen(tab: BrowserTab, view: View, callback: WebChromeClient.CustomViewCallback)
     fun exitFullScreen(tab: BrowserTab)
     fun touched(tab: BrowserTab)
-    /** The last finger left the page. */
-    fun released(tab: BrowserTab) {}
-    fun scrolled(tab: BrowserTab, y: Int, before: Int)
+    fun scrolled(tab: BrowserTab, y: Int, before: Int) {}
     /** A link was held. False leaves it to the page. */
     fun held(tab: BrowserTab, link: String): Boolean = false
     /** The page's process died. */
@@ -95,7 +99,9 @@ internal class BrowserTab(context: Context, val privateTab: Boolean, profile: St
         private set
     /** Whether the page now here was opened that way. */
     private var pageDesktop = false
-    val showsDesktop get() = if (web.url == null) desktop else pageDesktop
+    val showsDesktop get() = chosen ?: if (pageUrl == null) desktop else pageDesktop
+    /** The choice from the menu until a page starts with it, so a second tap undoes the first. */
+    private var chosen: Boolean? = null
     /** What the user chose for this tab in the menu. Null follows the setting. */
     private var ownDesktop: Boolean? = null
     private var wideView: ScriptHandler? = null
@@ -117,10 +123,19 @@ internal class BrowserTab(context: Context, val privateTab: Boolean, profile: St
         private set
     /** The tab whose link opened this one; it comes back when a pop-up closes itself. */
     var opener: BrowserTab? = null
+    /** A page opened this tab and nothing has come into it yet. */
+    @Volatile var waiting = false
+        private set
+    /** The user asked for the page on its way, so it opens also when it is an advert. */
+    @Volatile private var wanted = false
     private var upgraded: String? = null
     private var pageUrl: String? = null
     /** The address the page itself was asked from last. */
     @Volatile private var asked: String? = null
+    /** The site of the page, for the threads that load its parts. Before the first page, the one that opened this tab. */
+    @Volatile private var site: String? = null
+    /** The site of the page on its way. It can ask for its parts before Android says that it started. */
+    @Volatile private var coming: String? = null
     private var refused = 0
     /** Questions since the user last touched the page; negative when they want no more from [silenced]. */
     private var questions = 0
@@ -135,10 +150,12 @@ internal class BrowserTab(context: Context, val privateTab: Boolean, profile: St
     fun load(url: String, startOver: Boolean = false) {
         startsOver = startOver && web.url != null
         listenAgain()
+        wanted = true
         web.loadUrl(url)
     }
     fun stop() {
         startsOver = false
+        stays()
         web.stopLoading()
     }
     /** Only the start page, with no page to lose. */
@@ -165,8 +182,7 @@ internal class BrowserTab(context: Context, val privateTab: Boolean, profile: St
     private val early = mutableListOf<Early>()
     /** The site before this page. What it still asked for at the end must not count for this one. */
     private var leftHost: String? = null
-    /** The next page to start is the same one with its other look; and the page (its [generation]) that still must be shown whole. */
-    private var fit = false
+    /** The page (its [generation]) that came with another look and still must be shown whole. */
     private var fitPage = -1
     private var overVideo = false
     private var lastTouch = 0L
@@ -219,14 +235,18 @@ internal class BrowserTab(context: Context, val privateTab: Boolean, profile: St
             builtInZoomControls = true
             displayZoomControls = false
         }
+        host.ads?.let {
+            (if (privateTab) WebViewCompat.getProfile(web).serviceWorkerController else ServiceWorkerController.getInstance())
+                .setServiceWorkerClient(it.worker(privateTab))
+        }
         followDesktopSetting()
         web.importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
         web.setOnScrollChangeListener { _, _, y, _, old -> if (host.isCurrent(this) && !home) host.scrolled(this, y, old) }
         web.setOnTouchListener { _, event ->
-            if (event.actionMasked == MotionEvent.ACTION_UP || event.actionMasked == MotionEvent.ACTION_CANCEL) host.released(this)
             when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
                     host.touched(this)
+                    wanted = false
                     fitPage = -1
                     x = event.x
                     y = event.y
@@ -270,6 +290,8 @@ internal class BrowserTab(context: Context, val privateTab: Boolean, profile: St
         web.webViewClient = Client()
         web.setDownloadListener { url, _, _, _, _ ->
             startsOver = false // A file replaces no page.
+            stays()
+            arrive()
             val file = BrowserSource.detect(url)
             if (!host.isShown(this)) file?.let { add(generation, it) }
             else if (file == null) host.message("Straw can't save this file. It saves videos and their sound.")
@@ -285,6 +307,9 @@ internal class BrowserTab(context: Context, val privateTab: Boolean, profile: St
             // Only a user-initiated link may create a tab. Never launch an external app.
             val target = (if (isUserGesture) host.popup(this@BrowserTab) else null) ?: return false
             target.opener = this@BrowserTab
+            target.site = site
+            target.waiting = true
+            target.watch()
             (resultMsg.obj as WebView.WebViewTransport).webView = target.web
             resultMsg.sendToTarget()
             return true
@@ -341,7 +366,7 @@ internal class BrowserTab(context: Context, val privateTab: Boolean, profile: St
             if (!host.isShown(this@BrowserTab) || questions < 0) { if (leave) result.confirm() else result.cancel(); return true }
             val silence = if (!leave && ++questions > 2) ({ questions = -1; silenced = here }) else null
             return host.asks(this@BrowserTab, PageQuestion(BrowserSource.page(url)?.host?.removePrefix("www."),
-                text.orEmpty().take(2000), kind, initial.orEmpty(), result, silence))
+                text.orEmpty().take(2000), kind, initial.orEmpty(), result, silence, refused = { if (leave) stays() }))
         }
         override fun onJsAlert(view: WebView, url: String?, text: String?, result: JsResult) = ask(url, text, PageQuestion.Kind.Alert, result)
         override fun onJsConfirm(view: WebView, url: String?, text: String?, result: JsResult) = ask(url, text, PageQuestion.Kind.Confirm, result)
@@ -355,32 +380,51 @@ internal class BrowserTab(context: Context, val privateTab: Boolean, profile: St
     private inner class Client : WebViewClient() {
         override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
             val raw = request.url.toString()
+            if (request.isForMainFrame && leadsToAdvert(request.url, if (request.isRedirect) site else coming ?: site)) {
+                stays()
+                // Not from inside its own callback: a tab without a page is destroyed.
+                main.post { if (host.isOpen(this@BrowserTab)) host.refused(this@BrowserTab, raw) }
+                return true
+            }
             val secure = BrowserSource.secure(raw)
             // A site that sends https back to http would loop, so each redirect is upgraded once.
             if (secure != null && request.isForMainFrame && !(request.isRedirect && secure == upgraded)) {
                 upgraded = secure
+                arriveSoon(secure)
                 view.loadUrl(secure)
                 return true
             }
             val blocked = BrowserSource.page(raw) == null
-            if (blocked && request.isForMainFrame && request.hasGesture() && host.isCurrent(this@BrowserTab)) {
+            if (blocked && request.isForMainFrame && request.hasGesture() && (waiting || host.isCurrent(this@BrowserTab))) {
                 host.message("This link needs another app. Only HTTPS pages open here.")
+            }
+            if (request.isForMainFrame) {
+                if (!blocked) arriveSoon(raw)
+                // Nothing will ever come into the new tab. Not from inside its own callback.
+                else if (waiting) { waiting = false; main.post { host.close(this@BrowserTab) } }
             }
             return blocked
         }
 
         override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
-            pageDesktop = desktop
+            stays()
+            // Android also says about:blank for a new window that is still waiting. It belongs to the page behind it.
+            BrowserSource.page(url)?.let { site = it.host }
             val left = pageUrl
+            val newLook = left != null && pageDesktop != desktop
+            pageDesktop = desktop
+            chosen = null
+            widen()
             leftHost = BrowserSource.page(left)?.host
             pageUrl = url
             landedUrl = url
             // The site's answer is known before its page starts. One for another address belongs to a page that never came.
             resetPage(refusal?.takeIf { it.first == url.substringBefore('#') }?.second)
             refusal = null
-            fitPage = if (fit) generation else -1
-            fit = false
+            fitPage = if (newLook) generation else -1
             document = documents.get()
+            if (url != "about:blank") filled = true
+            if (filled) arrive()
             // A live player of the page before asks for its list again and again.
             early.filter { it.document == document && (!it.again || BrowserSource.sameVideoPage(left, url)) }.forEach(::fromStart)
             early.clear()
@@ -389,6 +433,8 @@ internal class BrowserTab(context: Context, val privateTab: Boolean, profile: St
         override fun doUpdateVisitedHistory(view: WebView, url: String, isReload: Boolean) {
             val before = pageUrl
             pageUrl = url
+            // Android does not call a move inside the page a start.
+            stays()
             if (startsOver) main.post {
                 if (!startsOver || !host.isOpen(this@BrowserTab)) return@post
                 startsOver = false
@@ -408,10 +454,21 @@ internal class BrowserTab(context: Context, val privateTab: Boolean, profile: St
             val video = part
             val raw = request.url.toString()
             val page = if (request.isForMainFrame) documents.incrementAndGet() else documents.get()
-            if (request.isForMainFrame) asked = raw
-            if (BrowserSource.page(raw) == null) {
+            val address = BrowserSource.page(raw)
+            if (request.isForMainFrame) { asked = raw; coming = address?.host }
+            if (address == null) {
                 return WebResourceResponse("text/plain", "utf-8", ByteArrayInputStream(byteArrayOf()))
             }
+            // A form that opens a window: Android asks nothing before it sends one.
+            if (request.isForMainFrame && waiting) {
+                if (leadsToAdvert(request.url, site)) {
+                    main.post { if (host.isOpen(this@BrowserTab)) host.refused(this@BrowserTab, raw) }
+                    return AdBlocker.refusal()
+                }
+                main.post { arriveSoon(raw) }
+            }
+            // Before the search for media: an advert's clip is not a video of the page.
+            if (!request.isForMainFrame && host.ads?.blocks(request, site, coming, privateTab) == true) return AdBlocker.refusal()
             if (request.method == "GET" && request.requestHeaders.keys.none { it.equals("Authorization", true) }) {
                 BrowserSource.detect(raw)?.let { source ->
                     val headers = request.requestHeaders
@@ -438,7 +495,11 @@ internal class BrowserTab(context: Context, val privateTab: Boolean, profile: St
         }
 
         override fun onPageFinished(view: WebView, url: String) {
+            followDesktopSetting()
             showWhole()
+            // Also when the answer was no page (HTTP 204) and the old one stays.
+            if (!loading) stays()
+            if (url == due) { due = null; main.removeCallbacks(show) }
             upgraded = null
             refusal = null
             // An error answer without a page of its own: Android put its error page there.
@@ -452,10 +513,11 @@ internal class BrowserTab(context: Context, val privateTab: Boolean, profile: St
         }
 
         override fun onReceivedError(view: WebView, request: WebResourceRequest, err: WebResourceError) {
-            if (request.isForMainFrame) resetPage("Could not load page.", unreachable = true)
+            if (request.isForMainFrame) { arrive(); resetPage("Could not load page.", unreachable = true) }
         }
         override fun onReceivedSslError(view: WebView, handler: SslErrorHandler, err: SslError) {
             handler.cancel()
+            if (err.url == asked) arrive()
             if (err.url == asked) resetPage("This site's security certificate is not valid, so the page was not opened.", unreachable = true)
         }
         override fun onReceivedHttpError(view: WebView, request: WebResourceRequest, response: WebResourceResponse) {
@@ -469,6 +531,52 @@ internal class BrowserTab(context: Context, val privateTab: Boolean, profile: St
             return true
         }
     }
+
+    /** No other page is on its way any more. */
+    private fun stays() {
+        wanted = false
+        coming = null
+    }
+
+    /**
+     * A page can fill its new window itself, without an address and without a word from Android. An
+     * empty one is not shown, because an advert may still come. It would hide the page and stop its video.
+     */
+    private fun watch(times: Int = 0) {
+        main.postDelayed({
+            // It may also come after the empty window had to be shown, or was closed and brought back.
+            if (filled || destroyed) return@postDelayed
+            web.evaluateJavascript("!!document.body && !!(document.body.innerText.trim() || document.querySelector('img,video,audio[controls],iframe,embed,object,canvas,svg,form,input:not([type=hidden]),textarea,select,button'))") {
+                if (it == "true") { filled = true; arrive() }
+            }
+            watch(times + 1)
+        }, if (times < 20) 500 else 3000)
+    }
+
+    /** A page is on its way. It may still lead to an advert, but a slow one must not look like a lost tap. */
+    private fun arriveSoon(url: String) {
+        if (!waiting) return
+        if (due == null) main.postDelayed(show, 1500)
+        due = url
+    }
+    private val show = Runnable { arrive() }
+    /** The address a new window waits for. None when the answer was no page (HTTP 204). */
+    private var due: String? = null
+
+    /** Shows a new tab that a page opened. */
+    private fun arrive() {
+        if (!waiting) return
+        waiting = false
+        if (host.isOpen(this)) host.arrived(this)
+    }
+
+    /** Whether the page here, or the one that opened this tab, sends the user to an advert. */
+    private fun leadsToAdvert(url: Uri, from: String?) =
+        !wanted && from != null && host.ads?.blocksPage(url, from, privateTab) == true
+    /** No page has come yet, so the tab is only the advert's. */
+    val isBlank get() = !filled
+    /** A page has started here, or the one that opened this tab has written into it. */
+    private var filled = false
 
     private fun resetPage(problem: String? = null, unreachable: Boolean = false) {
         generation++
@@ -509,15 +617,20 @@ internal class BrowserTab(context: Context, val privateTab: Boolean, profile: St
     }
 
     fun pause() {
-        if (!home) web.evaluateJavascript("""
-            [document, ...Array.from(document.querySelectorAll('iframe')).slice(0,8)
-              .map(f=>f.contentDocument).filter(Boolean)].forEach(d=>
-                d.querySelectorAll('video,audio').forEach(v=>v.pause()))
-        """, null)
+        if (!home) eachPlayer("v.strawPlayed = !v.paused; v.pause()")
         web.onPause()
     }
+    private fun eachPlayer(code: String) = web.evaluateJavascript("""
+        [document, ...Array.from(document.querySelectorAll('iframe')).slice(0,8)
+          .map(f=>f.contentDocument).filter(Boolean)].forEach(d=>
+            d.querySelectorAll('video,audio').forEach(v=>{ $code }))
+    """, null)
+    /** An advert came between: what [pause] stopped goes on. */
+    fun goOn() = eachPlayer("if (v.strawPlayed) v.play()")
 
+    private var destroyed = false
     fun destroy() {
+        destroyed = true
         generation++
         endUpload()
         (web.parent as? ViewGroup)?.removeView(web)
@@ -540,6 +653,7 @@ internal class BrowserTab(context: Context, val privateTab: Boolean, profile: St
 
     fun setDesktop(value: Boolean) {
         ownDesktop = value
+        chosen = value
         dress(value)
         openAgain()
     }
@@ -552,23 +666,34 @@ internal class BrowserTab(context: Context, val privateTab: Boolean, profile: St
 
     /**
      * Applies the setting, unless the user chose something else for this tab. A page already here
-     * stays, with whatever was typed into it; the next one has the new look.
+     * stays as it is, with whatever was typed into it; the next one has the new look. While a page
+     * loads, a change would make Android start it again, so the setting waits until it is there.
      */
     fun followDesktopSetting() {
-        val wanted = ownDesktop ?: host.desktopSites
-        if (wanted == desktop) return
-        dress(wanted)
-        fit = web.url != null
+        fun wanted() = ownDesktop ?: host.desktopSites
+        if (wanted() == desktop) return
+        if (web.url == null) return dress(wanted())
+        if (web.progress < 100) return followLater()
+        val id = generation
+        // The progress can say 100 while something is still on its way; the page itself knows.
+        web.evaluateJavascript("document.readyState") {
+            if (!host.isOpen(this) || wanted() == desktop) return@evaluateJavascript
+            if (it == "\"complete\"" && id == generation && web.progress == 100) dress(wanted()) else followLater()
+        }
     }
+    /** Android does not always say when the last part of a page has come. */
+    private fun followLater() {
+        main.removeCallbacks(follow)
+        main.postDelayed(follow, 500)
+    }
+    private val follow = Runnable { if (host.isCurrent(this) && host.visible) followDesktopSetting() }
 
     /**
      * Not with loadUrl: Android ignores that for an address with a # part, and it would replace the
      * result of a sent form. The page of a form stays as it is; the next page has the new look.
      */
-    private fun openAgain() {
-        if (web.url == null) return
-        fit = true
-        web.reload()
+    fun openAgain() {
+        if (web.url != null) web.reload()
     }
 
     /**
@@ -588,12 +713,15 @@ internal class BrowserTab(context: Context, val privateTab: Boolean, profile: St
         wideView?.remove()
         wideView = if (value && WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT))
             WebViewCompat.addDocumentStartJavaScript(web, WIDE_VIEW, setOf("*")) else null
-        web.settings.apply {
-            userAgentString = if (value) mobileUA.replace(Regex("Linux; Android[^)]*"), "X11; Linux x86_64")
-                .replace(" Mobile", "") else mobileUA
-            useWideViewPort = value
-            loadWithOverviewMode = value
-        }
+        web.settings.userAgentString = if (value) mobileUA.replace(Regex("Linux; Android[^)]*"), "X11; Linux x86_64")
+            .replace(" Mobile", "") else mobileUA
+        if (pageUrl == null) widen()
+    }
+
+    /** Changes the page on screen at once, so it waits for the next one ([onPageStarted][Client.onPageStarted]). */
+    private fun widen() = web.settings.run {
+        if (useWideViewPort != desktop) useWideViewPort = desktop
+        if (loadWithOverviewMode != desktop) loadWithOverviewMode = desktop
     }
 
     /** Sets the speed of the page's video. [done] says whether the player accepted it. */
@@ -670,7 +798,7 @@ internal class BrowserTab(context: Context, val privateTab: Boolean, profile: St
             val scope = data.optString(0)
             val found = (3 until minOf(35, data.length())).mapNotNull {
                 BrowserSource.detect(data.optString(it))
-            }.distinctBy { it.url }
+            }.distinctBy { it.url }.filterNot(::isAdvert)
             if ( !host.isShown(this) || scope == "miss") return@evaluateJavascript
             if (scope == "protected") return@evaluateJavascript host.message("Protected video is unsupported.")
             val duration = data.optLong(1).takeIf { it > 0 }
@@ -689,11 +817,14 @@ internal class BrowserTab(context: Context, val privateTab: Boolean, profile: St
             if (exact.isNotEmpty()) return@evaluateJavascript offer(page, exact, duration, id)
             web.evaluateJavascript(PageSearch.SCRIPT) { more ->
                 if (!host.isShown(this) || id != generation || video != part || error != null) return@evaluateJavascript
-                val all = BrowserSource.choices(found + sources.values + PageSearch.read(more)).filter { it.url != page }
+                val all = BrowserSource.choices(found + sources.values + PageSearch.read(more).filterNot(::isAdvert)).filter { it.url != page }
                 offer(page, all, null, id, pageFirst = true)
             }
         }
     }
+
+    /** The page only names it, and its request was or would be refused. */
+    private fun isAdvert(source: BrowserSource) = source.url !in sources && host.ads?.blocks(source.url, site, null, privateTab) == true
 
     private fun offer(page: String?, files: List<BrowserSource>, seconds: Long?, id: Int, pageFirst: Boolean = false) {
         if (!host.isShown(this) || generation != id) return

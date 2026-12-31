@@ -29,6 +29,7 @@ void main() {
       theme: ThemeChoice.dark,
       showPrivateTabs: true,
       desktopSites: true,
+      blockAds: false,
       engineAutoCheck: false,
       appUpdateAutoCheck: false,
       acceptedNoticeVersion: 3,

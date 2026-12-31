@@ -32,6 +32,8 @@ abstract class AppSettings with _$AppSettings {
     @Default(false)
     bool showPrivateTabs, // in screenshots, recording and mirroring
     @Default(false) bool desktopSites, // ask websites for their desktop version
+    @Default(true)
+    bool blockAds, // adverts, trackers and pop-up ads in the browser
     @Default(true) bool engineAutoCheck,
     @Default(true) bool appUpdateAutoCheck,
     @Default(0) int acceptedNoticeVersion,

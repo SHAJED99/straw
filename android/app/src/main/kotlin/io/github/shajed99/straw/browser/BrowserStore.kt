@@ -80,6 +80,11 @@ internal class BrowserStore(private val prefs: SharedPreferences, private val no
         prefs.edit().putString(FAVOURITES, JSONArray(items.distinct().take(maxOf(MAX_FAVOURITES, favourites.size))).toString()).apply()
     }
 
+    /** Sites on which the user turned "Block ads on this site" off. Also read while pages load. */
+    val adsAllowed: Set<String> get() = prefs.getStringSet(ADS_ALLOWED, null).orEmpty()
+    fun allowAds(site: String, allow: Boolean) = prefs.edit().putStringSet(ADS_ALLOWED, if (allow) adsAllowed + site else adsAllowed - site).apply()
+    fun blockAllAds() = prefs.edit().remove(ADS_ALLOWED).apply()
+
     fun saveSession(urls: List<String>) = prefs.edit().putString(SESSION, JSONArray(urls).toString()).apply()
 
     /** The best name for a page: its title, else the site and the end of its path. */
@@ -93,6 +98,7 @@ internal class BrowserStore(private val prefs: SharedPreferences, private val no
         private const val BOOKMARKS = "bookmarks"
         private const val TITLES = "titles"
         private const val SESSION = "session"
+        private const val ADS_ALLOWED = "ads_allowed"
         private const val FAVOURITES = "shortcuts"
         val DEFAULTS = listOf("https://www.google.com/", "https://www.youtube.com/",
             "https://www.wikipedia.org/", "https://github.com/")

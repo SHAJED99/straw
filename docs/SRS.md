@@ -128,7 +128,7 @@ Straw has no server of its own. Downloader traffic goes to the requested media s
 | --- | --- | --- | --- |
 | SRS-UI-01 | The system shall follow Material 3 and support light, dark and system themes. This includes the native browser and its sheets. | D | FR-14 |
 | SRS-UI-02 | Downloads shall show In progress and Completed in one list and provide Add link. The browser menu shall provide Settings. The share sheet and player open above it. Browser navigation follows SRS-BRW-02. | D | PRD Screens |
-| SRS-UI-03 | All interactive elements shall have a touch target of at least 48 × 48 dp and a TalkBack label. | I, T | BRD NFR Accessibility |
+| SRS-UI-03 | All interactive elements shall have a touch target of at least 48 × 48 dp and a TalkBack label. In the two lines of the browser's bottom bar, targets are at least 48 dp wide and 40 dp high, because the owner chose a lower bar. | I, T | BRD NFR Accessibility |
 | SRS-UI-04 | All screens shall stay usable, with no clipped or overlapping text, at system font scale 200%. | D | BRD NFR Accessibility |
 | SRS-UI-05 | All user-visible strings shall come from one English localisation file (ARB), not be written in code, so wording is kept in one place. | I | — |
 | SRS-UI-06 | The system shall support portrait on all screens and landscape in the player. | D | FR-11 |
@@ -386,6 +386,8 @@ These requirements apply to the browser-first development preview. Stable distri
 | SRS-BRW-05 | Private browsing shall isolate storage and history from normal tabs, avoid persisted previews and clear session data on exit. The address, title and details of a looked-up video shall not be written to the phone unless its download is confirmed. A lookup from a private tab shall also use no engine cache and record no diagnostics. Block screen capture of private tabs unless the user allows it in Settings. Disclose persistent downloads before confirmation. | B06 |
 | SRS-BRW-06 | Browser downloads shall use the shared queue, retry and Downloads list. Do not forward site credentials, bypass restrictions or log private browsing data. | B07, B08 |
 | SRS-BRW-07 | GitHub shall identify the release as a prerelease. Stable discovery shall continue to point to v0.1.4 while it remains latest stable. | B09 |
+| SRS-BRW-08 | While "Block ads and trackers" is on, the browser shall not request parts of a page from the hosts in its packed list, nor offer media from them. It shall never refuse the page the user opened, what a site loads from its own listed host, or a request whose page is unknown. The user can allow ads on one site; a private tab's choice shall not be stored. The list shall come with the app, so the blocker makes no requests of its own. | T |
+| SRS-BRW-09 | A window opened without a tap shall be refused. While the blocker is on, a window or a change of page that leads to a listed advert host shall not open unless the user chooses Open anyway, and a refused window shall not interrupt the page behind it. | T |
 
 Check identifiers refer to [Browser QA](BROWSER-QA.md).
 
@@ -463,7 +465,7 @@ All data is stored on the device. Nothing is synced. Each kind of data has one o
 | FR-17 Private folder | Deferred (4.15) |
 | FR-18 Languages | Removed; Straw is English only |
 | FR-19 App update | SRS-UPD-01–12, SRS-REL-01–05 |
-| FR-20 Browser and Downloads | SRS-BRW-01 through SRS-BRW-07, SRS-REL-05 |
+| FR-20 Browser and Downloads | SRS-BRW-01 through SRS-BRW-09, SRS-REL-05 |
 | BRD legal and compliance | SRS-ONB-01, 02, C-03–C-06, SRS-NFR-16 |
 | BRD privacy and security | SRS-COM-01–04, SRS-PERM-01, SRS-NFR-08–10 |
 

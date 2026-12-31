@@ -108,6 +108,7 @@ abstract class BrowserBehaviour {
     @After fun stop() {
         main { browser.dispose(); activity.finish() }
         BrowserFixture.answer = null
+        AdBlocker.use(false, runner.targetContext)
         runner.targetContext.getSharedPreferences("test-browser", 0).edit().clear().commit()
         device.setOrientationNatural()
         device.unfreezeRotation()
@@ -165,7 +166,8 @@ abstract class BrowserBehaviour {
     internal fun tapPage(selector: String) = spot(selector).let { device.click(it.x, it.y) }
     internal fun hold(p: Point) = device.swipe(p.x, p.y, p.x, p.y, 200)
 
-    internal fun said(words: String): BySelector = By.desc(Pattern.compile(words, Pattern.DOTALL))
+    /** Only in Straw: the phone's own buttons are also called Back and Home. */
+    internal fun said(words: String): BySelector = By.desc(Pattern.compile(words, Pattern.DOTALL)).pkg(runner.targetContext.packageName)
     internal fun written(words: String): BySelector = By.text(Pattern.compile(words, Pattern.DOTALL))
     internal fun find(by: BySelector): UiObject2 =
         device.wait(Until.findObject(by), 8000) ?: throw AssertionError("Not on the screen: $by")
@@ -647,6 +649,16 @@ class NewBrowserTest : BrowserBehaviour() {
         assertTrue("Mobile" in js("navigator.userAgent"))
     }
 
+    @Test fun aSecondTapOnDesktopSiteUndoesTheFirst() {
+        open("/one")
+        val narrow = width()
+        main { browser.current!!.run { setDesktop(!showsDesktop); setDesktop(!showsDesktop) } }
+        SystemClock.sleep(1500)
+        waitFor("as before") { loaded() && width() == narrow }
+        assertFalse(main { browser.current!!.showsDesktop })
+        assertTrue("Mobile" in js("navigator.userAgent"))
+    }
+
     /** With the page behind another screen the zoom has to wait. */
     @Test fun desktopSiteFitsAlsoWhenThePageWasLeftMeanwhile() {
         open("/one")
@@ -739,6 +751,7 @@ class NewBrowserTest : BrowserBehaviour() {
         SystemClock.sleep(1500)
         assertEquals("1", js("window.typed"))
         assertEquals("$site/one", url())
+        assertTrue("and keeps its look: ${width()}", width() >= 1000)
         main { web()!!.loadUrl("$site/two") }
         waitFor("the next page follows") { url() == "$site/two" && loaded() && width() < 700 }
         change(true)
@@ -751,6 +764,112 @@ class NewBrowserTest : BrowserBehaviour() {
         waitFor("the tab's own choice stays") { url() == "$site/one" && loaded() && width() < 700 }
         main { (browser as BrowserWindow).openNew("$site/two", false) }
         waitFor("another tab follows") { url() == "$site/two" && loaded() && width() >= 1000 }
+    }
+
+    @Test fun theSettingWaitsForAPageThatStillLoads() {
+        open("/one")
+        val pagesOnly = BrowserFixture.answer
+        page("/slow", "<img src='$site/late.png'><p>Slow</p>")
+        val late = CountDownLatch(1)
+        BrowserFixture.answer = { url ->
+            if (url.endsWith("/late.png")) late.await(20, TimeUnit.SECONDS)
+            pagesOnly!!(url)
+        }
+        main { web()!!.loadUrl("$site/slow") }
+        waitFor("the page is there but not finished") { js("document.querySelector('p')?.innerText") == "\"Slow\"" }
+        fun complete() = js("document.readyState") == "\"complete\""
+        js("window.typed=1")
+        main { (browser as BrowserWindow).leave("settings") }
+        desktopSites = true
+        main { browser.open(null) { results += it } }
+        SystemClock.sleep(500)
+        assertFalse("still loading", complete())
+        assertEquals("1", js("window.typed"))
+        late.countDown()
+        waitFor("finished") { loaded() && complete() }
+        SystemClock.sleep(1500)
+        assertEquals("the same page", "1", js("window.typed"))
+        assertEquals(1, requests.count { it == "$site/slow" })
+        assertFalse("the menu tells how this page was opened", main { browser.current!!.showsDesktop })
+        main { web()!!.loadUrl("$site/two") }
+        waitFor("the next page follows") { url() == "$site/two" && loaded() && width() >= 1000 }
+        assertTrue(main { browser.current!!.showsDesktop })
+    }
+
+    @Test fun theSettingReachesAFavouriteOpenedFromTheStartPage() {
+        open("/one")
+        // The start page over the page: the tab keeps it, and the favourite takes its place.
+        main { (browser as BrowserWindow).run { home(); leave("settings") } }
+        desktopSites = true
+        main { browser.open(null) { results += it } }
+        assertTrue(shown(written("Favourites")))
+        SystemClock.sleep(300)
+        go("/two")
+        waitFor("the new look") { loaded() && width() >= 1000 }
+    }
+
+    @Test fun theSettingComesWhenALateFrameHasLoaded() {
+        open("/one")
+        val pagesOnly = BrowserFixture.answer
+        val late = CountDownLatch(1)
+        val asked = CountDownLatch(1)
+        BrowserFixture.answer = { url ->
+            if (url.endsWith("/two")) { asked.countDown(); late.await(20, TimeUnit.SECONDS) }
+            pagesOnly!!(url)
+        }
+        js("window.typed=1;const f=document.createElement('iframe');f.src='$site/two';document.body.append(f)")
+        assertTrue(asked.await(8, TimeUnit.SECONDS))
+        main { (browser as BrowserWindow).leave("settings") }
+        desktopSites = true
+        main { browser.open(null) { results += it } }
+        SystemClock.sleep(800)
+        late.countDown()
+        waitFor("the setting") { main { browser.current!!.desktop } }
+        SystemClock.sleep(800)
+        assertEquals("the same page", "1", js("window.typed"))
+        assertEquals(1, requests.count { it == "$site/one" })
+    }
+
+    @Test fun theMenuKnowsTheLookOfAPageThatIsStillComing() {
+        desktopSites = true
+        val pagesOnly = BrowserFixture.answer
+        val asked = CountDownLatch(1)
+        val answer = CountDownLatch(1)
+        BrowserFixture.answer = { url ->
+            if (url.endsWith("/one")) { asked.countDown(); answer.await(20, TimeUnit.SECONDS) }
+            pagesOnly!!(url)
+        }
+        main { browser.open("$site/one") { results += it } }
+        assertTrue(asked.await(8, TimeUnit.SECONDS))
+        assertTrue("before the page is there", main { browser.current!!.showsDesktop })
+        answer.countDown()
+        waitFor("the page") { loaded() && width() >= 1000 }
+        assertTrue(main { browser.current!!.showsDesktop })
+    }
+
+    /** Two lines of 88 dp together that a scroll leaves alone. */
+    @Test fun theAddressAndTheButtonsStayWhileScrolling() {
+        org.junit.Assume.assumeTrue("one row on a wide screen", activity.resources.configuration.screenWidthDp < 600)
+        page("/one", "<div style='height:400vh'>Long</div>")
+        open("/one")
+        val dp = activity.resources.displayMetrics.density
+        fun address() = find(said("one\\.example\\.org\\. Search.*|.*\\. Search or enter address")).visibleBounds
+        val before = address()
+        val menu = find(said("Menu.*")).visibleBounds
+        val page = main { web()!!.height }
+        assertTrue("the address is above the buttons", before.bottom <= menu.top)
+        // The button is named on its icon, which is in the middle of a line of 44 dp.
+        val edge = main { IntArray(2).also { web()!!.getLocationOnScreen(it) }[1] + page }
+        assertEquals("the bar is 88 dp high", 88f, (menu.centerY() - edge) / dp + 22, 1.5f)
+        val x = device.displayWidth / 2
+        repeat(3) { device.swipe(x, device.displayHeight * 6 / 10, x, device.displayHeight * 2 / 10, 12) }
+        waitFor("scrolled") { main { web()!!.scrollY } > page / 2 }
+        SystemClock.sleep(600)
+        assertEquals("the address did not move", before, address())
+        assertEquals("nor the buttons", menu, find(said("Menu.*")).visibleBounds)
+        assertEquals("the page keeps its height", page, main { web()!!.height })
+        device.click(before.centerX(), before.centerY())
+        assertTrue("and it can be tapped there", shown(By.clazz("android.widget.EditText")))
     }
 
     @Test fun theMenuHasNoAddLink() {
@@ -1326,6 +1445,435 @@ class NewBrowserTest : BrowserBehaviour() {
         tapPage("#b")
         assertTrue(shown(written("site\\.example\\.org asked for your location.*")))
         waitFor("refused") { main { web()!!.title } == "no" }
+    }
+
+    // Adverts and trackers. The hosts are in the packed list; nothing is really asked from them.
+
+    private val advert = "https://ads.exoclick.com"
+    private fun ads(on: Boolean) = AdBlocker.use(on, runner.targetContext)
+    private fun asked(part: String) = requests.any { part in it }
+
+    @Test fun advertsAreNotLoadedAndTheirClipsAreNoVideos() {
+        ads(true)
+        page("/one", """<script>window.failed=0</script><img onerror='failed++' src='$advert/a.png'>
+            <script onerror='failed++' src='https://www.google-analytics.com/analytics.js'></script>
+            <script>fetch('$advert/clip.mp4').catch(()=>failed++)</script>
+            <iframe src='$advert/frame'></iframe><img src='https://pictures.example.org/own.png'>""" + video.format("film"))
+        open("/one")
+        waitFor("the parts") { js("failed") == "3" && asked("own.png") }
+        waitFor("the film") { sources().isNotEmpty() }
+        assertEquals(listOf("https://media.example.org/film.mp4"), sources())
+        assertFalse("$requests", asked("exoclick") || asked("google-analytics"))
+    }
+
+    @Test fun aScanOffersNoAdvert() {
+        ads(true)
+        // A dot at the end names the same host.
+        page("/one", "<video src='$advert/clip.mp4'></video><video src='https://ads.exoclick.com./dot.mp4'></video>" + video.format("film") +
+            "<meta property='og:video' content='$advert/meta.mp4'>")
+        open("/one")
+        waitFor("the film") { sources().isNotEmpty() }
+        scan()
+        waitFor("lookup") { lookups.isNotEmpty() }
+        assertTrue(shown(written(".*film.*|.*1080p.*")))
+        assertFalse("$lookups", "exoclick" in "$lookups")
+        assertFalse(device.hasObject(written(".*(clip|dot|meta).*")))
+        assertFalse("$requests", asked("exoclick"))
+    }
+
+    @Test fun theSwitchOffLoadsEverything() {
+        page("/one", "<img src='$advert/a.png'>")
+        open("/one")
+        waitFor("the advert") { asked("exoclick") }
+        find(said("Menu.*")).click()
+        assertTrue(shown(written("Scan for videos")))
+        assertFalse(device.hasObject(written("Block ads on this site")))
+    }
+
+    @Test fun theMenuAllowsAdsOnOneSiteAndRemembersIt() {
+        ads(true)
+        page("/one", "<img src='$advert/a.png'>")
+        pages["https://other.example.net/"] = "<img src='$advert/b.png'>"
+        open("/one")
+        SystemClock.sleep(500)
+        assertFalse(asked("exoclick"))
+        find(said("Menu.*")).click()
+        find(written("Block ads on this site")).click()
+        assertTrue(shown(written("Ads are allowed on site\\.example\\.org")))
+        waitFor("the page came again with its advert") { asked("/a.png") }
+        main { web()!!.loadUrl("https://other.example.net/") }
+        waitFor("the other site") { url() == "https://other.example.net/" && loaded() }
+        SystemClock.sleep(500)
+        assertFalse(asked("/b.png"))
+        main { browser.dispose() }
+        create()
+        requests.clear()
+        open("/one")
+        waitFor("still allowed") { asked("/a.png") }
+        find(said("Menu.*")).click()
+        find(written("Block ads on this site")).click()
+        assertTrue(shown(written("Ads are blocked on .*")))
+        waitFor("came again") { loaded() }
+        requests.clear()
+        js("document.body.append(Object.assign(new Image(), {src: '$advert/c.png', onerror: () => window.gone = 1}))")
+        waitFor("refused") { js("window.gone") == "1" }
+        assertFalse(asked("exoclick"))
+    }
+
+    @Test fun anAdvertHostOpensWhenTheUserGoesThere() {
+        ads(true)
+        pages["https://exoclick.com/"] = "<p>Company</p><img src='https://static.exoclick.com/logo.png'>"
+        open("/one")
+        main { (browser as BrowserWindow).go("exoclick.com") }
+        waitFor("the page itself, with its own picture") { url()?.startsWith("https://exoclick.com") == true && asked("logo.png") }
+    }
+
+    private val popup = "https://www.popads.net/x"
+    @Test fun aPopUpAdNeverTakesTheScreen() {
+        ads(true)
+        pages[popup] = "<p>Advert</p>"
+        page("/one", "<div id=a onclick=\"window.open('$popup')\" style='padding:40px'>Play</div>")
+        open("/one")
+        js("window.hidden=0;document.addEventListener('visibilitychange',()=>hidden++)")
+        tapPage("#a")
+        assertTrue(shown(written("Pop-up blocked")))
+        assertEquals("$site/one", url())
+        assertEquals("the page was never left", "0", js("hidden"))
+        tabs(1)
+        assertFalse(asked("popads"))
+        find(written("Open anyway")).click()
+        waitFor("the user wants it") { url() == popup && loaded() }
+        tabs(2)
+        find(said("Back")).click()
+        waitFor("back to the page") { url() == "$site/one" }
+    }
+
+    @Test fun aPopUpThatGetsItsAddressLaterIsBlockedToo() {
+        ads(true)
+        page("/one", "<div id=a onclick=\"w=window.open('about:blank');setTimeout(()=>w.location='$popup',2500)\" style='padding:40px'>Play</div>")
+        open("/one")
+        js("window.hidden=0;document.addEventListener('visibilitychange',()=>hidden++)")
+        tapPage("#a")
+        assertTrue(shown(written("Pop-up blocked")))
+        waitFor("the page is back") { url() == "$site/one" }
+        tabs(1)
+        assertFalse(asked("popads"))
+        assertEquals("the page was never left", "0", js("hidden"))
+    }
+
+    @Test fun aFormThatOpensAnAdvertIsBlockedAndAnotherOpens() {
+        ads(true)
+        pages[popup] = "<p>Advert</p>"
+        fun form(to: String) = "<form method=post target=_blank action='$to'><button style='display:block;width:90vw;height:120px'>Go</button></form>"
+        page("/one", form(popup))
+        page("/form", form("$site/two"))
+        open("/one")
+        tapPage("button")
+        assertTrue(shown(written("Pop-up blocked")))
+        assertEquals("$site/one", url())
+        assertFalse(asked("popads"))
+        main { web()!!.loadUrl("$site/form") }
+        waitFor("the other form") { url() == "$site/form" && loaded() }
+        tapPage("button")
+        waitFor("its answer in a new tab") { url() == "$site/two" }
+        tabs(2)
+    }
+
+    @Test fun goingToAPlaceInThePageDoesNotOpenTheWayForAdverts() {
+        ads(true)
+        open("/one")
+        main { (browser as BrowserWindow).go("$site/one#part") }
+        waitFor("the place") { url() == "$site/one#part" }
+        SystemClock.sleep(300)
+        js("location='http://www.popads.net/x'")
+        assertTrue(shown(written("Ad page blocked")))
+        pages[popup] = "<p>Advert</p>"
+        find(written("Open anyway")).click()
+        waitFor("opened over https") { url() == popup && loaded() }
+    }
+
+    @Test fun aSiteWithAdsAllowedMayOpenThemAndTheNextIsBlockedAgain() {
+        ads(true)
+        val spared = "https://spared.example.net/"
+        main { (browser as BrowserWindow).store.allowAds("spared.example.net", true) }
+        pages[popup] = "<p>Advert</p>"
+        pages[spared] = "<script>location='$popup'</script>"
+        open("/one")
+        js("location='$spared'")
+        waitFor("a site with ads allowed goes where it wants") { asked("popads") }
+        main { web()!!.loadUrl("$site/one") }
+        waitFor("back") { url() == "$site/one" && loaded() }
+        js("document.body.append(Object.assign(new Image(), {src: '$advert/c.png', onerror: () => window.gone = 1}))")
+        waitFor("refused") { js("window.gone") == "1" }
+        assertFalse(asked("exoclick"))
+    }
+
+    /** Without a tab, because the emulator's WebView is too old for private ones. */
+    @Test fun aPrivateChoiceIsNotKeptAndChangesNoNormalTab() {
+        ads(true)
+        val store = main { (browser as BrowserWindow).store }
+        val blocker = AdBlocker(runner.targetContext, store)
+        blocker.choose("$site/one", true, false)
+        assertEquals(false, blocker.blocksOn("https://www.site.example.org/x", true))
+        assertEquals(true, blocker.blocksOn("$site/one", false))
+        assertTrue(store.adsAllowed.isEmpty())
+        blocker.choose("$site/one", false, false)
+        blocker.choose("$site/one", true, true)
+        assertEquals(true, blocker.blocksOn("$site/one", true))
+        assertEquals(false, blocker.blocksOn("$site/one", false))
+        blocker.forgetPrivate()
+        assertEquals("a private tab follows the normal choice", false, blocker.blocksOn("$site/one", true))
+        ads(false)
+        assertNull(blocker.blocksOn("$site/one", false))
+    }
+
+    @Test fun aServiceWorkerIsAskedToo() {
+        ads(true)
+        BrowserFixture.answer.let { before ->
+            BrowserFixture.answer = { url ->
+                if (url.endsWith("/sw.js")) { requests += url; WebResourceResponse("text/javascript", "utf-8",
+                    "onmessage=e=>Promise.allSettled([fetch('$advert/w.js',{mode:'no-cors'}),fetch('https://pictures.example.org/w.png',{mode:'no-cors'})]).then(()=>e.source.postMessage('done'))".byteInputStream()) }
+                else before!!(url)
+            }
+        }
+        open("/one")
+        js("navigator.serviceWorker.onmessage=e=>window.worked=e.data;navigator.serviceWorker.register('/sw.js').then(()=>navigator.serviceWorker.ready).then(r=>r.active.postMessage('go'))")
+        waitFor("the worker") { js("window.worked") == "\"done\"" }
+        assertTrue("$requests", asked("w.png"))
+        assertFalse("$requests", asked("exoclick"))
+        js("navigator.serviceWorker.getRegistrations().then(a=>a.forEach(r=>r.unregister()))")
+        SystemClock.sleep(300)
+    }
+
+    @Test fun anEmptyWindowIsNoTabUntilItsPageComes() {
+        page("/one", "<div id=a onclick=\"w=window.open('about:blank')\" style='padding:40px'>Pay</div>")
+        open("/one")
+        tapPage("#a")
+        waitFor("the window") { main { (browser as BrowserWindow).session.behind.size } == 1 }
+        SystemClock.sleep(1200)
+        assertEquals("$site/one", url())
+        tabs(1)
+        js("w.location='$site/two'")
+        waitFor("its page") { url() == "$site/two" }
+        tabs(2)
+        find(said("Back")).click()
+        waitFor("the first page") { url() == "$site/one" }
+        // Without its opener nothing can ever come into it.
+        tapPage("#a")
+        waitFor("another") { main { (browser as BrowserWindow).session.behind.size } == 1 }
+        main { (browser as BrowserWindow).run { closeTab(current!!); session.finishClosing() } }
+        assertEquals(0, main { (browser as BrowserWindow).session.behind.size })
+    }
+
+    @Test fun aRedirectToAnAdvertDoesNotShowTheWindow() = redirect(300) {
+        assertEquals("the page was never left", "0", js("hidden"))
+    }
+    /** The window is shown by then, so a slow page does not look like a lost tap. */
+    @Test fun aLateRedirectToAnAdvertLetsTheVideoGoOn() = redirect(2200) {
+        waitFor("the video plays on") { js("document.querySelector('video').paused") == "false" }
+    }
+    private fun redirect(after: Long, then: () -> Unit) {
+        ads(true)
+        val slow = CountDownLatch(1)
+        BrowserFixture.answer.let { before ->
+            BrowserFixture.answer = { url -> if (url == "$site/go") slow.await(4, TimeUnit.SECONDS); before!!(url) }
+        }
+        page("/one", "<div id=a onclick=\"window.open('$site/go')\" style='padding:40px'>Play</div><canvas></canvas><video muted></video>" +
+            "<script>c=document.querySelector('canvas');setInterval(()=>c.getContext('2d').fillRect(0,0,Math.random()*99,9),50);v=document.querySelector('video');v.srcObject=c.captureStream();v.play()</script>")
+        open("/one")
+        waitFor("a playing video") { js("v.paused") == "false" }
+        js("window.hidden=0;document.addEventListener('visibilitychange',()=>hidden++)")
+        tapPage("#a")
+        waitFor("the window") { main { (browser as BrowserWindow).session.behind.size } == 1 }
+        val web = main { (browser as BrowserWindow).session.behind.single().web }
+        SystemClock.sleep(after)
+        assertEquals(if (after > 1500) 2 else 1, main { (browser as BrowserWindow).tabs.size })
+        // Pages made up by a test cannot redirect, so WebView's question is asked here.
+        val refused = main {
+            web.webViewClient.shouldOverrideUrlLoading(web, object : WebResourceRequest {
+                override fun getUrl() = android.net.Uri.parse(popup)
+                override fun isForMainFrame() = true
+                override fun isRedirect() = true
+                override fun hasGesture() = false
+                override fun getMethod() = "GET"
+                override fun getRequestHeaders() = emptyMap<String, String>()
+            })
+        }
+        assertTrue(refused)
+        assertTrue(shown(written("Pop-up blocked")))
+        slow.countDown()
+        waitFor("the page") { url() == "$site/one" }
+        then()
+        SystemClock.sleep(1800)
+        tabs(1)
+    }
+
+    @Test fun aSlowPageInANewWindowIsShownWhileItLoads() {
+        val slow = CountDownLatch(1)
+        BrowserFixture.answer.let { before ->
+            BrowserFixture.answer = { url -> if (url == "$site/two") slow.await(6, TimeUnit.SECONDS); before!!(url) }
+        }
+        page("/one", "<a id=a target=_blank href='$site/two' style='display:block;padding:40px'>Open</a>")
+        open("/one")
+        tapPage("#a")
+        waitFor("the tab", 4000) { main { (browser as BrowserWindow).tabs.size } == 2 }
+        slow.countDown()
+        waitFor("its page") { url() == "$site/two" }
+    }
+
+    @Test fun aWindowThePageFillsItselfIsShown() {
+        ads(true)
+        page("/one", "<div id=a onclick=\"w=window.open('');w.document.write('<p id=b>Ticket')\" style='padding:40px'>Print</div>")
+        open("/one")
+        tapPage("#a")
+        waitFor("the new window") { js("document.querySelector('#b')?.textContent") == "\"Ticket\"" }
+        tabs(2)
+        js("location='$popup'")
+        assertTrue(shown(written("Ad page blocked")))
+        assertEquals("the ticket stays", "\"Ticket\"", js("document.querySelector('#b')?.textContent"))
+    }
+
+    @Test fun aWindowWithOnlyAVideoIsShown() {
+        page("/one", "<div id=a onclick=\"w=window.open('');w.document.write('<video id=b controls></video>')\" style='padding:40px'>Play</div>")
+        open("/one")
+        tapPage("#a")
+        waitFor("the player") { js("!!document.querySelector('#b')") == "true" }
+        tabs(2)
+    }
+
+    @Test fun anAnswerWithoutAPageOpensNoEmptyTab() {
+        BrowserFixture.answer.let { before ->
+            BrowserFixture.answer = { url ->
+                if (url.startsWith("$site/none")) { if ("slow" in url) SystemClock.sleep(1000); requests += url; WebResourceResponse("text/plain", "utf-8", 204, "No Content", emptyMap(), "".byteInputStream()) } else before!!(url)
+            }
+        }
+        page("/one", "<div id=a onclick=\"w=window.open('$site/none')\" style='padding:40px'>Count</div>")
+        open("/one")
+        js("window.hidden=0;document.addEventListener('visibilitychange',()=>hidden++)")
+        tapPage("#a")
+        waitFor("the answer") { asked("/none") }
+        SystemClock.sleep(800)
+        js("w.location='$site/none?slow'")
+        SystemClock.sleep(2500)
+        assertEquals("$site/one", url())
+        assertEquals("the page was never left", "0", js("hidden"))
+        tabs(1)
+        js("w.location='$site/two'")
+        waitFor("a page after all") { url() == "$site/two" }
+    }
+
+    @Test fun aWindowThatComesLateLeavesTheUserAtHome() {
+        page("/one", "<div id=a onclick=\"w=window.open('about:blank')\" style='padding:40px'>Open</div>")
+        open("/one")
+        tapPage("#a")
+        waitFor("the window") { main { (browser as BrowserWindow).session.behind.size } == 1 }
+        val page = main { (browser as BrowserWindow).current!! }
+        find(said("Home")).click()
+        waitFor("Home") { main { page.home } }
+        main { page.web.onResume(); page.web.evaluateJavascript("w.location='$site/two'", null) }
+        waitFor("the page is in the list") { main { (browser as BrowserWindow).tabs.size } == 2 }
+        SystemClock.sleep(300)
+        assertTrue("still at Home", main { (browser as BrowserWindow).current === page && page.home })
+    }
+
+    /** Opens a window whose page takes [seconds], and waits until it is shown empty. */
+    private fun slowWindow(seconds: Long): BrowserTab {
+        ads(true)
+        BrowserFixture.answer.let { before ->
+            BrowserFixture.answer = { url -> if (url == "$site/go") SystemClock.sleep(seconds * 1000); before!!(url) }
+        }
+        page("/one", "<div id=a onclick=\"w=window.open('$site/go')\" style='padding:40px'>Play</div>")
+        open("/one")
+        tapPage("#a")
+        waitFor("the window", 4000) { main { (browser as BrowserWindow).tabs.size } == 2 }
+        return main { (browser as BrowserWindow).current!! }
+    }
+
+    @Test fun aWindowClosedForItsAdvertLeavesTheUserAtHome() {
+        val window = slowWindow(6)
+        find(said("Home")).click()
+        waitFor("Home") { main { window.home } }
+        main { (browser as BrowserWindow).refused(window, popup) }
+        tabs(1)
+        assertTrue("still at Home", main { (browser as BrowserWindow).current!!.home })
+        assertFalse(device.hasObject(written("Pop-up blocked")))
+        find(said("Back")).click()
+        waitFor("the page again") { url() == "$site/one" }
+    }
+
+    @Test fun aWindowClosedForItsAdvertSaysSoWithoutItsOpener() {
+        val window = slowWindow(6)
+        main { (browser as BrowserWindow).run { closeTab(window.opener!!); session.finishClosing(); refused(window, popup) } }
+        assertTrue(shown(written("Pop-up blocked")))
+    }
+
+    @Test fun aWindowFilledLateIsNoEmptyOne() {
+        val window = slowWindow(6)
+        val from = main { window.opener!! }
+        main { (browser as BrowserWindow).closeTab(window) }
+        SystemClock.sleep(1000)
+        find(written("Undo")).click()
+        waitFor("it is back") { main { (browser as BrowserWindow).current === window } }
+        main { from.web.onResume(); from.web.evaluateJavascript("w.stop();w.document.write('<input id=b value=typed>');w.document.close()", null) }
+        waitFor("it counts as filled") { main { !window.isBlank } }
+        js("location='$popup'")
+        assertTrue(shown(written("Ad page blocked")))
+        assertEquals("\"typed\"", js("document.querySelector('#b')?.value"))
+        tabs(2)
+    }
+
+    @Test fun aBlockedPopUpLeavesUndo() {
+        ads(true)
+        page("/one", "<div id=a onclick=\"w=window.open('about:blank')\" style='padding:40px'>Play</div>")
+        open("/one")
+        val other = main { (browser as BrowserWindow).run { session.add(false, "$site/two").also { select(tabs.first()) } } }!!
+        tapPage("#a")
+        waitFor("the window") { main { (browser as BrowserWindow).session.behind.size } == 1 }
+        main { (browser as BrowserWindow).closeTab(other) }
+        assertTrue(shown(written("Undo")))
+        js("w.location='$popup'")
+        waitFor("refused") { main { (browser as BrowserWindow).session.behind.size } == 0 }
+        find(written("Undo")).click()
+        assertTrue("told afterwards", shown(written("Pop-up blocked")))
+        tabs(2)
+    }
+
+    @Test fun aLongAddressDoesNotMakeAPageAnEmptyWindow() {
+        ads(true)
+        page("/one", "<input id=a value=typed>")
+        open("/one")
+        js("history.replaceState(null,'','#'+'x'.repeat(9000))")
+        SystemClock.sleep(300)
+        js("location='$popup'")
+        assertTrue(shown(written("Ad page blocked")))
+        assertEquals("\"typed\"", js("document.querySelector('#a')?.value"))
+        tabs(1)
+    }
+
+    @Test fun aPageCannotTurnIntoAnAdvert() {
+        ads(true)
+        pages[popup] = "<p>Advert</p>"
+        page("/one", "<div id=a onclick=\"window.open('$site/two');location='$popup'\" style='padding:40px'>Play</div>")
+        open("/one")
+        tapPage("#a")
+        waitFor("the real page opened") { url() == "$site/two" }
+        find(said("Back")).click()
+        waitFor("the first page is still there") { url() == "$site/one" }
+        assertFalse(asked("popads"))
+        js("location='$popup'")
+        assertTrue(shown(written("Ad page blocked")))
+        find(written("Open anyway")).click()
+        waitFor("the user wants it") { url() == popup && loaded() }
+        tabs(1)
+    }
+
+    @Test fun aLinkForAnotherAppLeavesNoEmptyTab() {
+        page("/one", "<a id=a target=_blank href='intent://scan/#Intent;scheme=zxing;end' style='display:block;padding:40px'>App</a>")
+        open("/one")
+        tapPage("#a")
+        assertTrue(shown(written("This link needs another app.*")))
+        assertEquals("$site/one", url())
+        tabs(1)
     }
 
     @Test fun aRefusedDownloadKeepsTheSheet() {

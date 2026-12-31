@@ -1,6 +1,5 @@
 package io.github.shajed99.straw.browser
 
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.border
@@ -19,13 +18,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.ClipEntry
 import androidx.compose.ui.platform.Clipboard
@@ -53,11 +49,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlin.math.abs
-import kotlin.math.roundToInt
 
 private const val SEARCH = "Search or enter address"
 
-/** The address pill above the row of buttons, on one surface at the bottom edge. */
+/** The address pill above the row of buttons, on one surface at the bottom edge: 88 dp, and always there. */
 @Composable
 internal fun BottomBar(w: BrowserWindow, size: BarSize) {
     val bar = w.bar
@@ -71,23 +66,12 @@ internal fun BottomBar(w: BrowserWindow, size: BarSize) {
                     .windowInsetsPadding(WindowInsets.ime.union(WindowInsets.navigationBars).only(WindowInsetsSides.Bottom))
                 if (w.typing) AddressField(w, aboveKeyboard)
                 else if (w.finding) FindBar(w, aboveKeyboard)
-                else {
-                    // Keeps its room until the page is resized, so a scroll leaves no empty strip.
-                    val open by animateFloatAsState(if (!wide && (w.pillShown || w.pillAtRest)) 1f else 0f, label = "bar")
-                    val seen by animateFloatAsState(if (w.pillShown) 1f else 0f, label = "pill")
-                    SideEffect { if (wide) size.pill = 0 }
-                    if (open > 0f) Box(Modifier.clipToBounds().layout { measurable, constraints ->
-                        val placed = measurable.measure(constraints)
-                        size.pill = placed.height
-                        layout(placed.width, (placed.height * open).roundToInt()) { placed.place(0, 0) }
-                    }.graphicsLayer { alpha = seen; translationY = (1 - seen) * this.size.height }) {
-                        AddressPill(w, Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 8.dp))
-                    }
-                    Column(Modifier.onSizeChanged { size.row = it.height }) {
-                        Hint(w)
-                        Buttons(w, wide)
-                        Spacer(Modifier.windowInsetsBottomHeight(WindowInsets.navigationBars))
-                    }
+                else Column(Modifier.onSizeChanged { size.bar = it.height }) {
+                    // On top, so a hint that comes or goes moves neither line.
+                    Hint(w)
+                    if (!wide) AddressPill(w, Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 4.dp))
+                    Buttons(w, wide)
+                    Spacer(Modifier.windowInsetsBottomHeight(WindowInsets.navigationBars))
                 }
             }
             if (bar.loading) LinearProgressIndicator(progress = { bar.progress / 100f }, Modifier.fillMaxWidth().height(2.dp),
@@ -116,30 +100,25 @@ internal fun AddressPill(w: BrowserWindow, modifier: Modifier = Modifier) {
     val bar = w.bar
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
     Surface(shape = CircleShape, color = MaterialTheme.colorScheme.surfaceContainerHigh, modifier = modifier) {
-        Row(Modifier.heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
+        // Android reaches a little past a low button, so it is as easy to hit as a taller one.
+        Row(Modifier.heightIn(min = 40.dp), verticalAlignment = Alignment.CenterVertically) {
             val said = if (bar.home) SEARCH else (if (bar.secret) "Private, " else "") + "${bar.host}. $SEARCH"
-            Row(Modifier.weight(1f).heightIn(min = 48.dp).clip(CircleShape).clickable(role = Role.Button) { w.typing = true }
+            Row(Modifier.weight(1f).heightIn(min = 40.dp).clip(CircleShape).clickable(role = Role.Button) { w.typing = true }
                 .then(if (bar.home) Modifier else Modifier.clearAndSetSemantics {
                     contentDescription = said
                     role = Role.Button
                     onClick { w.typing = true; true }
                 }).padding(start = 16.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (bar.secret) {
-                    Mask(width = 18.dp, tint = MaterialTheme.colorScheme.primary)
-                    if (!bar.home) Text("Private", style = MaterialTheme.typography.bodyMedium)
-                }
-                if (bar.home) {
-                    if (!bar.secret) Glyph("search", size = 20.dp, tint = muted)
-                    Text(SEARCH, color = muted, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyLarge)
-                } else {
-                    Glyph("lock", size = 16.dp, tint = muted)
-                    // The end of a long name is the part that tells who owns the site.
-                    Text(bar.host, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.StartEllipsis,
-                        fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.bodyLarge)
-                }
+                if (bar.secret) Mask(width = 18.dp, tint = MaterialTheme.colorScheme.primary)
+                else if (bar.home) Glyph("search", size = 18.dp, tint = muted)
+                else Glyph("lock", size = 14.dp, tint = muted)
+                if (bar.home) Text(SEARCH, color = muted, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium)
+                // The end of a long name is the part that tells who owns the site.
+                else Text(bar.host, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.StartEllipsis,
+                    fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.bodyMedium)
             }
-            if (!bar.home) IconButton(onClick = w::reload, Modifier.size(48.dp)) {
-                Glyph(if (bar.loading) "close" else "reload", if (bar.loading) "Stop loading" else "Reload", size = 20.dp, tint = muted)
+            if (!bar.home) IconButton(onClick = w::reload, Modifier.size(48.dp, 40.dp)) {
+                Glyph(if (bar.loading) "close" else "reload", if (bar.loading) "Stop loading" else "Reload", size = 18.dp, tint = muted)
             }
         }
     }
@@ -160,21 +139,21 @@ private fun Buttons(w: BrowserWindow, wide: Boolean) {
             onDragStart = { moved = 0f; ours = it.x > gestures.getLeft(density, direction) && it.x < this.size.width - gestures.getRight(density, direction) },
             onDragEnd = { if (ours && abs(moved) > 76.dp.toPx()) w.swipe(if (moved < 0) 1 else -1) },
         ) { _, step -> moved += step }
-    }.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+    }.fillMaxWidth().heightIn(min = if (wide) 48.dp else 44.dp).padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
         // Equal places, so Home is exactly in the middle.
         val place = @Composable { button: @Composable () -> Unit ->
             Box(if (wide) Modifier.padding(horizontal = 4.dp) else Modifier.weight(1f), contentAlignment = Alignment.Center) { button() }
         }
-        place { IconButton(onClick = w::backArrow, Modifier.size(48.dp), enabled = bar.canBack) { Glyph("back", "Back") } }
-        place { IconButton(onClick = w::forward, Modifier.size(48.dp), enabled = bar.canForward) { Glyph("forward", "Forward") } }
+        place { IconButton(onClick = w::backArrow, Modifier.size(48.dp, 44.dp), enabled = bar.canBack) { Glyph("back", "Back", size = 22.dp) } }
+        place { IconButton(onClick = w::forward, Modifier.size(48.dp, 44.dp), enabled = bar.canForward) { Glyph("forward", "Forward", size = 22.dp) } }
         place { HomeButton(w) }
         if (wide) AddressPill(w, Modifier.weight(1f).padding(horizontal = 8.dp))
         place { TabsButton(w) }
         val active = w.downloads
         place {
             Box {
-                IconButton(onClick = { w.layer = BrowserWindow.Layer.Menu }, Modifier.size(48.dp)) {
-                    Glyph("more", if (active > 0) "Menu, $active active downloads" else "Menu")
+                IconButton(onClick = { w.layer = BrowserWindow.Layer.Menu }, Modifier.size(48.dp, 44.dp)) {
+                    Glyph("more", if (active > 0) "Menu, $active active downloads" else "Menu", size = 22.dp)
                 }
                 if (active > 0) Badge(Modifier.align(Alignment.TopEnd).padding(4.dp).clearAndSetSemantics {},
                     containerColor = MaterialTheme.colorScheme.primary, contentColor = MaterialTheme.colorScheme.onPrimary) {
@@ -189,7 +168,7 @@ private fun Buttons(w: BrowserWindow, wide: Boolean) {
 @Composable
 private fun HomeButton(w: BrowserWindow) {
     val here = w.bar.home
-    Box(Modifier.size(56.dp, 48.dp).clip(CircleShape).clickable(role = Role.Button, onClick = w::home)
+    Box(Modifier.size(56.dp, 44.dp).clip(CircleShape).clickable(role = Role.Button, onClick = w::home)
         .clearAndSetSemantics {
             contentDescription = "Home"
             selected = here
@@ -210,16 +189,16 @@ private fun TabsButton(w: BrowserWindow) {
     val grown = textScale().coerceIn(1f, 1.3f)
     val number = @Composable {
         with(LocalDensity.current) {
-            Text("${bar.tabs}", fontSize = (12.dp * grown).toSp(), fontWeight = FontWeight.Bold, lineHeight = (14.dp * grown).toSp())
+            Text("${bar.tabs}", fontSize = (11.dp * grown).toSp(), fontWeight = FontWeight.Bold, lineHeight = (14.dp * grown).toSp())
         }
     }
-    Box(Modifier.size(48.dp).clip(CircleShape).combinedClickable(role = Role.Button, onClickLabel = "Show tabs",
+    Box(Modifier.size(48.dp, 44.dp).clip(CircleShape).combinedClickable(role = Role.Button, onClickLabel = "Show tabs",
         onLongClickLabel = if (bar.secret) "New private tab" else "New tab", onLongClick = { w.newTab() }) { w.layer = BrowserWindow.Layer.Tabs }
         .semantics(mergeDescendants = true) { contentDescription = said }, contentAlignment = Alignment.Center) {
         if (bar.secret) Column(Modifier.clearAndSetSemantics {}, horizontalAlignment = Alignment.CenterHorizontally) {
-            Mask(width = 30.dp, tint = MaterialTheme.colorScheme.primary)
+            Mask(width = 28.dp, tint = MaterialTheme.colorScheme.primary)
             number()
-        } else Box(Modifier.clearAndSetSemantics {}.size(24.dp * grown).border(1.5.dp, LocalContentColor.current, RoundedCornerShape(6.dp)), contentAlignment = Alignment.Center) { number() }
+        } else Box(Modifier.clearAndSetSemantics {}.size(22.dp * grown).border(1.5.dp, LocalContentColor.current, RoundedCornerShape(6.dp)), contentAlignment = Alignment.Center) { number() }
     }
 }
 

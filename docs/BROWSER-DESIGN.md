@@ -12,7 +12,7 @@ The pictures are in the Stitch project "Straw Private Browser Design". They show
 | Browser screens | Jetpack Compose with Material 3, in Kotlin | Direct access to WebView, standard components, less hand-drawn code |
 | Window | Keep one browser window owned by `BridgeActivity`, as a `ComponentDialog` that hosts Compose | A second activity would mean redoing notification routes, folder results and the return from Downloads |
 | Downloads, Settings, player, share sheet | Stay in Flutter, restyled to match | They already work. Two versions of one screen would drift apart |
-| Ad blocker | Not in this redesign. No switch, no counter | It needs its own testing against video detection |
+| Ad blocker | Added after the redesign: one switch in Settings, one per site in the menu. No counter, no lists of the user's own, no blocking of all scripts | Most players need scripts. One switch for a broken page is enough |
 | Logo | `assets/branding/straw.svg`, unchanged | It is the launcher icon |
 | Colours | The logo's teal and mint, see below, in the browser and in the Flutter screens | The green that Flutter makes from the seed today does not match the logo |
 | Site icons, search | Icons supplied by visited sites, the current search engine | The pictures use invented ones |
@@ -20,8 +20,8 @@ The pictures are in the Stitch project "Straw Private Browser Design". They show
 ## Rules for every screen
 
 - The word is **Download**, never Save, for the main action.
-- Text: screen title 22 sp, list title and address 16 sp, supporting text 14 sp, labels at least 12 sp. Text grows with the system setting up to 200%: rows get taller and sheets scroll.
-- Every control has its own touch area of at least 48 × 48 dp.
+- Text: screen title 22 sp, list title 16 sp, address in the bar 14 sp, supporting text 14 sp, labels at least 12 sp. Text grows with the system setting up to 200%: rows get taller and sheets scroll.
+- Every control has its own touch area of at least 48 × 48 dp. Only the two lines of the bottom bar are lower: 40 and 44 dp.
 - One flat tonal surface per group. No card inside a card.
 - Selection always has a check mark, radio mark or 3 dp outline as well as colour. The pale selection colour alone has only 1.23:1 contrast against the page.
 - Text contrast is at least 4.5:1. Icons and outlines that carry meaning have at least 3:1.
@@ -51,23 +51,22 @@ Taken from the logo: teal `#0F3D3E` and mint `#2DD4A7`.
 
 ## Bottom bar
 
-One flat surface attached to the bottom edge, at least 112 dp high plus the system navigation area. Heights are minimums and grow with the text size:
+One flat surface attached to the bottom edge, at least 88 dp high plus the system navigation area. It has two lines and is always there, as the owner chose on December 31. Heights are minimums and grow with the text size:
 
-1. The address pill, 48 dp: lock icon, site host in bold, Reload or Stop. A private tab also shows the mask and the word Private.
-2. The action row, 56 dp, in five equal places: Back, Forward, Home, Tabs with a count, Menu. It is the same on the start page, on pages and on private pages.
+1. The address pill, 40 dp with 4 dp above it: lock icon, site host in bold at 14 sp, Reload or Stop. A private tab shows the mask in place of the lock.
+2. The action row, 44 dp, in five equal places: Back, Forward, Home, Tabs with a count, Menu. It is the same on the start page, on pages and on private pages.
 
 A thin line on the top edge shows loading progress.
 
 | Situation | Behaviour |
 |---|---|
-| Scrolling down | The address pill slides away after a deliberate scroll. The action row stays, so Home and Menu are always reachable |
-| Scrolling up, or at the top of the page | The address pill returns |
-| During a scroll | The page is not resized. It is resized once, after the finger lifts and the movement ends |
+| Scrolling | Both lines stay, and the page keeps its height |
+| A tip or an error | It stands above the address, so neither line moves |
 | Typing an address | The field sits on the keyboard, the action row is hidden and suggestions fill the space above |
 | Typing on a website | The whole bar is hidden until the keyboard closes |
 | Full-screen video | The bar is hidden. Download and Exit fade in on touch. They stay visible while TalkBack is on |
-| Wide enough for one row (600 dp and more, also in landscape) | One row: Back, Forward, Home, address pill, Tabs, Menu |
-| Narrow, for example 320 dp or 200% text | Nothing moves: the five places have only icons and stay at least 48 dp wide |
+| Wide enough for one row (600 dp and more, also in landscape; more with large text) | One row of 48 dp: Back, Forward, Home, address pill, Tabs, Menu |
+| Narrow, for example 320 dp or 200% text | Nothing moves: the five places have only icons and stay at least 48 dp wide. They are 44 dp high, the lowest that is still easy to tap |
 | Gesture navigation | The bar respects the system insets. Swiping the action row changes tab, but a swipe that starts in the system's edge area is left to Android |
 
 **Back and Forward.** The start page is the first page of every tab. An arrow is grey when it leads nowhere.
@@ -170,15 +169,19 @@ Technical rules:
 
 **Menu.** Quick actions: Bookmark, Share, Find in page, Desktop site (a toggle for this tab). On a page, **Scan for videos** stands on top. List: Downloads with the active count, Bookmarks, History, Playback speed, Clear site data, Settings. **Add link** is on Downloads only. Playback speed shows a value only after the player accepted one. Private tabs leave out Bookmark, Share, Bookmarks, History and Clear site data, as now. **Clear site data** keeps its current name and explanation, because history and bookmarks stay.
 
+**Adverts and trackers.** Known advert and tracker hosts are left out of every page. The page the user opened, and what a site loads from itself, always stay. **Block ads on this site** in the menu stands under Scan for videos and has a switch; changing it loads the page again and says so in one line. In a private tab the choice lasts until the private tabs close. The row is absent when the switch in Settings is off.
+
+**Pop-up ads.** A window without a tap never opens. After a tap Straw looks at the address first. An advert's tab never appears and the page behind goes on, also its video; the line says "Pop-up blocked" with **Open anyway**. A page that wants to turn into an advert stays, with "Ad page blocked" and the same button.
+
 **History.** Search, groups Today, Yesterday, dates and Earlier, Clear. Each entry has a menu with Remove. Entries saved before this version have no date and go under Earlier.
 
 **Bookmarks.** The same layout as History without dates: search, open, rename, remove.
 
-**Find in page.** A field with a match count, previous, next and close, in place of the address pill.
+**Find in page.** A field with a match count, previous, next and close, in place of the whole bar.
 
 **Long press.** Video: the download flow. Link: open in new tab, open in private tab, copy, share. Text: normal selection.
 
-**Private pages.** The bar uses the private colour, the mask and the word Private on every page, not only on private Home. While the address pill is hidden or replaced by Find in page, the mask on the Tabs button remains. If the phone's WebView is too old, the Private button explains that Android System WebView must be updated and never opens a normal tab instead.
+**Private pages.** The bar uses the private colour and the mask on every page, not only on private Home; a screen reader says "Private" before the address. Find in page replaces the whole bar and shows the mask itself. If the phone's WebView is too old, the Private button explains that Android System WebView must be updated and never opens a normal tab instead.
 
 **Page process died.** Normal tabs stay in the list and load again when the user goes back to them, because all tabs share one process. Private tabs close.
 
@@ -200,7 +203,7 @@ The rows keep today's states, stages and wording (`lib/core/format_labels.dart`)
 
 **Settings (Flutter).** Groups: Appearance, Browser, Downloads, Folders, Privacy, Updates, About. No setting is added for a feature that does not exist. Each row has its name, and its value or meaning below it, so large text has the whole width. The whole row can be tapped. A choice opens a list at the bottom with a check at the current value, like Playback speed. Straw and the download engine have the same kind of row: version, then **Check for updates**, and a button only when a newer version was found. Rows have no icons.
 
-**Desktop site.** The page gets the width of a computer screen and a computer's browser name, and opens with its whole width on the screen. The switch in Settings is for all tabs, from the next page each of them opens; a page that is open stays as it is, so nothing typed is lost. The menu changes one tab, and that choice stays with the tab.
+**Desktop site.** The page gets the width of a computer screen and a computer's browser name, and opens with its whole width on the screen. The switch in Settings is for all tabs, from the next page each of them opens; a page that is open stays as it is, so nothing typed is lost. While a page is still loading, the switch waits for it, so a page opened in that moment still has the old look. The menu changes one tab, and that choice stays with the tab.
 
 ## Stored data
 
@@ -211,6 +214,7 @@ The rows keep today's states, stages and wording (`lib/core/format_labels.dart`)
 | Site icons | From `onReceivedIcon` only, at most 200 small files, removed with site data. Clear history removes those of sites that are neither a favourite nor a bookmark. A letter until a site was visited | Never stored |
 | Tab previews | Memory only | None |
 | Normal tabs | Addresses only | Never stored |
+| Sites on which ads are allowed | Their names, removed with site data | Memory only, until the last private tab closes |
 
 ## Structure
 

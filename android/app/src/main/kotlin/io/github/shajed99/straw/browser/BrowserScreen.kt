@@ -48,8 +48,7 @@ internal fun BrowserScreen(w: BrowserWindow) {
         val bottom = when {
             pageTyping -> keyboard
             w.finding -> size.typing
-            w.pillAtRest -> size.row + size.pill
-            else -> size.row
+            else -> size.bar
         }
         val sides = WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Top)
         CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onSurface, LocalSecret provides { w.secretShown }) {
@@ -81,8 +80,7 @@ internal fun BrowserScreen(w: BrowserWindow) {
 /** Measured heights in pixels. The page is laid out above them. */
 @Stable
 internal class BarSize {
-    var pill by mutableIntStateOf(0)
-    var row by mutableIntStateOf(0)
+    var bar by mutableIntStateOf(0)
     var typing by mutableIntStateOf(0)
 }
 

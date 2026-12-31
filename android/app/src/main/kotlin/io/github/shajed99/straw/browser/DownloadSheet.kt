@@ -41,6 +41,7 @@ internal fun DownloadSheet(w: BrowserWindow, p: DownloadPanel) {
     ModalBottomSheet({ w.closeDownload() }, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
         contentWindowInsets = { WindowInsets.navigationBars.union(WindowInsets.ime) }) {
+        ClearStrip()
         val state = p.state
         Column(Modifier.padding(horizontal = 16.dp)) {
             when (state) {

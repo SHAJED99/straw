@@ -389,6 +389,7 @@ class DownloadController extends GetxController
         'theme': (settings.value?.theme ?? ThemeChoice.system).name,
         'showPrivate': settings.value?.showPrivateTabs ?? false,
         'desktopSites': settings.value?.desktopSites ?? false,
+        'blockAds': settings.value?.blockAds ?? false,
       });
 
   Future<void> openBrowser({
@@ -1081,7 +1082,8 @@ class DownloadController extends GetxController
     await applySettings(value);
     if (value.theme != before?.theme ||
         value.showPrivateTabs != before?.showPrivateTabs ||
-        value.desktopSites != before?.desktopSites) {
+        value.desktopSites != before?.desktopSites ||
+        value.blockAds != before?.blockAds) {
       await sendBrowserSettings();
     }
   });

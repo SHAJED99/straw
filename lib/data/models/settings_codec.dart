@@ -19,6 +19,7 @@ abstract final class SettingsCodec {
   static const theme = 'theme';
   static const showPrivateTabs = 'private.capture';
   static const desktopSites = 'browser.desktop';
+  static const blockAds = 'browser.blockAds';
   static const engineAutoCheck = 'engine.autoCheck';
   static const appUpdateAutoCheck = 'appUpdate.autoCheck';
   static const noticeAccepted = 'notice.accepted';
@@ -48,6 +49,7 @@ abstract final class SettingsCodec {
       theme: _enum(ThemeChoice.values, e[theme]) ?? d.theme,
       showPrivateTabs: _bool(e[showPrivateTabs]) ?? d.showPrivateTabs,
       desktopSites: _bool(e[desktopSites]) ?? d.desktopSites,
+      blockAds: _bool(e[blockAds]) ?? d.blockAds,
       engineAutoCheck: _bool(e[engineAutoCheck]) ?? d.engineAutoCheck,
       appUpdateAutoCheck: _bool(e[appUpdateAutoCheck]) ?? d.appUpdateAutoCheck,
       acceptedNoticeVersion:
@@ -71,6 +73,7 @@ abstract final class SettingsCodec {
     theme: s.theme.name,
     showPrivateTabs: '${s.showPrivateTabs}',
     desktopSites: '${s.desktopSites}',
+    blockAds: '${s.blockAds}',
     engineAutoCheck: '${s.engineAutoCheck}',
     appUpdateAutoCheck: '${s.appUpdateAutoCheck}',
     noticeAccepted: '${s.acceptedNoticeVersion}',
