@@ -57,6 +57,14 @@
     figure { margin:0; scroll-snap-align:start }
     figure img { display:block; width:100%; height:auto; border-radius:20px; border:1px solid #ffffff2b }
     figcaption { margin-top:10px; font-size:15px; color:#c6d9d5; text-align:center }
+    .promo { display:grid; grid-template-columns:minmax(0,300px) 1fr; gap:24px 52px; align-items:center }
+    .promo p { margin:0 0 16px; color:#c6d9d5; max-width:520px }
+    .promo small { margin:0; text-wrap:wrap }
+    .video { position:relative; display:block; width:100%; aspect-ratio:9/16; border-radius:22px; overflow:hidden; border:1px solid #ffffff2b; background:#0b1214 }
+    .video img, .video iframe { display:block; width:100%; height:100%; border:0; object-fit:cover }
+    .play { position:absolute; inset:0; margin:auto; width:76px; height:76px; border-radius:50%; display:grid; place-items:center; background:#8cebc9; color:#062c25; box-shadow:0 8px 30px #000a }
+    .video:hover .play { background:#b8ffdf }
+    @media (max-width:700px) { .promo { grid-template-columns:1fr } .video { width:min(100%,300px); margin:auto } }
     .table { overflow-x:auto }
     table { border-collapse:collapse; width:100% }
     td code, td:last-child { white-space:nowrap }
@@ -99,6 +107,18 @@
         </a>
         <small>Free · No ads in the app · No account · Android 8 or newer<br><a href="#install">Which file do I need?</a></small>
       </div>
+
+      <section class="promo" aria-labelledby="watch">
+        <a class="video" id="promo" href="https://www.youtube.com/shorts/lKwC0q4mneQ" aria-label="Play the video about Straw">
+          <img width="540" height="960" src="promo.webp" alt="">
+          <span class="play" aria-hidden="true"><svg width="34" height="34" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5.2v13.6a.8.8 0 0 0 1.2.7l11-6.8a.8.8 0 0 0 0-1.4l-11-6.8a.8.8 0 0 0-1.2.7z"/></svg></span>
+        </a>
+        <div>
+          <h2 id="watch">See Straw in 75 seconds</h2>
+          <p>Watch how to find a video on a website, choose its quality and save it to your phone.</p>
+          <small>The video is on YouTube. This page connects to YouTube only when you press play.</small>
+        </div>
+      </section>
 
       <section aria-labelledby="look">
         <h2 id="look">See the app</h2>
@@ -261,5 +281,22 @@
       <p>Films in the pictures: <a href="https://commons.wikimedia.org/wiki/File:Caminandes_3_-_Llamigos_-_Blender_Animated_Short.webm">Caminandes 3: Llamigos</a>, Big Buck Bunny and Spring © Blender Foundation, <a href="https://creativecommons.org/licenses/by/3.0/">CC BY 3.0</a> and <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>. Ad blocking uses lists from <a href="https://easylist.to/">EasyList</a>.</p>
     </footer>
   </div>
+  <script>
+    // Nothing is loaded from the video site before the visitor presses play. Without JavaScript the link opens the video.
+    document.getElementById('promo').addEventListener('click', function (event) {
+      if (event.ctrlKey || event.metaKey || event.shiftKey) return;
+      event.preventDefault();
+      var box = document.createElement('div'), frame = document.createElement('iframe');
+      box.className = 'video';
+      frame.src = 'https://www.youtube-nocookie.com/embed/lKwC0q4mneQ?autoplay=1&playsinline=1&rel=0';
+      frame.title = 'Video about Straw';
+      frame.allow = 'autoplay; encrypted-media; picture-in-picture; fullscreen';
+      frame.allowFullscreen = true;
+      frame.referrerPolicy = 'strict-origin-when-cross-origin';
+      box.appendChild(frame);
+      this.replaceWith(box);
+      frame.focus();
+    });
+  </script>
 </body>
 </html>
