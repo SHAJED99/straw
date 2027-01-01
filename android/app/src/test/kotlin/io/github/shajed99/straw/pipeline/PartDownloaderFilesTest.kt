@@ -35,6 +35,19 @@ class PartDownloaderFilesTest {
         assertNull(PartDownloader.finishedFile(dir, "v"))
     }
 
+    /** After an update from 0.1.4, which did not write down the format. */
+    @Test fun bytesOfAnUnknownFormatAreNotContinued() {
+        val dir = tmp.newFolder()
+        val old = listOf(dir.put("v.mp4.part"), dir.put("v.mp4.ytdl"), dir.put("a.m4a"), dir.put("conv.m4a"))
+        val kept = listOf(dir.put("extra.jpg"), dir.put("extra.done"))
+        val parts = listOf(PartSpec(PartRole.VIDEO, "137", "mp4", null), PartSpec(PartRole.AUDIO, "140", "m4a", null))
+        PartDownloader.dropOtherFormats(dir, parts)
+        assertEquals(true to false, kept.all { it.exists() } to old.any { it.exists() })
+        val fresh = dir.put("v.mp4.part")
+        PartDownloader.dropOtherFormats(dir, parts)
+        assertEquals("only once", true, fresh.exists())
+    }
+
     @Test fun aSwitchFromOneFileToTwoStreamsDropsTheFile() {
         val dir = tmp.newFolder()
         PartDownloader.dropOtherFormats(dir, listOf(PartSpec(PartRole.SINGLE, "22", "mp4", null)))

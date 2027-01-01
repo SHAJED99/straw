@@ -23,7 +23,7 @@ The user taps **Share → Straw** on a video in any app, picks a quality, and th
 | US-02 | User with a copied link | paste it into Straw | I can download without the share menu | FR-02, FR-15 |
 | US-03 | Commuter with limited data | choose a lower quality and see the file size first | I don't waste data or storage | FR-03 |
 | US-04 | Music listener | save only the audio as MP3 or M4A | I can listen without video | FR-03 |
-| US-05 | Regular user | set a default quality and skip the picker | sharing downloads in one tap | FR-03, FR-14 |
+| US-05 | Regular user | set a default quality and skip the picker | a pasted link downloads in one tap | FR-03, FR-14 |
 | US-06 | User on a weak connection | have downloads continue after the app closes or the network drops | I don't have to start again | FR-05, FR-06 |
 | US-07 | Student or social media user | pick several videos from a playlist or a post with several videos | I get them all in one go | FR-12 |
 | US-08 | Viewer | find, play, share and delete what I downloaded | I manage my files in one place | FR-07, FR-08, FR-11 |
@@ -31,7 +31,7 @@ The user taps **Share → Straw** on a video in any app, picks a quality, and th
 | US-10 | User whose download failed | understand why and report it easily | I know whether to retry or update | FR-09, FR-10, FR-16 |
 | US-11 | User who installed the APK from GitHub | be told when a new Straw version is out and install it from the app | I get fixes without checking GitHub myself | FR-19 |
 
-## Browser and Downloads (FR-20, prerelease only)
+## Browser and Downloads (FR-20)
 
 The launcher opens browser home after onboarding. Back, Forward, Home, Tabs and Menu form the bottom toolbar. Open Downloads from Menu or the home shortcut. Downloads shows the queue and the completed files in one list, with a floating **Add link** action. Back restores the current page. Straw searches a page only when the user asks: with **Scan for videos** in Menu or a long press on a video. It never announces a find by itself.
 
@@ -50,7 +50,7 @@ Progress and failure notifications open the queue. A completion opens the saved 
 3. Show title, thumbnail, duration and file size when available. Offer only supported video qualities and audio formats. A single direct file can show **Original**. Unknown sizes stay unspecified.
 4. Let the user edit the filename and choose a permitted folder. **Download** adds one task, even if tapped twice. Quick download never skips this review. Cancel returns to the page without a task.
 
-**Private tabs.** Explain that saved files remain in Downloads and the destination folder. Closing the last private tab clears private browsing data. Screenshots, screen recording and mirroring show a black screen for private tabs unless the user turns on **Show private tabs in screenshots**. A locked file vault (FR-17) is separate. Proposed scope for this prerelease leaves VPN, remote tab sync and locked file storage for separate decisions.
+**Private tabs.** Explain that saved files remain in Downloads and the destination folder. Closing the last private tab clears private browsing data. Screenshots, screen recording and mirroring show a black screen for private tabs unless the user turns on **Show private tabs in screenshots**. A locked file vault (FR-17) is separate. VPN, remote tab sync and locked file storage are left for separate decisions.
 
 **Reference check.** On Aloha 5.8.1 the sample opened a filename and folder form from both long press and full screen. The media toolbar is also described in [Aloha's Android guide](https://community.alohabrowser.com/knowledge-base/article/how-to-download-videos-5). Quality selection uses Straw's existing picker. See [browser checks](BROWSER-QA.md) for test status.
 
@@ -62,16 +62,14 @@ Progress and failure notifications open the queue. A completion opens the saved 
 flowchart TD
     A["User taps Share in another app"] --> B["Picks Straw in the share sheet"]
     B --> C["Straw opens a bottom sheet over the other app<br/>and extracts the first URL from the shared text"]
-    C --> D{"Quick download on<br/>in Settings?"}
-    D -- yes --> H["Task added to queue with default format"]
-    D -- no --> E["Fetch video info<br/>(spinner, max 10 s target)"]
+    C --> E["Fetch video info<br/>(spinner, max 10 s target)"]
     E --> F{"Info fetched?"}
     F -- no --> G["Error message with reason<br/>+ Retry / Copy error log"]
     F -- yes --> I{"More than one video?"}
     I -- yes --> J["Multi-video sheet: select items"] --> K
     I -- no --> K["Format sheet: quality list with sizes,<br/>Video / Audio toggle, subtitles"]
     K --> L["User taps Download"]
-    L --> H
+    L --> H["Task added to queue"]
     H --> M["Toast: Added to downloads.<br/>Sheet closes, user stays in the other app"]
     M --> N["Foreground service downloads,<br/>progress notification"]
     N --> O["Done notification: tap to play"]
@@ -86,7 +84,7 @@ Rules for this flow:
 
 ### Paste flow
 
-Home screen has a link field with a **Paste** button. Tapping **Get** runs the same steps as the share flow from "Fetch video info" onwards. If clipboard detection is on (FR-15) and the clipboard holds a URL not yet downloaded, Home shows a one-line banner "Download copied link?" with **Get**.
+**Downloads > Add link** takes a link. It runs the same steps as the share flow from "Fetch video info" onwards; with Quick download on it skips the format sheet. If clipboard detection is on (FR-15) and the clipboard holds a URL not yet downloaded, Home shows a one-line banner "Download copied link?" with **Get**.
 
 ### Engine update flow
 
@@ -135,7 +133,7 @@ Downloads is one list with **In progress** and **Completed**; the Home and Libra
 - Otherwise the separate video and audio streams are downloaded at the same time and merged into one file without re-encoding (FR-04). The task shows the stage "Merging…", which takes about 15 seconds for a 10-minute 1080p video on a budget phone.
 - **Audio tab** offers **M4A** (original AAC audio, no re-encoding, fastest) and **MP3** (converted at 192 kbps; about 30 seconds for a 10-minute track on a budget phone). If the site has only Opus audio, M4A is converted to AAC 128 kbps and the row says "Converting". The same applies to the audio of a merged video.
 - Default selection: the user's default from Settings; first-time default is **best up to 1080p, MP4**.
-- **Quick download** (Settings, off by default): skips the format sheet and uses the default format. If the default height is not available, use the next lower one.
+- **Quick download** (Settings, off by default): skips the format sheet for a link pasted with **Add link** and uses the default format. Sharing and the browser always ask. If the default height is not available, use the next lower one.
 
 ### Download queue (FR-05, FR-06)
 
@@ -318,7 +316,7 @@ Stored on the device only. Download tasks are kept by the native layer so downlo
 
 ## Out of scope for v1.0
 
-Browser mode remains a separate prerelease experiment. The stable scope excludes general browsing, search, accounts or cookies for login-only videos, live stream recording, picture-in-picture, video editing, iOS/desktop, and any app store (Google Play, F-Droid, IzzyOnDroid). Should items (FR-11 and FR-13 to FR-16) may slip to v1.1; the Could item (FR-17) is planned for v1.1 or later. Straw is English only.
+The scope excludes accounts or cookies for login-only videos, live stream recording, picture-in-picture, video editing, iOS/desktop, and any app store (Google Play, F-Droid, IzzyOnDroid). Should items (FR-11 and FR-13 to FR-16) may slip to v1.1; the Could item (FR-17) is planned for v1.1 or later. Straw is English only.
 
 ## Open questions
 

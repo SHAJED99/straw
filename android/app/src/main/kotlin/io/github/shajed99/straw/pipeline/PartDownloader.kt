@@ -98,9 +98,12 @@ class PartDownloader(private val ytdlp: YtDlpRunner) {
         /**
          * A later run fetches fresh info and may resolve to another format, or to two streams instead
          * of one file. Its bytes must not be appended to a partial file of the old one, so those files
-         * go. `format.<stem>` records the id.
+         * go. `format.<stem>` records the id. Straw 0.1.4 and older did not, so what they left is unknown and goes too.
          */
         internal fun dropOtherFormats(workDir: File, parts: List<PartSpec>) {
+            if (PartRole.entries.none { File(workDir, "format.${it.stem}").isFile }) {
+                workDir.listFiles()?.filter { f -> f.name == "conv.m4a" || PartRole.entries.any { f.name.startsWith("${it.stem}.") } }?.forEach { it.delete() }
+            }
             for (role in PartRole.entries) {
                 val marker = File(workDir, "format.${role.stem}")
                 val id = parts.firstOrNull { it.role == role }?.formatId

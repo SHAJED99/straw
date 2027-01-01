@@ -6,26 +6,19 @@ A free, open-source Android video downloader. Share a video from any app to Stra
 
 Share [Straw for Android](https://shajed99.github.io/straw/) for a preview with the app logo and a link to the latest stable download.
 
-## Release channels
+## Using Straw
 
-[v0.1.4](https://github.com/SHAJED99/straw/releases/tag/v0.1.4) is the stable downloader. [v0.3.0](https://github.com/SHAJED99/straw/releases/tag/v0.3.0) is an optional prerelease. Stable update checks skip prereleases. The signed prerelease upgrades an existing stable installation. Android normally blocks installing older versions over it.
+- **From another app:** share a video to Straw, choose the quality and tap **Download**.
+- **In Straw's browser:** Straw opens in its browser. Search or enter an address. To save a video, hold it or use **Menu > Scan for videos**. Tap a link to a PDF, a ZIP or another file to save it.
+- **With a link:** open **Menu > Downloads** and tap **Add link**.
 
-## Browser-first development preview
+**Downloads** lists what is in progress and what is completed. Long-press the launcher icon for **Quick download** on supported launchers.
 
-The current source opens the browser after onboarding. The toolbar offers Back, Forward, Home, Tabs and Menu. To save a video, hold it or use **Menu > Scan for videos**. **Menu > Downloads** lists what is in progress and what is completed; **Add link** there takes a pasted URL. Back returns to the page. Normal page addresses are restored locally and load on selection. Private tabs are excluded.
+Known adverts, trackers and pop-up ads are blocked. Turn this off in Settings, or for one site in the menu. Private tabs require a recent Android System WebView. Close all of them to clear their site data; saved files and their entries in Downloads remain. Straw does not hand login cookies to its video downloader. See the [privacy policy](docs/PRIVACY.md).
 
-Progress, failure and pause notifications open Downloads. A completed notification opens the saved file. Long-press the launcher icon for **Quick download** on supported launchers. Sharing a link opens the quality picker. Public HTTPS links opened with Straw go to the browser.
+## Updates
 
-## Using the published v0.3.0 prerelease
-
-1. Open **Settings > App mode > Browser**. The default is **Video Download**. Straw remembers your choice.
-2. Enter a public HTTPS address or search with Google. Start a video and hold it, tap **Sources**, or use **Download** in full screen.
-3. Choose a source and an available format. Review the filename and folder, then tap **Download**. Browser downloads always require confirmation.
-4. Use the down arrow for Downloads or the menu for Library and Settings. Tap **Browser** to return to the tab. Switch back to Video Download from the browser menu.
-
-Tabs stay in memory. Normal history and bookmarks stay on the device. Private tabs require a compatible Android System WebView. Close all private tabs to clear their site data. Saved files, queue entries and Library records remain visible. Browsing contacts sites and their resources. Searches go to Google.
-
-Straw looks for MP4, WebM, HLS and DASH URLs. Some players expose no usable link. The browser does not forward login cookies or authorization headers.
+Straw looks for a new stable release at most once a day, or with **Check for updates** in Settings. It ignores prereleases. Android normally blocks installing an older version over a newer one. The notes of each release are on [GitHub Releases](https://github.com/SHAJED99/straw/releases).
 
 ## Rules
 

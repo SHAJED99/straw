@@ -1,6 +1,6 @@
 # Straw — Software Design Document
 
-Dec 31, 2026 · Version 0.29 (draft)
+Jan 1, 2027 · Version 0.30 (draft)
 
 ## 1. Introduction
 
@@ -146,7 +146,7 @@ An activity-owned Android dialog keeps up to twelve tabs. Downloads hides the wi
 - **Desktop site in the menu** loads the page again with `reload()`: `loadUrl` does nothing for an address with a `#` part and loses the answer to a form. The page of a sent form stays when the user refuses to send it again, and the next page has the new look. A page that starts with another look than the one before keeps its zoom, so `showWhole` zooms out for a second after it, once the page is on screen and only until the user touches it.
 - **Settings rows** `ChoiceRow` opens the values in a bottom sheet, `VersionRow` shows a version with its check and update buttons, `FolderSettings` holds the two folders.
 - **Isolation** enable DOM storage for compatible sites. Separate normal and private WebView storage and prevent private tab previews or URLs entering durable browser history and diagnostics. Check isolation on supported Android versions before enabling private tabs. A saved download retains the task data required for retry and normal Library records. `Window.blockCapture` sets `FLAG_SECURE` on every window of a private tab unless `showPrivateTabs` is on. On Android 13 and later `StrawBrowser.protect` also keeps private pages out of the recent apps picture.
-- **Release** the development workflow runs manually on a version tag with prerelease enabled and latest disabled. Verify both stable discovery paths in [B09](BROWSER-QA.md).
+- **Release** as in section 11. Verify the update from the earlier releases in [B09](BROWSER-QA.md).
 
 ## 3. Repository layout
 
@@ -1060,7 +1060,7 @@ class ShareController extends GetxController {
 1. `UrlExtractor.firstHttpUrl` → none: `ShareError(E01)` with no network call.
 2. `normalised = UrlNormaliser.normalise(url)`.
 3. `native.findActiveTask(normalised)` → id: `ShareAlreadyQueued`.
-4. Quick download on → `library.findDownloaded(normalised, defaultChoice)` → found: `ShareAlreadyDownloaded`; else enqueue with the default choice and no info, then `ShareQueued(1)`.
+4. Quick download has no effect here: a shared link always shows its formats.
 5. `getInfo(url)`; on error `ShareError` (with `engineUpdateAvailable` from `EngineState.latestKnown`).
 6. `info.isLive` → `ShareError(E11)`. `info.hasDrm` → `ShareError(E03)` (SRS-INF-03, 04).
 7. Kind multi: if exactly one downloadable entry, call `getInfo(entry.url)` and continue as single (SRS-INF-08). Otherwise `ShareMulti` with all downloadable entries selected, or none when `isChannel` (SRS-INF-05, 07).
@@ -2361,7 +2361,7 @@ sequenceDiagram
 
 - Permissions exactly as SRS 3.5.
 - `<application android:name=".StrawApplication" android:networkSecurityConfig="@xml/network_security_config" android:dataExtractionRules="@xml/data_extraction_rules" android:fullBackupContent="@xml/backup_rules" android:extractNativeLibs="true">`. `extractNativeLibs` is required by youtubedl-android to run its binaries.
-- `MainActivity`: `launchMode="singleTop"`, launcher intent filter.
+- `MainActivity`: `launchMode="singleTask"`, launcher intent filter, and `ACTION_VIEW` for `https` links, which open in the browser.
 - `ShareActivity`: `theme="@style/Theme.Straw.Translucent"`, `taskAffinity=""`, `excludeFromRecents="true"`, `launchMode="singleTask"`, intent filter `ACTION_SEND` + `text/plain` (SRS-SW-01). It spawns its engine with `DartEntrypoint(bundlePath, "package:straw/share_main.dart", "shareMain")` (a name alone is only looked up in `main.dart`) and `setAutomaticallyRegisterPlugins(false)`, registering only Drift/sqlite, path_provider and Pigeon, so `libmpv` and audio_service are not loaded (S-05). Its window background draws a native sheet placeholder so a cold open (3–4 s on a budget phone) shows something at once.
 - `<service android:name="androidx.work.impl.foreground.SystemForegroundService" android:foregroundServiceType="dataSync" tools:node="merge" />`.
 - `InstallResultReceiver` (not exported).
@@ -2378,7 +2378,8 @@ sequenceDiagram
 
 - Version name from `pubspec.yaml` (`1.2.3`). Base code `MAJOR×10000 + MINOR×100 + PATCH`. Per-ABI `versionCode = base × 10 + abiDigit` with armeabi-v7a = 1, arm64-v8a = 2, x86_64 = 3 (SRS-REL-04). Flutter's own split numbering is overridden in `build.gradle.kts`.
 - `ci.yml`: `flutter pub get`, `dart run build_runner build`, `flutter analyze`, `flutter test`, `./gradlew testDebugUnitTest`.
-- `release.yml` on the browser branch runs by manual dispatch against a version tag: check the tag equals the pubspec version, run CI steps, `flutter build apk --release --split-per-abi --dart-define=STRAW_REPO=SHAJED99/straw`, rename to `straw-<version>-<abi>.apk`, write `SHA256SUMS.txt`, create a GitHub prerelease with latest disabled (SRS-REL-01…05). The keystore comes from GitHub Actions secrets (SRS-NFR-09).
+- `tool/build_release.ps1` builds a release on the maintainer's PC: it asks for the passwords, builds the APK of each ABI and the universal one, refuses a certificate other than that of the earlier releases, and writes `SHA256SUMS.txt`. It publishes nothing. The notes are in `docs/release-notes/<version>.md`; the app shows them as plain text.
+- `release.yml` runs by manual dispatch against a version tag: check the tag equals the pubspec version, run CI steps, `flutter build apk --release --split-per-abi --dart-define=STRAW_REPO=SHAJED99/straw`, rename to `straw-<version>-<abi>.apk`, write `SHA256SUMS.txt`, create a GitHub draft that the maintainer publishes (SRS-REL-01…05). The keystore comes from GitHub Actions secrets (SRS-NFR-09).
 
 ## 12. Security notes
 
@@ -2477,3 +2478,4 @@ Other findings: the Wi-Fi used had flaky DNS (`[Errno 7] No address associated w
 | 0.27 | 2026-12-31 | Adverts, trackers and pop-up ads: `BlockList`, `AdBlocker`, `tool/make_blocklist.py`, `assets/blocklist.txt`, setting `blockAds`, `BrowserStore.adsAllowed`, `TabHost.arrived` and `refused`, `BrowserSession.addBehind`. |
 | 0.28 | 2026-12-31 | Files that are no video: `MediaKind.file`, `FileRequest`, `tasks.fileRequest` (Room v3), `FileDownloader`, `LinkedFile`, `FilePanel`, `FileSheet`, `TabHost.file` and `onlyFile`, `saveFileFromBrowser`, `fileFailureReason`, the Files filter. |
 | 0.29 | 2026-12-31 | Back and Forward show pages from memory: `BrowserTab.keepPages`, `forgetPages`, `Kept`, `finished`; androidx.webkit 1.18.0. |
+| 0.30 | 2027-01-01 | v0.4.0 is a stable release with the browser: `tool/build_release.ps1`, release notes in `docs/release-notes/`, the workflow makes a draft. |

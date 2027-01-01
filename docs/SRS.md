@@ -176,7 +176,7 @@ The full contract (every method, class, field and type) is defined in [SDD.md se
 | --- | --- | --- |
 | SRS-COM-01 | All network requests made by Straw's own code (GitHub API, app and engine updates) shall use HTTPS; cleartext shall be disabled in the network security config. | I |
 | SRS-COM-02 | Media downloads shall use whatever protocol the video site serves, through the engine. | I |
-| SRS-COM-03 | The downloader shall contact only the requested media service and GitHub update hosts. In the prerelease, user-directed browsing also permits HTTPS page resources and submitted search queries. Opening the downloader shall not preload browser pages. | A (traffic capture) |
+| SRS-COM-03 | The downloader shall contact only the requested media service and GitHub update hosts. User-directed browsing also permits HTTPS page resources and submitted search queries. Opening the downloader shall not preload browser pages. | A (traffic capture) |
 | SRS-COM-04 | Requests to GitHub shall send a generic `User-Agent` (`Straw/<version>`) and no device or user identifiers. | I |
 
 ### 3.5 Android permissions
@@ -187,6 +187,7 @@ The full contract (every method, class, field and type) is defined in [SDD.md se
 | `FOREGROUND_SERVICE`, `FOREGROUND_SERVICE_DATA_SYNC` | Always | Background downloads (Android 14+ type) |
 | `POST_NOTIFICATIONS` | Android 13+, requested at first download | Progress and completion notifications |
 | `WRITE_EXTERNAL_STORAGE`, `READ_EXTERNAL_STORAGE` (`maxSdkVersion=28`) | Android 8–9, requested at first download | Save to public folders before scoped storage |
+| `FOREGROUND_SERVICE_MEDIA_PLAYBACK` | Always | Sound goes on in the background while the player is used |
 | `REQUEST_INSTALL_PACKAGES` | Always declared; user grants per app in Settings | In-app updates |
 | `RECEIVE_BOOT_COMPLETED`, `WAKE_LOCK` | Declared by WorkManager | Resume queue after reboot |
 
@@ -243,7 +244,7 @@ The full contract (every method, class, field and type) is defined in [SDD.md se
 | SRS-FMT-03 | When video and audio are separate streams, the system shall merge them into one file without re-encoding. | Must | T |
 | SRS-FMT-04 | Audio M4A shall be saved without re-encoding; audio MP3 shall be encoded at 192 kbps CBR. Surround sound that has to be converted becomes stereo. | Must | T |
 | SRS-FMT-05 | The default format from Settings shall be pre-selected; the first-run default is best video up to 1080p, MP4. | Must | T |
-| SRS-FMT-06 | With Quick download on, the system shall skip the format sheet and queue the default format; if the default height is missing it shall use the next lower available height, or the lowest offered if none is lower. | Must | T |
+| SRS-FMT-06 | With Quick download on, the system shall skip the format sheet for a pasted link and queue the default format (shared links and the browser always ask); if the default height is missing it shall use the next lower available height, or the lowest offered if none is lower. | Must | T |
 | SRS-FMT-07 | Opus or Vorbis audio shall never be stored in MP4 or M4A. When M4A is chosen, or a video is merged, and the site offers no AAC audio, the system shall convert the audio to AAC at 128 kbps and show the stage "Converting". | Must | T |
 | SRS-FMT-08 | When the site offers a single file that already holds H.264 video and AAC audio at the chosen height, the system shall download that file instead of separate streams, so no processing is needed. | Must | T |
 | SRS-FMT-09 | AV1 shall be chosen only when no H.264, HEVC or VP9 format exists at that height, and the row shall say "May not play on older phones". | Must | T |
@@ -375,9 +376,9 @@ Task states and allowed transitions are those in the PRD state diagram.
 
 Private folder with PIN (FR-17) is a Could item; its requirements will be added in a later SRS version. FR-18 (more languages) was removed: Straw is English only.
 
-### 4.16 Browser prerelease (FR-20)
+### 4.16 Browser (FR-20)
 
-These requirements apply to the browser-first development preview. Stable distribution is unchanged.
+These requirements apply from v0.4.0.
 
 | ID | Observable requirement | Check |
 | --- | --- | --- |
@@ -387,7 +388,7 @@ These requirements apply to the browser-first development preview. Stable distri
 | SRS-BRW-04 | The user shall confirm a format, valid filename and destination before enqueue. Cancellation creates no task. Repeated confirmation creates at most one. | B05 |
 | SRS-BRW-05 | Private browsing shall isolate storage and history from normal tabs, avoid persisted previews and clear session data on exit. The address, title and details of a looked-up video shall not be written to the phone unless its download is confirmed. A lookup from a private tab shall also use no engine cache and record no diagnostics. Block screen capture of private tabs unless the user allows it in Settings. Disclose persistent downloads before confirmation. | B06 |
 | SRS-BRW-06 | Browser downloads shall use the shared queue, retry and Downloads list. Do not forward site credentials, bypass restrictions or log private browsing data. | B07, B08 |
-| SRS-BRW-07 | GitHub shall identify the release as a prerelease. Stable discovery shall continue to point to v0.1.4 while it remains latest stable. | B09 |
+| SRS-BRW-07 | Updating from v0.1.4 or v0.3.0 shall keep the downloads list, the queue and the settings. | B09 |
 | SRS-BRW-08 | While "Block ads and trackers" is on, the browser shall not request parts of a page from the hosts in its packed list, nor offer media from them. It shall never refuse the page the user opened, what a site loads from its own listed host, or a request whose page is unknown. The user can allow ads on one site; a private tab's choice shall not be stored. The list shall come with the app, so the blocker makes no requests of its own. | T |
 | SRS-BRW-09 | A window opened without a tap shall be refused. While the blocker is on, a window or a change of page that leads to a listed advert host shall not open unless the user chooses Open anyway, and a refused window shall not interrupt the page behind it. | T |
 | SRS-BRW-10 | A file that is no video shall be downloaded only after the user confirms its name, with a warning for apps. It shall be requested only from public https addresses. Each address, also of a redirect, may get only its own cookies, and a file from a private tab shall be requested without any. | T |
@@ -439,7 +440,7 @@ All data is stored on the device. Nothing is synced. Each kind of data has one o
 
 | ID | Requirement | Ver. | Trace |
 | --- | --- | --- | --- |
-| SRS-REL-01 | Each release shall reference a version tag `vMAJOR.MINOR.PATCH`. Browser builds use manual signed publishing or the prerelease-only workflow on a version tag. | I | BRD technical approach |
+| SRS-REL-01 | Each release shall reference a version tag `vMAJOR.MINOR.PATCH`. It is built with `tool/build_release.ps1` or the release workflow on that tag, and published by the maintainer. | I | BRD technical approach |
 | SRS-REL-02 | Each release shall contain `straw-<version>-arm64-v8a.apk`, `straw-<version>-armeabi-v7a.apk`, `straw-<version>-x86_64.apk` and `SHA256SUMS.txt` (one `<sha256>  <file name>` line per APK). | I | FR-19 |
 | SRS-REL-03 | Release notes shall be written in the GitHub Release body; the app shows them under **What's new**. | I | FR-19 |
 | SRS-REL-04 | Each ABI APK shall have a distinct, increasing `versionCode` so Android accepts updates from any earlier release. | T | FR-19 |
