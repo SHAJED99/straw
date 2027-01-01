@@ -3,15 +3,15 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Straw – Android Video Downloader</title>
-  <meta name="description" content="Choose video quality and save videos to your gallery. Free, open source and ad-free.">
+  <title>Straw – Android Video Downloader and Browser</title>
+  <meta name="description" content="Browse the web and save videos, music and files to your Android phone. Ads are blocked. Free, open source, no account.">
   <meta name="theme-color" content="#081615">
   <link rel="canonical" href="https://shajed99.github.io/straw/">
   <link rel="icon" href="straw.svg" type="image/svg+xml">
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="Straw">
-  <meta property="og:title" content="Straw – Android Video Downloader">
-  <meta property="og:description" content="Choose video quality and save videos to your gallery. Free, open source and ad-free.">
+  <meta property="og:title" content="Straw – Android Video Downloader and Browser">
+  <meta property="og:description" content="Browse the web and save videos, music and files to your Android phone. Ads are blocked. Free, open source, no account.">
   <meta property="og:url" content="https://shajed99.github.io/straw/">
   <meta property="og:image" content="https://shajed99.github.io/straw/straw-android.png">
   <meta property="og:image:type" content="image/png">
@@ -22,46 +22,244 @@
   <meta name="twitter:image" content="https://shajed99.github.io/straw/straw-android.png">
   <style>
     * { box-sizing:border-box }
-    body { margin:0; min-height:100vh; min-height:100svh; display:grid; grid-template-rows:auto 1fr auto;
-      background:radial-gradient(ellipse at 50% 26%,#10453e 0,transparent 52%),#081615;
-      color:#f4fffa; font:17px/1.55 system-ui,sans-serif; text-align:center }
-    header, footer { width:min(92%,1024px); margin:auto; padding:22px 0; display:flex; align-items:center; justify-content:space-between; gap:12px }
+    html { scroll-behavior:smooth }
+    body { margin:0; background:radial-gradient(ellipse 900px 620px at 50% 220px,#10453e 0,transparent 100%) no-repeat,#081615;
+      color:#f4fffa; font:17px/1.6 system-ui,sans-serif }
+    .wrap { width:min(92%,1040px); margin:auto }
     a { color:#95edcd; text-underline-offset:4px }
-    a:focus-visible { outline:3px solid white; outline-offset:6px }
-    header { font-size:15px }
+    a:focus-visible, summary:focus-visible, .shots:focus-visible { outline:3px solid white; outline-offset:5px; border-radius:6px }
+    header { padding:20px 0; display:flex; align-items:center; justify-content:space-between; gap:12px 22px; flex-wrap:wrap; font-size:15px }
     header strong { display:flex; align-items:center; gap:10px; font-size:21px; letter-spacing:-.7px }
-    main { align-self:center; padding:40px 20px 54px }
-    .mark { margin:auto; display:grid; place-items:center; position:relative; width:120px; height:120px; isolation:isolate }
+    nav { display:flex; gap:6px 20px; flex-wrap:wrap }
+    .hero { text-align:center; padding:34px 0 52px }
+    .mark { margin:auto; display:grid; place-items:center; position:relative; width:112px; height:112px; isolation:isolate }
     .mark:before { content:""; position:absolute; z-index:-1; width:min(360px,88vw); height:280px;
       background:repeating-radial-gradient(circle,#85ffcd33 0 1px,transparent 1px 23px);
       mask-image:radial-gradient(ellipse,#000 20%,transparent 71%) }
-    .mark img { width:100%; border-radius:24%; box-shadow:0 0 0 1px #90ffcf42,0 16px 35px #02131066 }
-    h1 { font-size:clamp(64px,10vw,94px); margin:18px 0 8px; line-height:1.07; letter-spacing:-.065em }
-    h2 { margin:0; color:#89ebca; font-size:clamp(21px,4.9vw,32px); letter-spacing:-.035em; font-weight:600 }
-    p { max-width:445px; margin:18px auto 30px; color:#c6d9d5; text-wrap:balance }
+    .mark img { width:100%; height:auto; border-radius:24%; box-shadow:0 0 0 1px #90ffcf42,0 16px 35px #02131066 }
+    h1 { font-size:clamp(60px,10vw,90px); margin:16px 0 8px; line-height:1.07; letter-spacing:-.06em }
+    .tag { margin:0; color:#89ebca; font-size:clamp(21px,4.6vw,31px); letter-spacing:-.03em; font-weight:600; line-height:1.3; text-wrap:balance }
+    .lead { max-width:560px; margin:18px auto 28px; color:#c6d9d5; text-wrap:balance }
     .download { background:#8cebc9; color:#062c25; border-radius:36px; display:inline-flex; gap:10px; align-items:center; padding:16px 28px; text-decoration:none; font-weight:700 }
     .download:hover { background:#b8ffdf }
-    small { display:block; margin-top:15px; font-size:14px; color:#b1c6c0 }
-    footer { border-top:1px solid #ffffff20; color:#b1c6c0; font-size:14px; flex-wrap:wrap; justify-content:center; gap:6px 24px }
-    @media(max-width:480px){ main { padding:28px 18px 40px } header { padding:16px 6px } .mark { width:96px;height:96px } }
+    small { display:block; text-wrap:balance; margin-top:14px; font-size:14px; color:#b1c6c0 }
+    section { padding:44px 0; border-top:1px solid #ffffff1a }
+    h2 { margin:0 0 8px; font-size:clamp(26px,5vw,36px); letter-spacing:-.035em; line-height:1.2 }
+    h3 { margin:0 0 8px; font-size:19px; letter-spacing:-.01em; color:#a9f3d9 }
+    section > p { margin:0 0 24px; color:#c6d9d5; max-width:680px }
+    .grid { display:grid; gap:16px; grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr)) }
+    .card { background:#0d2422; border:1px solid #ffffff14; border-radius:20px; padding:22px 24px }
+    .card p { margin:0; color:#d3e4df }
+    ul, ol { margin:0; padding-left:20px; color:#d3e4df }
+    li { margin:7px 0 }
+    li::marker { color:#5fd9b3 }
+    .shots { display:grid; grid-auto-flow:column; grid-auto-columns:minmax(186px,1fr); gap:16px; overflow-x:auto; padding:4px 4px 14px; scroll-snap-type:x proximity; scrollbar-color:#2c6a5c transparent }
+    figure { margin:0; scroll-snap-align:start }
+    figure img { display:block; width:100%; height:auto; border-radius:20px; border:1px solid #ffffff2b }
+    figcaption { margin-top:10px; font-size:15px; color:#c6d9d5; text-align:center }
+    .table { overflow-x:auto }
+    table { border-collapse:collapse; width:100% }
+    td code, td:last-child { white-space:nowrap }
+    th, td { text-align:left; padding:11px 14px 11px 0; border-bottom:1px solid #ffffff1a; vertical-align:top }
+    th { color:#a9f3d9; font-weight:600 }
+    code { font:15px/1.5 ui-monospace,Consolas,monospace; color:#dffbf1 }
+    details { border-bottom:1px solid #ffffff1a; padding:14px 0 }
+    summary { cursor:pointer; font-weight:600 }
+    details p { margin:10px 0 0; color:#d3e4df; max-width:720px }
+    .last { text-align:center }
+    .last p { margin-inline:auto }
+    footer { border-top:1px solid #ffffff1a; padding:24px 0 34px; color:#b1c6c0; font-size:14px }
+    footer div { display:flex; flex-wrap:wrap; gap:6px 22px }
+    footer p { margin:14px 0 0 }
+    @media (max-width:480px) { .mark { width:92px; height:92px } section { padding:34px 0 } .hero { padding:22px 0 40px } }
+    @media (prefers-reduced-motion:reduce) { html { scroll-behavior:auto } }
   </style>
 </head>
 <body>
-  <header>
-    <strong><img width="34" height="34" src="straw.svg" alt="">Straw</strong>
-    <a href="https://github.com/SHAJED99/straw">Source code</a>
-  </header>
-  <main>
-    <div class="mark"><img src="straw.svg" alt=""></div>
-    <h1>Straw</h1>
-    <h2>Android video downloader</h2>
-    <p>Share a link, choose the quality and save the video to your gallery.</p>
-    <a class="download" href="https://github.com/SHAJED99/straw/releases/latest">
-      <svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/></svg>
-      Download for Android
-    </a>
-    <small>Android 8+ · Latest stable release on GitHub<br>Choose the universal APK if you're unsure.</small>
-  </main>
-  <footer>Free · Open source · No ads</footer>
+  <div class="wrap">
+    <header>
+      <strong><img width="34" height="34" src="straw.svg" alt="">Straw</strong>
+      <nav aria-label="Page">
+        <a href="#features">Features</a>
+        <a href="#install">Install</a>
+        <a href="#questions">Questions</a>
+        <a href="https://github.com/SHAJED99/straw">Source code</a>
+      </nav>
+    </header>
+
+    <main>
+      <div class="hero">
+        <div class="mark"><img width="112" height="112" src="straw.svg" alt=""></div>
+        <h1>Straw</h1>
+        <p class="tag">Video downloader and browser for Android</p>
+        <p class="lead">Find a video on a website, hold it and choose the quality. Straw saves it to your gallery, so you can watch it without internet.</p>
+        <a class="download" href="https://github.com/SHAJED99/straw/releases/latest">
+          <svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/></svg>
+          Download for Android
+        </a>
+        <small>Free · No ads in the app · No account · Android 8 or newer<br><a href="#install">Which file do I need?</a></small>
+      </div>
+
+      <section aria-labelledby="look">
+        <h2 id="look">See the app</h2>
+        <p>Straw follows your phone's light or dark theme.</p>
+        <div class="shots" tabindex="0" role="group" aria-label="Pictures of the app">
+          <figure><img width="540" height="1110" src="app-home.webp" alt="Start page with favourite sites, downloads, bookmarks and history, and the address bar at the bottom"><figcaption>Browse</figcaption></figure>
+          <figure><img width="540" height="1110" src="app-menu.webp" alt="Browser menu with Scan for videos, Block ads on this site, Find in page and Desktop site"><figcaption>Scan a page for videos</figcaption></figure>
+          <figure><img width="540" height="1110" src="app-formats.webp" alt="List of video qualities and sound formats with their sizes, and a choice of subtitles"><figcaption>Choose the quality</figcaption></figure>
+          <figure><img width="540" height="1110" src="app-downloads.webp" alt="Downloads list with one running download and three finished files"><figcaption>Follow your downloads</figcaption></figure>
+          <figure><img width="540" height="1110" src="app-player.webp" alt="Player showing an animated film, with buttons to skip, change speed and show subtitles"><figcaption>Play them in Straw</figcaption></figure>
+        </div>
+      </section>
+
+      <section aria-labelledby="ways">
+        <h2 id="ways">Three ways to save a video</h2>
+        <p>Each one lets you choose the quality before anything is downloaded.</p>
+        <div class="grid">
+          <div class="card"><h3>1. In Straw's browser</h3><p>Open a website and play the video. Hold it and tap <b>Download video</b>, or use <b>Menu &gt; Scan for videos</b>.</p></div>
+          <div class="card"><h3>2. From another app</h3><p>Tap <b>Share</b> on a video and choose <b>Straw</b>. You pick the quality and stay in the app you were using.</p></div>
+          <div class="card"><h3>3. With a link</h3><p>Copy a link. Open <b>Menu &gt; Downloads</b> in Straw, tap <b>Add link</b> and paste it.</p></div>
+        </div>
+      </section>
+
+      <section id="features" aria-labelledby="can">
+        <h2 id="can">What Straw can do</h2>
+        <p>Everything here is free and already in the app.</p>
+        <div class="grid">
+          <div class="card">
+            <h3>Save video and sound</h3>
+            <ul>
+              <li>Every quality the website offers, up to 4K, with the file size when it is known</li>
+              <li>Only the sound, as MP3 or M4A</li>
+              <li>Subtitles in the languages you choose</li>
+              <li>Several videos at once from a playlist or a post</li>
+              <li>Your own file name and folder when you save from the browser</li>
+            </ul>
+          </div>
+          <div class="card">
+            <h3>Browse the web</h3>
+            <ul>
+              <li>Tabs, bookmarks, history and favourite sites</li>
+              <li>Private tabs that save no history</li>
+              <li>Blocks most ads, trackers and pop-up ads. You can allow ads on a site you like</li>
+              <li>Find in page, desktop site and playback speed</li>
+              <li>Opens links from other apps</li>
+            </ul>
+          </div>
+          <div class="card">
+            <h3>Save other files</h3>
+            <ul>
+              <li>Tap a link to a PDF, a ZIP or another file to save it</li>
+              <li>See its name, size and website first</li>
+              <li>Get a warning before you download an app</li>
+              <li>Files go to your phone's Downloads folder</li>
+            </ul>
+          </div>
+          <div class="card">
+            <h3>Control your downloads</h3>
+            <ul>
+              <li>Carry on while you use other apps, with progress in a notification</li>
+              <li>Pause, resume and retry</li>
+              <li>Wait when the connection drops, then go on by themselves</li>
+              <li>Up to 5 at the same time, or only on Wi-Fi</li>
+              <li>A plain explanation when something fails</li>
+            </ul>
+          </div>
+          <div class="card">
+            <h3>Play and manage</h3>
+            <ul>
+              <li>Built-in player with subtitles, speed and 10-second skips</li>
+              <li>Search, sort and filter your files</li>
+              <li>Share, delete or open them in another app</li>
+              <li>Videos also appear in your gallery, and sound in your music apps</li>
+            </ul>
+          </div>
+          <div class="card">
+            <h3>Set it up your way</h3>
+            <ul>
+              <li>Light, dark or system theme</li>
+              <li>Your usual quality, format, subtitles and folders</li>
+              <li>Quick download: pasted links start without asking</li>
+              <li>New versions are offered in the app and checked before they are installed</li>
+            </ul>
+          </div>
+        </div>
+      </section>
+
+      <section aria-labelledby="cannot">
+        <h2 id="cannot">What Straw can't do</h2>
+        <p>It works with many public websites, but not with all of them.</p>
+        <ul>
+          <li>It doesn't save copy-protected (DRM) videos, or videos behind a login or payment. It doesn't get around country blocks.</li>
+          <li>Live streams can be saved only after they end.</li>
+          <li>Files that a web page makes itself can't be saved yet.</li>
+          <li>Private tabs need a recent version of Android System WebView, which you can update in your phone's app store.</li>
+          <li>There is no version for iPhone or computers.</li>
+        </ul>
+        <p style="margin:20px 0 0">Please download only videos and files that are yours or that you have permission to save.</p>
+      </section>
+
+      <section id="install" aria-labelledby="how">
+        <h2 id="how">Install Straw</h2>
+        <p>Straw isn't in an app store. GitHub is the only official place to get it.</p>
+        <ol>
+          <li>On your phone, open the <a href="https://github.com/SHAJED99/straw/releases/latest">latest release</a>.</li>
+          <li>Under <b>Assets</b>, tap the file for your phone. If you aren't sure, take the one with <code>universal</code> in its name.</li>
+          <li>Open the downloaded file. Android asks you to allow installing from your browser, because the app doesn't come from a store.</li>
+          <li>Tap <b>Install</b>, then open Straw.</li>
+        </ol>
+        <div class="table" style="margin-top:24px">
+          <table>
+            <thead><tr><th scope="col">File name contains</th><th scope="col">For</th><th scope="col">Size</th></tr></thead>
+            <tbody>
+              <tr><td><code>arm64-v8a</code></td><td>Most phones</td><td>about 40 MB</td></tr>
+              <tr><td><code>universal</code></td><td>Every phone. Choose this if you aren't sure</td><td>about 110 MB</td></tr>
+              <tr><td><code>armeabi-v7a</code></td><td>Older phones</td><td>about 40 MB</td></tr>
+              <tr><td><code>x86_64</code></td><td>Some Chromebooks and emulators</td><td>about 40 MB</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section aria-labelledby="privacy">
+        <h2 id="privacy">Your privacy</h2>
+        <p>Straw has no account, no ads of its own and no tracking.</p>
+        <ul>
+          <li>Your downloads list, history and settings stay on your phone.</li>
+          <li>Straw connects to the websites you open or download from, and to GitHub for updates. Searches go to Google.</li>
+          <li>It doesn't give your website logins to its video downloader.</li>
+          <li>Private tabs save no history, and their website data is cleared when you close the last one. They don't hide you from websites or your internet provider.</li>
+          <li>The code is public, so anyone can check it.</li>
+        </ul>
+        <p style="margin:20px 0 0"><a href="https://github.com/SHAJED99/straw/blob/main/docs/PRIVACY.md">Read the full privacy policy</a></p>
+      </section>
+
+      <section id="questions" aria-labelledby="ask">
+        <h2 id="ask">Questions</h2>
+        <details><summary>Is it really free?</summary><p>Yes. There is nothing to buy and no ads in the app. Straw is open source under the GPL-3.0-or-later licence.</p></details>
+        <details><summary>Why does my phone show a warning?</summary><p>Android warns about every app that doesn't come from a store. Download Straw only from the GitHub page linked here. Each release also has a file named SHA256SUMS.txt for checking that your download is the original.</p></details>
+        <details><summary>How do I update?</summary><p>Straw looks for a new version once a day and shows you an Update button. You can also use Check for updates in Settings. Your files, downloads list and settings stay.</p></details>
+        <details><summary>Where are my files?</summary><p>Videos are in Movies/Straw, sound is in Music/Straw and other files are in the phone's Downloads folder. You can change the folders for video and sound in Settings.</p></details>
+        <details><summary>A video doesn't download. What can I do?</summary><p>Play the video first, then scan the page again. Websites change often, so also install the download engine update when Straw offers one. If it still fails, the website may not be supported.</p></details>
+        <details><summary>How do I report a problem?</summary><p>In Straw, open Settings and tap Report a problem, or <a href="https://github.com/SHAJED99/straw/issues">write to us on GitHub</a>. Reports there are public, so leave out private links and personal details.</p></details>
+      </section>
+
+      <section class="last">
+        <h2>Get Straw</h2>
+        <p>Free for Android 8 and newer.</p>
+        <a class="download" href="https://github.com/SHAJED99/straw/releases/latest">Download for Android</a>
+      </section>
+    </main>
+
+    <footer>
+      <div>
+        <a href="https://github.com/SHAJED99/straw">Source code</a>
+        <a href="https://github.com/SHAJED99/straw/releases">All versions</a>
+        <a href="https://github.com/SHAJED99/straw/blob/main/docs/PRIVACY.md">Privacy policy</a>
+        <a href="https://github.com/SHAJED99/straw/blob/main/LICENSE">Licence</a>
+      </div>
+      <p>Films in the pictures: <a href="https://commons.wikimedia.org/wiki/File:Caminandes_3_-_Llamigos_-_Blender_Animated_Short.webm">Caminandes 3: Llamigos</a>, Big Buck Bunny and Spring © Blender Foundation, <a href="https://creativecommons.org/licenses/by/3.0/">CC BY 3.0</a> and <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>. Ad blocking uses lists from <a href="https://easylist.to/">EasyList</a>.</p>
+    </footer>
+  </div>
 </body>
 </html>
