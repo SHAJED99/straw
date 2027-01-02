@@ -259,6 +259,7 @@ void main() {
       expect(api.queued.single.outputName, 'Browser sample');
       expect(api.queued.single.choice.maxHeight, 720);
       expect(api.queued.single.durationSec, 43);
+      expect(api.queued.single.isPrivate, isTrue);
       await tester.pumpWidget(const SizedBox());
       Get.delete<DownloadController>();
       await tester.pumpAndSettle();
@@ -304,6 +305,7 @@ void main() {
       expect(task.file!.sizeBytes, 12);
       expect(task.file!.referer, 'https://e.org/');
       expect(task.file!.isPrivate, isTrue);
+      expect(task.isPrivate, isTrue);
 
       api.duplicate = true;
       expect(await send('saveFile', file()), {'status': 'queued'});
@@ -448,6 +450,7 @@ void main() {
       expect(c.info.value, isNull);
       expect(c.browsing.value, isTrue);
       final task = api.queued.single;
+      expect(task.isPrivate, isFalse);
       expect(task.outputName, 'Mine');
       expect(task.subtitleLangs, ['en']);
       expect(task.outputTreeUri, standardFolder);

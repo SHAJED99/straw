@@ -281,8 +281,11 @@ internal class BrowserTab(context: Context, val privateTab: Boolean, profile: St
             displayZoomControls = false
         }
         host.ads?.let {
-            (if (privateTab) WebViewCompat.getProfile(web).serviceWorkerController else ServiceWorkerController.getInstance())
-                .setServiceWorkerClient(it.worker(privateTab))
+            (if (privateTab) WebViewCompat.getProfile(web).serviceWorkerController else ServiceWorkerController.getInstance()).run {
+                setServiceWorkerClient(it.worker(privateTab))
+                serviceWorkerWebSettings.allowFileAccess = false
+                serviceWorkerWebSettings.allowContentAccess = false
+            }
         }
         if (keeps) keepPages()
         if (WebViewFeature.isFeatureSupported(WebViewFeature.NAVIGATION_LISTENER)) follow()

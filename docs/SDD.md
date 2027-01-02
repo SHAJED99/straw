@@ -1,6 +1,6 @@
 # Straw — Software Design Document
 
-Jan 1, 2027 · Version 0.30 (draft)
+Jan 2, 2027 · Version 0.31 (draft)
 
 ## 1. Introduction
 
@@ -140,7 +140,7 @@ An activity-owned Android dialog keeps up to twelve tabs. Downloads hides the wi
 - **Appearance** `strawTheme` (`lib/main.dart`) sets the logo's colours directly, and `res/values/browser_theme.xml` holds the same light and dark values plus `straw_private_*` for the navy private pages. `test/browser_theme_test.dart` compares the two and checks contrast. `BrowserColors` reads them. `DownloadController.sendBrowserSettings` sends the theme and `showPrivateTabs` with a `settings` call before each `open` or `home` and when either setting changes. On Android 12 and later BridgeActivity also stores it with `setApplicationNightMode`, so the next start-up window has the right colours. `StrawBrowser.restyle()` recolours the live window without reloading tabs, also when the phone switches between light and dark, and keeps text being typed. WebView reads the window theme, so sites see the matching `prefers-color-scheme`. An open sheet keeps its colours until it closes. Touch feedback uses Material ripples. `ErrorNote` shows a wrong value under its field. `SystemBars` colours Android's bottom bar on the Flutter screens before Android 15.
 - **Desktop site** `BrowserTab.dress` sets the user agent and adds `WIDE_VIEW`, a script that runs before the page (`addDocumentStartJavaScript`) and keeps the page's `viewport` at 1024 wide; an older WebView runs it when the page appears. `ownDesktop` is the tab's own choice from the menu, null follows `TabHost.desktopSites`, which `sendBrowserSettings` sends. `BrowserSession.resume` calls `followDesktopSetting`. The setting never opens a page again and does not change the one on screen, because typed text would be lost: the next page of the tab follows it. `widen` sets the width only when that page starts, and `showsDesktop` tells the menu how the present page was opened. While a page loads, a new user agent would make Android start it again, so `followDesktopSetting` waits until the progress is 100 and the page says it is complete. A page opened before that still has the old look. It looks again every half second while the browser is open, also behind the start page. An embedded frame that starts loading at that very moment can still make Android load the page again. `chosen` holds a choice from the menu until a page starts with it.
 - **Adverts and trackers** `assets/blocklist.txt` holds about 102,500 hosts, 2,700 hosts that must not open as pages, and 900 exceptions. `tool/make_blocklist.py` makes it from EasyList and EasyPrivacy (GPL-3.0-or-later): only rules for whole hosts, exceptions with their path and sites, and never `imasdk.googleapis.com`, without which many players and live streams do not start. Make it again before each release. `BlockList` keeps sorted 64-bit hashes and tries a host and each host above it. `AdBlocker` adds the setting (`AdBlocker.on`, sent as `blockAds` by `sendBrowserSettings`), the sites on which the user allows ads (`BrowserStore.adsAllowed`, or `secretChoices` for private tabs) and who asks: the tab's `site` and the host in `Referer`, which names a frame or a page that has only just come. While the next page already asks for its parts (`coming`), late words from Android about the page being left (`isLate`), or a file that a hidden frame of it brings, change nothing, so ads allowed on one site are not allowed for a moment on the next. An unknown asker is let through.
-- **Where requests are refused** `shouldInterceptRequest` answers 403 after the check for public addresses and before `BrowserSource.detect`, so an advert's clip is no video of the page. The same check runs for service workers of the normal profile and of each private one, without a tab. WebView shows the app neither WebSockets nor where a redirect ends, so those pass.
+- **Where requests are refused** `shouldInterceptRequest` answers 403 after the check for public addresses and before `BrowserSource.detect`, so an advert's clip is no video of the page. Both checks run for service workers of the normal profile and of each private one, without a tab; workers have no access to files or content addresses. WebView shows the app neither WebSockets nor where a redirect ends, so those pass.
 - **Pop-up ads** A tapped window starts in `BrowserSession.behind`, at most three, which is in no list of tabs. Its address reaches `shouldOverrideUrlLoading` before anything loads, also after a redirect; a form's reaches only `shouldInterceptRequest`. An advert host ends the window (`TabHost.refused`). It becomes a tab (`arrived`, `bringIn`) when its page starts, 1.5 seconds after a harmless address unless the answer was no page (`due`), or when `watch` sees that the page behind has written into it. An empty one stays behind until its opener closes, because its address may still come. It takes the screen only from its opener's page, not from Home, and word of a refusal waits while Undo for a closed tab is offered (`afterUndo`). The same check guards a page against turning into an advert (`leadsToAdvert`), but not an address the user opened (`wanted`).
 - **Requests at the start of a page** can be seen before Android reports `onPageStarted`. `BrowserTab.documents` counts the pages asked for; requests after the newest one wait in `early` and are added when that page starts, except what the page before had already asked for. They are `uncertain` unless their `Referer` names the new page, or only its site when the page before was of another one.
 - **Desktop site in the menu** loads the page again with `reload()`: `loadUrl` does nothing for an address with a `#` part and loses the answer to a form. The page of a sent form stays when the user refuses to send it again, and the next page has the new look. A page that starts with another look than the one before keeps its zoom, so `showWhole` zooms out for a second after it, once the page is on screen and only until the user touches it.
@@ -373,6 +373,7 @@ class EnqueueRequest {
   String? outputName;            // per-task base name, sanitized by FileNamer
   String? outputTreeUri;         // persisted writable SAF tree, 'standard' for Movies/Music, or the setting when null
   FileRequest? file;             // required when choice.kind == file
+  bool? isPrivate;               // from a private tab: notifications do not name it
 }
 
 /// What the browser knew about a linked file that is no video.
@@ -1285,7 +1286,7 @@ Every pipeline call awaits `engineReady` first. A failed initialisation fails ta
 
 ### 7.3 Room database
 
-`NativeDb : RoomDatabase`, file `straw_native.db`, version 3, migrations required (SRS-DATA-01): Room exports each schema version to `android/app/schemas/` (KSP argument `room.schemaLocation`), and migration tests use those files. Excluded from backup (SRS-DATA-02). Enum columns use the Pigeon-generated Kotlin enums, stored by name through Room's built-in enum support, so no type converters are needed.
+`NativeDb : RoomDatabase`, file `straw_native.db`, version 4, migrations required (SRS-DATA-01): Room exports each schema version to `android/app/schemas/` (KSP argument `room.schemaLocation`), and migration tests use those files. Excluded from backup (SRS-DATA-02). Enum columns use the Pigeon-generated Kotlin enums, stored by name through Room's built-in enum support, so no type converters are needed.
 
 **Entity `tasks`**
 
@@ -1315,6 +1316,7 @@ Every pipeline call awaits `engineReady` first. A failed initialisation fails ta
 | customName | String? | yes | Requested base name, retained on retry. The output format determines the extension. |
 | customTreeUri | String? | yes | Per-task SAF destination. Fail if access is lost. Version 1 rows migrate with both overrides null. |
 | fileRequest | String? | yes | `FileTask` as JSON when kind is FILE (version 3) |
+| secret | Boolean | no | Chosen in a private tab. Default 0 (version 4). `publicName`, what notifications call the task, is then "Private download"; otherwise the custom name, the title or the site's name, never the address. |
 | outputName | String? | yes | Actual saved name |
 | outputMime | String? | yes | |
 | outputBytes | Long? | yes | |
@@ -1987,6 +1989,8 @@ class JsChallengeBridge(private val ctx: Context) {
      *  '--extractor-args youtube-strawv8:port=<port>;token=<token>'. Empty when not started. */
     fun ytDlpArgs(): List<String>
     // Only POST with header X-Straw-Token (compared in constant time) and a body up to 32 MB; else 403/405/413.
+    // At most 16 connections wait without having shown the token. A new one closes the oldest, so idle
+    // connections of another app cannot keep the engine out. At most 32 header lines.
     // Each body is evaluated in a new isolate (max heap 512 MB) with a console.log shim and a global
     // structuredClone polyfill; the response is what the script printed. If the sandbox process died, it
     // reconnects once. The app's own cleartext ban does not apply: yt-dlp's Python uses native sockets.
@@ -2261,12 +2265,14 @@ Name: `FileNamer.unique(FileNamer.sanitize(title, id), ext) { nameExists(it) }`.
 
 ### 8.9 File name rules (`FileNamer.sanitize`)
 
-1. `title` null or blank → `fallbackId`.
+1. `title` null or blank → `fallbackId`, which comes from the site too and goes through steps 2–5.
 2. Remove control characters (U+0000–U+001F, U+007F) and `\ / : * ? " < > |`.
 3. Collapse runs of whitespace into one space.
 4. Trim spaces and dots at both ends.
 5. Cut to 120 characters and 200 bytes without splitting a surrogate pair, because storage takes 255 bytes for the whole name.
-6. Empty after this → `fallbackId`.
+6. Empty after this → `fallbackId`, cleaned the same way. `baseName` uses `download` when nothing is left.
+
+Before Android 10 `FileNamer.inside(dir, name)` makes the path and refuses a name that is not a single part of it.
 
 ### 8.10 Space check (`SpaceChecker.check`)
 
@@ -2427,7 +2433,7 @@ sequenceDiagram
 | `EngineUpdaterTest.kt` | Kotlin unit, temp folder, fake `HttpsClient` | SRS-ENG-04: install, checksum mismatch, engine that does not run, wrong version; release and checksum parsing; version order; SRS-COM-03 host rules |
 | `EngineManagerTest.kt` | Kotlin unit, in-memory SharedPreferences | SRS-ENG-02, 03, 05: due rule, forced check, update waits for an idle queue, failure keeps the version, `syncBundled` |
 | `EngineGateTest.kt` | Kotlin unit | SRS-ENG-05: swap waits for running processes, new ones wait for the swap |
-| `JsChallengeBridgeTest.kt` | Android instrumented | D-10: evaluates with the token only, fresh isolate per script, 4 MB script, plugin copied |
+| `JsChallengeBridgeTest.kt` | Android instrumented | D-10: evaluates with the token only, fresh isolate per script, 4 MB script, 200 idle connections, plugin copied |
 | `ProgressParserTest.kt` | Kotlin unit | progress lines, NA values, summed progress (8.2) |
 | `SpaceCheckerTest.kt` | Kotlin unit | 8.10 |
 | `PartDownloaderFilesTest.kt` | Kotlin unit, temp folder | finished, partial and extra files in the work dir |
@@ -2493,3 +2499,4 @@ Other findings: the Wi-Fi used had flaky DNS (`[Errno 7] No address associated w
 | 0.28 | 2026-12-31 | Files that are no video: `MediaKind.file`, `FileRequest`, `tasks.fileRequest` (Room v3), `FileDownloader`, `LinkedFile`, `FilePanel`, `FileSheet`, `TabHost.file` and `onlyFile`, `saveFileFromBrowser`, `fileFailureReason`, the Files filter. |
 | 0.29 | 2026-12-31 | Back and Forward show pages from memory: `BrowserTab.keepPages`, `forgetPages`, `Kept`, `finished`; androidx.webkit 1.18.0. |
 | 0.30 | 2027-01-01 | v0.4.0 is a stable release with the browser: `tool/build_release.ps1`, release notes in `docs/release-notes/`, the workflow makes a draft. |
+| 0.31 | 2027-01-02 | `tasks.secret` (Room v4), `EnqueueRequest.isPrivate`, `TaskEntity.publicName`; `FileNamer.inside`; the address check for service workers; `JsChallengeBridge` limits waiting connections. |

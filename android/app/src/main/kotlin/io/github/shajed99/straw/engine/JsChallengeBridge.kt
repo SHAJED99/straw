@@ -30,6 +30,9 @@ class JsChallengeBridge(private val ctx: Context) {
     @Volatile private var server: ServerSocket? = null
     @Volatile private var sandbox: JavaScriptSandbox? = null
     @Volatile private var unsupported = false
+    /** Connections that have not shown the token, oldest first. */
+    private val strangers = ArrayDeque<Socket>()
+    private val recovery = Any()
     private var port = 0
     private var token = ""
 
@@ -58,7 +61,7 @@ class JsChallengeBridge(private val ctx: Context) {
                     val sb = connect() ?: run { unsupported = true; return@withContext false }
                     sandbox = sb
                     token = (1..4).joinToString("") { "%08d".format(random.nextInt(100_000_000)) }
-                    val ss = ServerSocket(0, 8, InetAddress.getByName("127.0.0.1"))
+                    val ss = ServerSocket(0, BACKLOG, InetAddress.getByName("127.0.0.1"))
                     port = ss.localPort
                     server = ss
                     thread(name = "straw-jsc", isDaemon = true) { acceptLoop(ss) }
@@ -102,25 +105,38 @@ class JsChallengeBridge(private val ctx: Context) {
     private fun acceptLoop(ss: ServerSocket) {
         while (!ss.isClosed) {
             val s = runCatching { ss.accept() }.getOrNull() ?: break
-            thread(name = "straw-jsc-req", isDaemon = true) { runCatching { handle(s) } }
+            // Every app on the phone can connect. The engine shows its token at once, so whoever waited
+            // longest without one makes room, and idle connections cannot keep the engine out.
+            synchronized(strangers) {
+                if (strangers.size >= MAX_STRANGERS) runCatching { strangers.removeFirst().close() }
+                strangers.addLast(s)
+            }
+            thread(name = "straw-jsc-req", isDaemon = true) {
+                try { runCatching { handle(s) } } finally { known(s) }
+            }
         }
     }
+
+    private fun known(s: Socket) { synchronized(strangers) { strangers.remove(s) } }
 
     private fun handle(s: Socket) = s.use {
         s.soTimeout = 30_000
         val input = BufferedInputStream(s.getInputStream())
         val requestLine = readLine(input)
         val headers = HashMap<String, String>()
-        while (true) {
+        for (n in 0..MAX_HEADERS) {
             val line = readLine(input)
             if (line.isEmpty()) break
+            if (n == MAX_HEADERS) return@use
             val i = line.indexOf(':')
             if (i > 0) headers[line.substring(0, i).trim().lowercase()] = line.substring(i + 1).trim()
         }
         val len = headers["content-length"]?.toIntOrNull() ?: -1
+        val trusted = tokenMatches(headers["x-straw-token"])
+        if (trusted) known(s)
         val (code, out) = when {
             !requestLine.startsWith("POST ") -> 405 to "method not allowed"
-            !tokenMatches(headers["x-straw-token"]) -> 403 to "forbidden"
+            !trusted -> 403 to "forbidden"
             len !in 0..MAX_BODY -> 413 to "bad length"
             else -> try {
                 200 to evaluate(String(readBody(input, len), Charsets.UTF_8))
@@ -159,21 +175,26 @@ class JsChallengeBridge(private val ctx: Context) {
     private fun evaluate(script: String): String {
         val t0 = System.currentTimeMillis()
         val code = PRELUDE + script + "\n;__out.join('\\n')"
+        val used = sandbox ?: throw IOException("JavaScriptSandbox not connected")
         val result = try {
-            runIsolate(code)
+            runIsolate(used, code)
         } catch (t: Throwable) {
-            // The sandbox process can die (WebView update, memory): reconnect once.
+            // The sandbox process can die (WebView update, memory): reconnect once, for all who used it.
             Log.w(TAG, "V8 sandbox lost, reconnecting", t)
-            runCatching { sandbox?.close() }
-            sandbox = connect() ?: throw IOException("JavaScriptSandbox is gone")
-            runIsolate(code)
+            val fresh = synchronized(recovery) {
+                if (sandbox === used) {
+                    runCatching { used.close() }
+                    sandbox = connect() ?: throw IOException("JavaScriptSandbox is gone")
+                }
+                sandbox ?: throw IOException("JavaScriptSandbox is gone")
+            }
+            runIsolate(fresh, code)
         }
         Log.i(TAG, "V8 solved ${script.length / 1024} KB script in ${System.currentTimeMillis() - t0} ms")
         return result
     }
 
-    private fun runIsolate(code: String): String {
-        val sb = sandbox ?: throw IOException("JavaScriptSandbox not connected")
+    private fun runIsolate(sb: JavaScriptSandbox, code: String): String {
         val params = IsolateStartupParameters()
         if (sb.isFeatureSupported(JavaScriptSandbox.JS_FEATURE_ISOLATE_MAX_HEAP_SIZE)) {
             params.maxHeapSizeBytes = MAX_HEAP
@@ -212,6 +233,9 @@ class JsChallengeBridge(private val ctx: Context) {
         const val PLUGIN_ROOT = "ytdlp-plugins"
         const val PLUGIN_ASSET = "straw_jsc.py"
         private const val MAX_BODY = 32 shl 20
+        private const val BACKLOG = 64
+        private const val MAX_STRANGERS = 16
+        private const val MAX_HEADERS = 32
         private const val MAX_HEAP = 512L shl 20
         private val random = SecureRandom()
         private const val PRELUDE =

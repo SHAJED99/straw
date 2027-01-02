@@ -714,6 +714,7 @@ class DownloadController extends GetxController
           outputTreeUri:
               args['folder'] as String? ?? standard?.treeUri ?? standardFolder,
           subtitleLangs: (args['selected'] as List).cast<String>(),
+          isPrivate: private,
         ),
         again: args['again'] == true,
         private: private,
@@ -765,6 +766,7 @@ class DownloadController extends GetxController
           referer: args['referer'] as String?,
           isPrivate: private,
         ),
+        isPrivate: private,
       ),
       again: args['again'] == true,
       private: private,
@@ -1080,6 +1082,7 @@ class DownloadController extends GetxController
             outputName: outputName,
             outputTreeUri: outputTreeUri,
             subtitleLangs: subtitles.toList(),
+            isPrivate: private,
           ),
         );
       }

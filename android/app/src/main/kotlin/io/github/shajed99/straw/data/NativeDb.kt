@@ -14,8 +14,9 @@ import androidx.sqlite.db.SupportSQLiteDatabase
  *
  * v2: tasks.customName and tasks.customTreeUri (per-task file name and folder).
  * v3: tasks.fileRequest (files that are no video).
+ * v4: tasks.secret (chosen in a private tab).
  */
-@Database(entities = [TaskEntity::class], version = 3, exportSchema = true)
+@Database(entities = [TaskEntity::class], version = 4, exportSchema = true)
 abstract class NativeDb : RoomDatabase() {
     abstract fun tasks(): TaskDao
 
@@ -40,9 +41,19 @@ abstract class NativeDb : RoomDatabase() {
             override fun migrate(db: SupportSQLiteDatabase) = db.execSQL(MIGRATION_2_3_SQL)
         }
 
+        /** Files already knew it: FileTask.secret. Videos did not. */
+        val MIGRATION_3_4_SQL = listOf(
+            "ALTER TABLE `tasks` ADD COLUMN `secret` INTEGER NOT NULL DEFAULT 0",
+            "UPDATE `tasks` SET `secret` = 1 WHERE `fileRequest` LIKE '%\"secret\":true%'",
+        )
+
+        val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) = MIGRATION_3_4_SQL.forEach(db::execSQL)
+        }
+
         fun open(context: Context): NativeDb =
             Room.databaseBuilder(context, NativeDb::class.java, FILE)
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
                 .build()
     }
 }

@@ -22,7 +22,8 @@ internal fun YtInfo.media(url: String, token: String, av1: Boolean): MediaInfo {
     val video = if (single) FormatResolver.videoOptions(this, av1) else emptyList()
     return MediaInfo(
         if (isPlaylist) InfoKind.MULTI else InfoKind.SINGLE, url, id, extractorKey,
-        title ?: url, uploader, duration?.toLong(), thumbnail, live, protected,
+        // The title becomes a file name and stands in notifications; an address can hold more than a name.
+        title?.takeIf { it.isNotBlank() } ?: io.github.shajed99.straw.browser.WebAddress.parse(url)?.host ?: "Video", uploader, duration?.toLong(), thumbnail, live, protected,
         video,
         if (single) FormatResolver.audioOptions(this) else emptyList(),
         if (single) FormatResolver.subtitles(this) else emptyList(),

@@ -47,8 +47,8 @@ class OutputTargetFactory(private val ctx: Context, private val config: ConfigSt
                 OutputTarget.MediaStoreItem(gateway, resolver, uri, gateway.displayName(uri) ?: name, mime)
             } else {
                 val dir = legacyDir(kind)
-                val name = FileNamer.unique(base, ext) { File(dir, it).exists() }
-                OutputTarget.LegacyFile(ctx, part(dir), File(dir, name), mime)
+                val file = FileNamer.inside(dir, FileNamer.unique(base, ext) { FileNamer.inside(dir, it).exists() })
+                OutputTarget.LegacyFile(ctx, part(dir), file, mime)
             }
         }
 
@@ -74,7 +74,8 @@ class OutputTargetFactory(private val ctx: Context, private val config: ConfigSt
                 OutputTarget.MediaStoreItem(gateway, resolver, uri, gateway.displayName(uri) ?: name, SRT_MIME)
             } else {
                 val dir = legacyDir(kind)
-                OutputTarget.LegacyFile(ctx, part(dir), File(dir, name), SRT_MIME, replace = true)
+                val file = FileNamer.inside(dir, name)
+                OutputTarget.LegacyFile(ctx, part(dir), file, SRT_MIME, replace = true)
             }
         }
 

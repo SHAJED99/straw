@@ -53,7 +53,7 @@ class TaskSchedulerTest {
     private val notifier = object : TaskNotifier {
         override fun summary(active: Int, total: Int) { notes += "summary $active/$total" }
         override fun taskCompleted(taskId: Long, title: String, file: FinalFile) { notes += "done $taskId"; titles[taskId] = title }
-        override fun taskFailed(taskId: Long, title: String, code: ErrorCode) { notes += "failed $taskId $code" }
+        override fun taskFailed(taskId: Long, title: String, code: ErrorCode) { notes += "failed $taskId $code"; titles[taskId] = title }
         override fun cancelTask(taskId: Long) { notes += "cancel $taskId" }
     }
 
@@ -120,6 +120,27 @@ class TaskSchedulerTest {
         net.value = NetworkMonitor.State(connected = true, unmetered = true)
         assertEquals(TaskScheduler.IdleReason.Empty, s.runUntilIdle())
         assertEquals(listOf("prepare", "run"), order.toList())
+    }
+
+    /** Others may see a notification. */
+    @Test fun notificationsNameNoPrivateDownloadAndNoLink() = test {
+        fun request(url: String, title: String?, secret: Boolean?) = EnqueueRequest(url = url, normalisedUrl = url, title = title,
+            choice = FormatChoice(MediaKind.VIDEO), subtitleLangs = emptyList(), isPrivate = secret)
+        val ids = repo.insert(listOf(request("https://e.org/1", "Hidden", true), request("https://e.org/2", "Hidden too", true),
+            request("https://e.org/3?key=abc", null, null), request("https://e.org/4", "Shown", false),
+            request("https://e.org/5?key=abc", "https://e.org/5?key=abc", false)))
+        TaskScheduler(repo, config, net, { t ->
+            TaskRun { if (t.id == ids[0]) done(t.id) else TaskOutcome.Failed(StrawError(ErrorCode.E05, "lost")) }
+        }, notifier).runUntilIdle()
+        assertEquals(listOf("Private download", "Private download", "e.org", "Shown", "e.org"), ids.map { titles[it] })
+        assertTrue(repo.requeueFailed(ids[1], request("https://e.org/2", "Now normal", false)))
+        assertEquals("Now normal", repo.get(ids[1])!!.publicName)
+        // The old title came from the private tab.
+        val again = repo.insert(listOf(request("https://e.org/6", "Hidden", true))).single()
+        repo.transition(again, TaskStatus.DOWNLOADING)
+        repo.transition(again, TaskStatus.FAILED, error = StrawError(ErrorCode.E05, "lost"))
+        assertTrue(repo.requeueFailed(again, request("https://e.org/6", null, false)))
+        assertEquals("e.org", repo.get(again)!!.publicName)
     }
 
     /** Only then may the last copy of a one-time download go. */

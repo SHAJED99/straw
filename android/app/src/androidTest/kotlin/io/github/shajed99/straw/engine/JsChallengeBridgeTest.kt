@@ -63,6 +63,28 @@ class JsChallengeBridgeTest {
         assertEquals("${4 shl 20}", post(port, token, big).second)
     }
 
+    /** Another app may hold connections open. */
+    @Test fun idleConnectionsDoNotKeepTheEngineOut() = runBlocking {
+        assumeTrue("JavaScriptSandbox not supported here", bridge.ensureStarted())
+        val m = Regex("port=(\\d+);token=(\\d{32})").find(bridge.ytDlpArgs()[3])!!
+        val port = m.groupValues[1].toInt()
+        val idle = List(200) { Socket("127.0.0.1", port) }
+        try {
+            val start = System.currentTimeMillis()
+            assertEquals(200 to "42", post(port, m.groupValues[2], "console.log(6 * 7)"))
+            assertTrue("answered at once", System.currentTimeMillis() - start < 5_000)
+            val threads = Thread.getAllStackTraces().keys.count { it.name == "straw-jsc-req" }
+            assertTrue("$threads threads", threads <= 20)
+            Socket("127.0.0.1", port).use { s ->
+                s.soTimeout = 5_000
+                runCatching { s.getOutputStream().write(("POST / HTTP/1.1\r\n" + "a: b\r\n".repeat(500)).toByteArray()) }
+                assertEquals("endless headers get no answer", -1, runCatching { s.getInputStream().read() }.getOrDefault(-1))
+            }
+        } finally {
+            idle.forEach { it.close() }
+        }
+    }
+
     @Test fun installsThePlugin() {
         bridge.installPlugin()
         val f = File(ctx.filesDir, "ytdlp-plugins/straw/yt_dlp_plugins/extractor/straw_jsc.py")

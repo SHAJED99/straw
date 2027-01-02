@@ -85,6 +85,7 @@ class TaskRepository(
                 subtitleLangs = r.subtitleLangs.joinToString(","),
                 infoToken = r.infoToken,
                 fileRequest = r.fileTask()?.toJson(),
+                secret = r.secret,
                 createdAtMs = now,
                 updatedAtMs = now,
                 customName = FileNamer.cleanCustomName(r.outputName),
@@ -112,7 +113,8 @@ class TaskRepository(
         return move(id, TaskStatus.QUEUED, null, null) {
             it.copy(
                 sourceUrl = r.url,
-                title = r.title ?: it.title,
+                // What a private tab called it stays private.
+                title = r.title ?: it.title.takeIf { _ -> r.secret || !it.secret },
                 thumbnailUrl = r.thumbnailUrl ?: it.thumbnailUrl,
                 durationSec = r.durationSec ?: it.durationSec,
                 kind = r.choice.kind,
@@ -121,6 +123,7 @@ class TaskRepository(
                 subtitleLangs = r.subtitleLangs.joinToString(","),
                 infoToken = r.infoToken,
                 fileRequest = r.fileTask()?.toJson(),
+                secret = r.secret,
                 customName = FileNamer.cleanCustomName(r.outputName),
                 customTreeUri = FileNamer.cleanTreeUri(r.outputTreeUri),
                 formatLabel = null,
@@ -395,3 +398,5 @@ class TaskRepository(
 
 /** The file the browser asked for; null for a video. */
 internal fun EnqueueRequest.fileTask() = file?.let { FileTask(it.name, it.mimeType, it.sizeBytes, it.userAgent, it.referer, it.isPrivate) }
+
+internal val EnqueueRequest.secret get() = isPrivate == true || file?.isPrivate == true

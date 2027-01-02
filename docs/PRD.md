@@ -50,7 +50,7 @@ Progress and failure notifications open the queue. A completion opens the saved 
 3. Show title, thumbnail, duration and file size when available. Offer only supported video qualities and audio formats. A single direct file can show **Original**. Unknown sizes stay unspecified.
 4. Let the user edit the filename and choose a permitted folder. **Download** adds one task, even if tapped twice. Quick download never skips this review. Cancel returns to the page without a task.
 
-**Private tabs.** Explain that saved files remain in Downloads and the destination folder. Closing the last private tab clears private browsing data. Screenshots, screen recording and mirroring show a black screen for private tabs unless the user turns on **Show private tabs in screenshots**. A locked file vault (FR-17) is separate. VPN, remote tab sync and locked file storage are left for separate decisions.
+**Private tabs.** Explain that saved files remain in Downloads and the destination folder. Closing the last private tab clears private browsing data. Screenshots, screen recording and mirroring show a black screen for private tabs unless the user turns on **Show private tabs in screenshots**. Notifications call a video or file from a private tab "Private download". A locked file vault (FR-17) is separate. VPN, remote tab sync and locked file storage are left for separate decisions.
 
 **Reference check.** On Aloha 5.8.1 the sample opened a filename and folder form from both long press and full screen. The media toolbar is also described in [Aloha's Android guide](https://community.alohabrowser.com/knowledge-base/article/how-to-download-videos-5). Quality selection uses Straw's existing picker. See [browser checks](BROWSER-QA.md) for test status.
 

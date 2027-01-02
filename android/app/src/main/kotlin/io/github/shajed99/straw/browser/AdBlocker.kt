@@ -51,10 +51,12 @@ internal class AdBlocker(context: Context, private val store: BrowserStore) {
     private fun spares(site: String, secret: Boolean) =
         (if (secret) secretChoices[site] else null)?.not() ?: (site in store.adsAllowed)
 
-    /** Loads of a site's service worker belong to no tab. */
+    /** Loads of a site's service worker belong to no tab. They may go only where a page's may, also with the blocker off. */
     fun worker(secret: Boolean) = object : ServiceWorkerClient() {
-        override fun shouldInterceptRequest(request: WebResourceRequest): WebResourceResponse? =
-            if (blocks(request, null, null, secret)) refusal() else BrowserFixture.answer?.invoke(request.url.toString())
+        override fun shouldInterceptRequest(request: WebResourceRequest): WebResourceResponse? = when {
+            BrowserSource.page(request.url.toString()) == null || blocks(request, null, null, secret) -> refusal()
+            else -> BrowserFixture.answer?.invoke(request.url.toString())
+        }
     }
 
     companion object {

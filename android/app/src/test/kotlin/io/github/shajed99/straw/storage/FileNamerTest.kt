@@ -16,6 +16,25 @@ class FileNamerTest {
         assertEquals("abc123", FileNamer.sanitize("???...", "abc123"))
     }
 
+    /** The id comes from the site too. */
+    @Test fun anIdCannotNameAnotherFolder() {
+        for (id in listOf("../../DCIM/x", "..\\..\\x", "/sdcard/x", "..", "...", ".", "a/../../b", "x\u0000/y", "/", "")) {
+            val name = FileNamer.baseName("***", "???", id, "mp4")
+            assertTrue("$id gave $name", name.isNotEmpty() && name.none { it in "/\\\u0000" } && !name.startsWith("."))
+            val dir = java.io.File("Straw")
+            assertEquals(dir, FileNamer.inside(dir, FileNamer.unique(name, "mp4") { false }).parentFile)
+        }
+        assertEquals("download", FileNamer.baseName(null, null, "..", "mp4"))
+        assertTrue(FileNamer.sanitize(null, "文".repeat(300)).toByteArray().size <= 200)
+        assertEquals("", FileNamer.sanitize("??", ""))
+    }
+
+    @Test fun aNameThatLeavesItsFolderIsRefused() {
+        for (bad in listOf("", ".", "..", "../x.mp4", "a/b.mp4", "a\\b.mp4", "x.mp4/../../y")) {
+            assertTrue(bad, runCatching { FileNamer.inside(java.io.File("Straw"), bad) }.isFailure)
+        }
+    }
+
     @Test fun cutsTo120WithoutSplittingAnEmoji() {
         assertEquals(120, FileNamer.sanitize("x".repeat(200), "id").length)
         val s = FileNamer.sanitize("x".repeat(119) + "😀" + "y", "id")

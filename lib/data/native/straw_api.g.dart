@@ -730,6 +730,7 @@ class EnqueueRequest {
     this.outputName,
     this.outputTreeUri,
     this.file,
+    this.isPrivate,
   });
 
   String url;
@@ -754,6 +755,8 @@ class EnqueueRequest {
 
   FileRequest? file;
 
+  bool? isPrivate;
+
   List<Object?> _toList() {
     return <Object?>[
       url,
@@ -767,6 +770,7 @@ class EnqueueRequest {
       outputName,
       outputTreeUri,
       file,
+      isPrivate,
     ];
   }
 
@@ -787,6 +791,7 @@ class EnqueueRequest {
       outputName: result[8] as String?,
       outputTreeUri: result[9] as String?,
       file: result[10] as FileRequest?,
+      isPrivate: result[11] as bool?,
     );
   }
 
@@ -799,7 +804,7 @@ class EnqueueRequest {
     if (identical(this, other)) {
       return true;
     }
-    return _deepEquals(url, other.url) && _deepEquals(normalisedUrl, other.normalisedUrl) && _deepEquals(title, other.title) && _deepEquals(thumbnailUrl, other.thumbnailUrl) && _deepEquals(durationSec, other.durationSec) && _deepEquals(choice, other.choice) && _deepEquals(subtitleLangs, other.subtitleLangs) && _deepEquals(infoToken, other.infoToken) && _deepEquals(outputName, other.outputName) && _deepEquals(outputTreeUri, other.outputTreeUri) && _deepEquals(file, other.file);
+    return _deepEquals(url, other.url) && _deepEquals(normalisedUrl, other.normalisedUrl) && _deepEquals(title, other.title) && _deepEquals(thumbnailUrl, other.thumbnailUrl) && _deepEquals(durationSec, other.durationSec) && _deepEquals(choice, other.choice) && _deepEquals(subtitleLangs, other.subtitleLangs) && _deepEquals(infoToken, other.infoToken) && _deepEquals(outputName, other.outputName) && _deepEquals(outputTreeUri, other.outputTreeUri) && _deepEquals(file, other.file) && _deepEquals(isPrivate, other.isPrivate);
   }
 
   @override
@@ -808,7 +813,7 @@ class EnqueueRequest {
 
   @override
   String toString() {
-    return 'EnqueueRequest(url: $url, normalisedUrl: $normalisedUrl, title: $title, thumbnailUrl: $thumbnailUrl, durationSec: $durationSec, choice: $choice, subtitleLangs: $subtitleLangs, infoToken: $infoToken, outputName: $outputName, outputTreeUri: $outputTreeUri, file: $file)';
+    return 'EnqueueRequest(url: $url, normalisedUrl: $normalisedUrl, title: $title, thumbnailUrl: $thumbnailUrl, durationSec: $durationSec, choice: $choice, subtitleLangs: $subtitleLangs, infoToken: $infoToken, outputName: $outputName, outputTreeUri: $outputTreeUri, file: $file, isPrivate: $isPrivate)';
   }
 }
 

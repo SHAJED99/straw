@@ -751,7 +751,8 @@ data class EnqueueRequest (
   val infoToken: String? = null,
   val outputName: String? = null,
   val outputTreeUri: String? = null,
-  val file: FileRequest? = null
+  val file: FileRequest? = null,
+  val isPrivate: Boolean? = null
 )
  {
   companion object {
@@ -767,7 +768,8 @@ data class EnqueueRequest (
       val outputName = pigeonVar_list[8] as String?
       val outputTreeUri = pigeonVar_list[9] as String?
       val file = pigeonVar_list[10] as FileRequest?
-      return EnqueueRequest(url, normalisedUrl, title, thumbnailUrl, durationSec, choice, subtitleLangs, infoToken, outputName, outputTreeUri, file)
+      val isPrivate = pigeonVar_list[11] as Boolean?
+      return EnqueueRequest(url, normalisedUrl, title, thumbnailUrl, durationSec, choice, subtitleLangs, infoToken, outputName, outputTreeUri, file, isPrivate)
     }
   }
   fun toList(): List<Any?> {
@@ -783,6 +785,7 @@ data class EnqueueRequest (
       outputName,
       outputTreeUri,
       file,
+      isPrivate,
     )
   }
   override fun equals(other: Any?): Boolean {
@@ -793,7 +796,7 @@ data class EnqueueRequest (
       return true
     }
     val other = other as EnqueueRequest
-    return StrawApiPigeonUtils.deepEquals(this.url, other.url) && StrawApiPigeonUtils.deepEquals(this.normalisedUrl, other.normalisedUrl) && StrawApiPigeonUtils.deepEquals(this.title, other.title) && StrawApiPigeonUtils.deepEquals(this.thumbnailUrl, other.thumbnailUrl) && StrawApiPigeonUtils.deepEquals(this.durationSec, other.durationSec) && StrawApiPigeonUtils.deepEquals(this.choice, other.choice) && StrawApiPigeonUtils.deepEquals(this.subtitleLangs, other.subtitleLangs) && StrawApiPigeonUtils.deepEquals(this.infoToken, other.infoToken) && StrawApiPigeonUtils.deepEquals(this.outputName, other.outputName) && StrawApiPigeonUtils.deepEquals(this.outputTreeUri, other.outputTreeUri) && StrawApiPigeonUtils.deepEquals(this.file, other.file)
+    return StrawApiPigeonUtils.deepEquals(this.url, other.url) && StrawApiPigeonUtils.deepEquals(this.normalisedUrl, other.normalisedUrl) && StrawApiPigeonUtils.deepEquals(this.title, other.title) && StrawApiPigeonUtils.deepEquals(this.thumbnailUrl, other.thumbnailUrl) && StrawApiPigeonUtils.deepEquals(this.durationSec, other.durationSec) && StrawApiPigeonUtils.deepEquals(this.choice, other.choice) && StrawApiPigeonUtils.deepEquals(this.subtitleLangs, other.subtitleLangs) && StrawApiPigeonUtils.deepEquals(this.infoToken, other.infoToken) && StrawApiPigeonUtils.deepEquals(this.outputName, other.outputName) && StrawApiPigeonUtils.deepEquals(this.outputTreeUri, other.outputTreeUri) && StrawApiPigeonUtils.deepEquals(this.file, other.file) && StrawApiPigeonUtils.deepEquals(this.isPrivate, other.isPrivate)
   }
 
   override fun hashCode(): Int {
@@ -809,10 +812,11 @@ data class EnqueueRequest (
     result = 31 * result + StrawApiPigeonUtils.deepHash(this.outputName)
     result = 31 * result + StrawApiPigeonUtils.deepHash(this.outputTreeUri)
     result = 31 * result + StrawApiPigeonUtils.deepHash(this.file)
+    result = 31 * result + StrawApiPigeonUtils.deepHash(this.isPrivate)
     return result
   }
   override fun toString(): String {
-    return "EnqueueRequest(url=$url, normalisedUrl=$normalisedUrl, title=$title, thumbnailUrl=$thumbnailUrl, durationSec=$durationSec, choice=$choice, subtitleLangs=$subtitleLangs, infoToken=$infoToken, outputName=$outputName, outputTreeUri=$outputTreeUri, file=$file)"
+    return "EnqueueRequest(url=$url, normalisedUrl=$normalisedUrl, title=$title, thumbnailUrl=$thumbnailUrl, durationSec=$durationSec, choice=$choice, subtitleLangs=$subtitleLangs, infoToken=$infoToken, outputName=$outputName, outputTreeUri=$outputTreeUri, file=$file, isPrivate=$isPrivate)"
   }
 }
 

@@ -127,6 +127,7 @@ class EnqueueRequest {
   String? outputName;            // per-task file base name (no folder); null = from title
   String? outputTreeUri;         // per-task SAF tree (content://…); 'standard' = Movies/Straw or Music/Straw; null = folder from settings
   FileRequest? file;             // required when choice.kind == file
+  bool? isPrivate;               // from a private tab: notifications do not name it
 }
 
 class TaskSnapshot {

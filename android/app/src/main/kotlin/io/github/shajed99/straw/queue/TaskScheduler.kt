@@ -197,13 +197,13 @@ class TaskScheduler(
         }
         // The result must be stored even if a stop arrives now.
         withContext(NonCancellable) {
-            val title = (repo.get(t.id) ?: t).let { it.customName ?: it.title ?: it.sourceUrl }
+            val title = (repo.get(t.id) ?: t).publicName
             when (outcome) {
                 is TaskOutcome.Completed ->
                     if (repo.complete(t.id, outcome.file, outcome.thumbnailPath)) {
                         runCatching { onCompleted(t.id) }.onFailure { Log.w(TAG, "task ${t.id}: cleanup failed", it) }
                         // Of a file the ending says most.
-                        val name = outcome.file.displayName.let { if (t.kind == MediaKind.FILE) it else it.substringBeforeLast('.') }
+                        val name = if (t.secret) title else outcome.file.displayName.let { if (t.kind == MediaKind.FILE) it else it.substringBeforeLast('.') }
                         notifier.taskCompleted(t.id, name, outcome.file)
                     }
                 is TaskOutcome.Failed ->

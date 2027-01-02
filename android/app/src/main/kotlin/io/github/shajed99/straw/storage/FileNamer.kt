@@ -1,5 +1,7 @@
 package io.github.shajed99.straw.storage
 
+import java.io.File
+
 /** File names for saved files (SDD 8.9, SRS-STO-04). Pure. */
 object FileNamer {
     const val MAX_TITLE = 120
@@ -15,29 +17,38 @@ object FileNamer {
     /** [name] would be saved as it is. */
     fun fits(name: String) = plain(name).let { sanitize(it, it) == it }
 
-    fun sanitize(title: String?, fallbackId: String): String {
-        if (title.isNullOrBlank()) return fallbackId
-        var s = plain(title)
+    /** [fallbackId] comes from the site like the title, so it gets the same treatment. Empty when neither is usable. */
+    fun sanitize(title: String?, fallbackId: String): String = cut(plain(title.orEmpty())).ifEmpty { cut(plain(fallbackId)) }
+
+    private fun cut(plain: String): String {
+        var s = plain
         if (s.length > MAX_TITLE) {
             var end = MAX_TITLE
             if (Character.isHighSurrogate(s[end - 1])) end--
             s = s.substring(0, end).trimEnd(' ', '.')
         }
         while (s.toByteArray().size > MAX_BYTES) s = s.substring(0, s.offsetByCodePoints(s.length, -1)).trimEnd(' ', '.')
-        return s.ifEmpty { fallbackId }
+        return s
+    }
+
+    /** [name] in [dir]. Fails for a name that would leave it. */
+    fun inside(dir: File, name: String): File {
+        require(name.isNotEmpty() && name != "." && name != ".." && name.none { it == '/' || it == '\\' || it == '\u0000' }) { "not a file name" }
+        return File(dir, name)
     }
 
     /**
      * Base name for a saved file: the per-task [customName] when it has something usable
      * left after sanitising (a trailing '.<ext>' matching the output type is dropped, since
-     * the extension always comes from the format), else the sanitised [title], else [fallbackId].
+     * the extension always comes from the format), else the sanitised [title], else [fallbackId],
+     * else "download".
      */
     fun baseName(customName: String?, title: String?, fallbackId: String, ext: String): String {
         val fromTitle = sanitize(title, fallbackId)
         val custom = customName?.trim()?.let {
             if (ext.isNotEmpty() && it.endsWith(".$ext", ignoreCase = true)) it.dropLast(ext.length + 1) else it
         }
-        return sanitize(custom, fromTitle)
+        return sanitize(custom, fromTitle).ifEmpty { "download" }
     }
 
     /** A per-task name from EnqueueRequest: trimmed, null when blank. */

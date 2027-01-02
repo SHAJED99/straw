@@ -1,5 +1,6 @@
 package io.github.shajed99.straw.pipeline
 
+import io.github.shajed99.straw.bridge.media
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -32,5 +33,12 @@ class YtInfoTest {
         assertTrue(info.isPlaylist)
         assertEquals(120, info.playlistCount)
         assertEquals(listOf("public", "private"), info.entries!!.map { it.availability })
+    }
+
+    /** The title becomes a file name; an address may hold a key. */
+    @Test fun aVideoWithoutATitleIsCalledByItsSite() {
+        val url = "https://videos.example.org/v?key=abc"
+        for (title in listOf(null, " ")) assertEquals("videos.example.org", YtInfo(type = "playlist", id = "1", title = title).media(url, "t", false).title)
+        assertEquals("Clip", YtInfo(type = "playlist", id = "1", title = "Clip").media(url, "t", false).title)
     }
 }

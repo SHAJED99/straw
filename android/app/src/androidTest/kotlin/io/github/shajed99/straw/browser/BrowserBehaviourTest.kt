@@ -1717,6 +1717,27 @@ class NewBrowserTest : BrowserBehaviour() {
         SystemClock.sleep(300)
     }
 
+    /** Also with the blocker off: a worker may ask for nothing that its page may not. */
+    @Test fun aServiceWorkerReachesOnlyPublicAddresses() {
+        ads(false)
+        val inside = listOf("https://127.0.0.1/in.png", "https://192.168.0.1/in.png", "https://router.local/in.png", "https://site.example.org:8443/in.png")
+        BrowserFixture.answer.let { before ->
+            BrowserFixture.answer = { url ->
+                if (url.endsWith("/sw2.js")) { requests += url; WebResourceResponse("text/javascript", "utf-8",
+                    ("onmessage=e=>Promise.allSettled([" + (inside + "https://pictures.example.org/w.png").joinToString(",") { "fetch('$it',{mode:'no-cors'})" } +
+                        "]).then(()=>e.source.postMessage('done'))").byteInputStream()) }
+                else before!!(url)
+            }
+        }
+        open("/one")
+        js("navigator.serviceWorker.onmessage=e=>window.worked=e.data;navigator.serviceWorker.register('/sw2.js').then(()=>navigator.serviceWorker.ready).then(r=>r.active.postMessage('go'))")
+        waitFor("the worker") { js("window.worked") == "\"done\"" }
+        assertTrue("$requests", asked("w.png"))
+        assertFalse("$requests", asked("in.png"))
+        js("navigator.serviceWorker.getRegistrations().then(a=>a.forEach(r=>r.unregister()))")
+        SystemClock.sleep(300)
+    }
+
     @Test fun anEmptyWindowIsNoTabUntilItsPageComes() {
         page("/one", "<div id=a onclick=\"w=window.open('about:blank')\" style='padding:40px'>Pay</div>")
         open("/one")

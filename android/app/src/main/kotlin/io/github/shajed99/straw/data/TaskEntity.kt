@@ -4,6 +4,7 @@ import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.Index
 import androidx.room.PrimaryKey
+import io.github.shajed99.straw.browser.WebAddress
 import io.github.shajed99.straw.bridge.AudioFormat
 import io.github.shajed99.straw.bridge.MediaKind
 import io.github.shajed99.straw.bridge.TaskStage
@@ -57,4 +58,14 @@ data class TaskEntity(
     val customTreeUri: String? = null,
     /** FileTask as JSON, for a file that is no video (DB v3). */
     val fileRequest: String? = null,
-)
+    /** Chosen in a private tab (DB v4). */
+    @ColumnInfo(defaultValue = "0") val secret: Boolean = false,
+) {
+    /** What a notification calls it: others may see the screen, and a link can hold more than a name. */
+    val publicName: String
+        get() = if (secret) SECRET_NAME else listOfNotNull(customName, title)
+            // A video without a title got its address instead.
+            .firstOrNull { it.isNotBlank() && "://" !in it } ?: WebAddress.parse(sourceUrl)?.host ?: "Download"
+
+    companion object { const val SECRET_NAME = "Private download" }
+}
