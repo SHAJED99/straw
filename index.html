@@ -43,6 +43,7 @@
     .download { background:#8cebc9; color:#062c25; border-radius:36px; display:inline-flex; gap:10px; align-items:center; padding:16px 28px; text-decoration:none; font-weight:700 }
     .download:hover { background:#b8ffdf }
     small { display:block; text-wrap:balance; margin-top:14px; font-size:14px; color:#b1c6c0 }
+    .count { margin:14px 0 0; color:#a9f3d9; font-weight:600 }
     section { padding:44px 0; border-top:1px solid #ffffff1a }
     h2 { margin:0 0 8px; font-size:clamp(26px,5vw,36px); letter-spacing:-.035em; line-height:1.2 }
     h3 { margin:0 0 8px; font-size:19px; letter-spacing:-.01em; color:#a9f3d9 }
@@ -105,6 +106,7 @@
           <svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/></svg>
           Download for Android
         </a>
+        <p class="count" id="count" hidden></p>
         <small>Free · No ads in the app · No account · Android 8 or newer<br><a href="#install">Which file do I need?</a></small>
       </div>
 
@@ -297,6 +299,22 @@
       this.replaceWith(box);
       frame.focus();
     });
+
+    // Adds up the app files of every release on GitHub. The line stays hidden below 1,000 and when GitHub doesn't answer.
+    var SHOW_FROM = 1000;
+    fetch('https://api.github.com/repos/SHAJED99/straw/releases?per_page=100')
+      .then(function (reply) { if (!reply.ok) throw new Error(reply.status); return reply.json(); })
+      .then(function (releases) {
+        var total = 0;
+        releases.forEach(function (release) {
+          release.assets.forEach(function (file) { if (/\.apk$/.test(file.name)) total += file.download_count; });
+        });
+        if (total < SHOW_FROM) return;
+        var line = document.getElementById('count');
+        line.textContent = total.toLocaleString('en') + ' downloads';
+        line.hidden = false;
+      })
+      .catch(function () {});
   </script>
 </body>
 </html>
