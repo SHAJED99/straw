@@ -1087,9 +1087,22 @@ void main() {
     await tester.pumpAndSettle();
     final report = reportIssue(controller);
     await tester.pumpAndSettle();
+    await tester.enterText(
+      find.widgetWithText(TextField, 'Website'),
+      'https://example.com/private?id=1',
+    );
+    await tester.enterText(
+      find.widgetWithText(TextField, 'Steps'),
+      'Held the video',
+    );
+    await tester.tap(find.text('Next'));
+    await tester.pumpAndSettle();
     expect(
       tester.widget<SelectableText>(find.byType(SelectableText)).data,
-      contains('Lookup HTTP 403'),
+      allOf(
+        contains('Lookup HTTP 403'),
+        startsWith('Website: example.com\nWhat I tapped: Held the video\n'),
+      ),
     );
     expect(calls.map((e) => e.method), ['read']);
     await tester.tap(find.text('Share'));
@@ -1098,6 +1111,76 @@ void main() {
     expect(calls.last.method, 'share');
     expect(calls.last.arguments, contains('Android API 33'));
     expect(calls.last.arguments, isNot(contains('https://')));
+    await tester.pumpWidget(const SizedBox());
+    Get.delete<DownloadController>();
+    await tester.pumpAndSettle();
+  });
+
+  testWidgets('the questions hold at 320 dp, 200% text and a keyboard', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(320, 640);
+    tester.view.viewInsets = const FakeViewPadding(bottom: 280);
+    tester.platformDispatcher.textScaleFactorTestValue = 2;
+    addTearDown(tester.view.reset);
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    for (final questions in const [ReportQuestions(), IdeaQuestions()]) {
+      await tester.pumpWidget(MaterialApp(home: questions));
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      await tester.ensureVisible(find.byType(TextField).last);
+      await tester.pumpAndSettle();
+      expect(find.text('Next').hitTestable(), findsOneWidget);
+      expect(find.byType(TextField).last.hitTestable(), findsOneWidget);
+    }
+  });
+
+  testWidgets('an idea needs words and carries no errors or phone details', (
+    tester,
+  ) async {
+    final calls = <MethodCall>[];
+    final messenger = tester.binding.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(Diagnostics.channel, (call) async {
+      if (call.method != 'record') calls.add(call);
+      return call.method == 'read' ? 'Lookup HTTP 403' : null;
+    });
+    addTearDown(
+      () => messenger.setMockMethodCallHandler(Diagnostics.channel, null),
+    );
+    final controller = Get.put(
+      DownloadController(
+        FakeApi(),
+        AppDatabase(NativeDatabase.memory()),
+        const Stream.empty(),
+      ),
+    );
+    await tester.pumpWidget(const StrawApp());
+    await tester.pumpAndSettle();
+    final idea = suggestIdea(controller);
+    await tester.pumpAndSettle();
+    final next = find.widgetWithText(FilledButton, 'Next');
+    expect(tester.widget<FilledButton>(next).onPressed, isNull);
+    await tester.enterText(
+      find.widgetWithText(TextField, 'Your idea'),
+      'Save at night',
+    );
+    await tester.pump();
+    await tester.tap(next);
+    await tester.pumpAndSettle();
+    expect(calls, isEmpty);
+    await tester.tap(find.text('Share'));
+    await tester.pumpAndSettle();
+    await idea;
+    expect(calls.single.method, 'shareIdea');
+    expect(
+      calls.single.arguments,
+      allOf(
+        contains('Save at night'),
+        isNot(contains('403')),
+        isNot(contains('Android')),
+      ),
+    );
     await tester.pumpWidget(const SizedBox());
     Get.delete<DownloadController>();
     await tester.pumpAndSettle();

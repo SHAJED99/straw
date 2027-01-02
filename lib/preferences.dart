@@ -1,4 +1,5 @@
 import 'core/diagnostics.dart';
+import 'core/report.dart';
 import 'package:flutter/services.dart';
 import 'package:get/get.dart';
 import 'package:material_ui/material_ui.dart';
@@ -338,7 +339,16 @@ Future<void> reportIssue(
   final category = Diagnostics.classify(
     task?.rawError ?? c.lastFailure?.message ?? '',
   );
-  final report = [
+  final context = Get.key.currentState?.overlay?.context;
+  if (context == null || !context.mounted) return;
+  final answers = await showDialog<(String, String)>(
+    context: context,
+    builder: (_) => const ReportQuestions(),
+  );
+  if (answers == null || !context.mounted) return;
+  final site = Report.site(answers.$1);
+  final told = Report.answers(site, answers.$2);
+  final details = [
     'Straw ${device.appVersion} (${device.versionCode})',
     'Engine ${c.engine.value?.version ?? 'unknown'}',
     'Android API ${device.sdkInt} · ${device.manufacturer} ${device.model}',
@@ -349,8 +359,7 @@ Future<void> reportIssue(
     if (history.isNotEmpty) 'Recent errors (UTC)' else 'No recent errors',
     history,
   ].join('\n');
-  final context = Get.key.currentState?.overlay?.context;
-  if (context == null || !context.mounted) return;
+  final report = '$told\n\n$details';
   final action = await showDialog<String>(
     context: context,
     builder: (dialog) => AlertDialog(
@@ -360,7 +369,7 @@ Future<void> reportIssue(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             const Text(
-              'Up to 20 recent errors are kept on this device. Choose what to do with this report.',
+              'Up to 20 recent errors are kept on this device. Choose what to do with this report. GitHub draft sends it to GitHub, where it becomes public when you post it.',
             ),
             const SizedBox(height: 12),
             SelectableText(report, style: const TextStyle(fontSize: 13)),
@@ -402,18 +411,231 @@ Future<void> reportIssue(
     case 'share':
       await Diagnostics.share(report);
     case 'issue':
-      final draft = report.length > 1200
-          ? '${report.substring(0, 1200)}…'
-          : report;
+      final draft = details.length > 1200
+          ? '${details.substring(0, 1200)}…'
+          : details;
       await launchUrl(
-        Uri.https('github.com', '/$repo/issues/new', {
-          'title': 'Straw $code',
-          'body': 'What happened?\n\nSteps to reproduce\n\n$draft',
-        }),
+        Report.draft(
+          repo,
+          Report.title(code, site),
+          '$told\n\nWhat happened?\n\n\n$draft',
+        ),
         mode: LaunchMode.externalApplication,
       );
   }
 });
+
+/// Asks what a report needs to be of use. Both answers may stay empty.
+class ReportQuestions extends StatefulWidget {
+  const ReportQuestions({super.key});
+  @override
+  State<ReportQuestions> createState() => _ReportQuestionsState();
+}
+
+class _ReportQuestionsState extends State<ReportQuestions> {
+  final site = TextEditingController(), steps = TextEditingController();
+
+  @override
+  void dispose() {
+    site.dispose();
+    steps.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+    title: const Text('Report a problem'),
+    scrollable: true,
+    content: Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const Text(
+          'These answers help to find the problem. You can read the whole report before you send it.',
+        ),
+        const SizedBox(height: 16),
+        const Text('Which website?'),
+        const SizedBox(height: 8),
+        TextField(
+          controller: site,
+          keyboardType: TextInputType.url,
+          textInputAction: TextInputAction.next,
+          autocorrect: false,
+          decoration: const InputDecoration(
+            labelText: 'Website',
+            hintText: 'example.com',
+            helperText: 'Only its name is used, not the full link.',
+            helperMaxLines: 3,
+            border: OutlineInputBorder(),
+          ),
+        ),
+        const SizedBox(height: 16),
+        const Text('What did you tap?'),
+        const SizedBox(height: 8),
+        TextField(
+          controller: steps,
+          minLines: 2,
+          maxLines: 4,
+          maxLength: 300,
+          textCapitalization: TextCapitalization.sentences,
+          decoration: const InputDecoration(
+            labelText: 'Steps',
+            helperText: 'Leave out private links and personal details.',
+            helperMaxLines: 3,
+            border: OutlineInputBorder(),
+          ),
+        ),
+      ],
+    ),
+    actions: [
+      TextButton(
+        onPressed: () => Navigator.pop(context),
+        child: const Text('Cancel'),
+      ),
+      FilledButton(
+        onPressed: () => Navigator.pop(context, (site.text, steps.text)),
+        child: const Text('Next'),
+      ),
+    ],
+  );
+}
+
+/// Asks for an idea and shows it whole. It leaves Straw only when the user
+/// copies it, shares it or opens the GitHub draft.
+Future<void> suggestIdea(DownloadController c) => c.guard(() async {
+  final version = (await c.api.deviceInfo()).appVersion;
+  final context = Get.key.currentState?.overlay?.context;
+  if (context == null || !context.mounted) return;
+  final answers = await showDialog<(String, String)>(
+    context: context,
+    builder: (_) => const IdeaQuestions(),
+  );
+  if (answers == null || !context.mounted) return;
+  final text = Report.idea(answers.$1, answers.$2, version);
+  final action = await showDialog<String>(
+    context: context,
+    builder: (dialog) => AlertDialog(
+      title: const Text('Review your idea'),
+      scrollable: true,
+      content: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Text(
+            'GitHub draft sends this text to GitHub. It becomes public when you post it there, which needs an account.',
+          ),
+          const SizedBox(height: 12),
+          SelectableText(text, style: const TextStyle(fontSize: 13)),
+        ],
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(dialog, 'copy'),
+          child: const Text('Copy'),
+        ),
+        TextButton(
+          onPressed: () => Navigator.pop(dialog, 'issue'),
+          child: const Text('GitHub draft'),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.pop(dialog, 'share'),
+          child: const Text('Share'),
+        ),
+        TextButton(
+          onPressed: () => Navigator.pop(dialog),
+          child: const Text('Close'),
+        ),
+      ],
+    ),
+  );
+  switch (action) {
+    case 'copy':
+      await Clipboard.setData(ClipboardData(text: text));
+      await c.api.showToast('Idea copied');
+    case 'share':
+      await Diagnostics.channel.invokeMethod<void>('shareIdea', text);
+    case 'issue':
+      await launchUrl(
+        Report.draft(repo, Report.ideaTitle(answers.$1), text),
+        mode: LaunchMode.externalApplication,
+      );
+  }
+});
+
+/// The idea itself is needed, the reason may stay empty.
+class IdeaQuestions extends StatefulWidget {
+  const IdeaQuestions({super.key});
+  @override
+  State<IdeaQuestions> createState() => _IdeaQuestionsState();
+}
+
+class _IdeaQuestionsState extends State<IdeaQuestions> {
+  final idea = TextEditingController(), why = TextEditingController();
+
+  @override
+  void dispose() {
+    idea.dispose();
+    why.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+    title: const Text('Suggest an idea'),
+    scrollable: true,
+    content: Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const Text('You can read the whole text before you send it.'),
+        const SizedBox(height: 16),
+        const Text('What would you like Straw to do?'),
+        const SizedBox(height: 8),
+        TextField(
+          controller: idea,
+          minLines: 2,
+          maxLines: 5,
+          maxLength: 400,
+          textCapitalization: TextCapitalization.sentences,
+          decoration: const InputDecoration(
+            labelText: 'Your idea',
+            border: OutlineInputBorder(),
+          ),
+        ),
+        const SizedBox(height: 16),
+        const Text('How would it help you?'),
+        const SizedBox(height: 8),
+        TextField(
+          controller: why,
+          minLines: 2,
+          maxLines: 4,
+          maxLength: 200,
+          textCapitalization: TextCapitalization.sentences,
+          decoration: const InputDecoration(
+            labelText: 'Reason',
+            helperText: 'You can leave this empty.',
+            helperMaxLines: 3,
+            border: OutlineInputBorder(),
+          ),
+        ),
+      ],
+    ),
+    actions: [
+      TextButton(
+        onPressed: () => Navigator.pop(context),
+        child: const Text('Cancel'),
+      ),
+      ValueListenableBuilder(
+        valueListenable: idea,
+        builder: (context, value, _) => FilledButton(
+          onPressed: value.text.trim().isEmpty
+              ? null
+              : () => Navigator.pop(context, (idea.text, why.text)),
+          child: const Text('Next'),
+        ),
+      ),
+    ],
+  );
+}
 
 class AboutSection extends GetView<DownloadController> {
   const AboutSection({super.key});
@@ -453,8 +675,13 @@ class AboutSection extends GetView<DownloadController> {
     ),
     ListTile(
       title: const Text('Report a problem'),
-      subtitle: const Text('Review, share or clear recent errors'),
+      subtitle: const Text("Something doesn't work"),
       onTap: () => reportIssue(controller),
+    ),
+    ListTile(
+      title: const Text('Suggest an idea'),
+      subtitle: const Text('Tell us what would make Straw better'),
+      onTap: () => suggestIdea(controller),
     ),
   ]);
 }

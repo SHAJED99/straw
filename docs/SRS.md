@@ -147,7 +147,7 @@ Screen content and wording are defined in the PRD.
 | SRS-SW-06 | PackageInstaller | App updates | See SRS-UPD. |
 | SRS-SW-07 | GitHub REST API | App update check | `GET https://api.github.com/repos/SHAJED99/straw/releases/latest` |
 | SRS-SW-08 | GitHub Releases of yt-dlp | Engine update | Stable channel releases, verified with the published `SHA2-256SUMS`. |
-| SRS-SW-09 | GitHub new-issue URL | Report a problem | `https://github.com/SHAJED99/straw/issues/new?title=…&body=…` opened in the user's browser. |
+| SRS-SW-09 | GitHub new-issue URL | Report a problem, Suggest an idea | `https://github.com/SHAJED99/straw/issues/new?title=…&body=…` opened in the user's browser. |
 
 The repository is `SHAJED99/straw`, passed at build time as `STRAW_REPO` so a fork can point at its own repository.
 
@@ -363,14 +363,15 @@ Task states and allowed transitions are those in the PRD state diagram.
 | SRS-ERR-01 | The native layer shall map every engine and system failure to exactly one code: E01–E12 as defined in the PRD, or E99. | Must | T |
 | SRS-ERR-02 | Each error shall show the PRD message and actions for its code, and **Copy error log**. | Must | D |
 | SRS-ERR-03 | The error log shall contain app version, engine version, Android version, device model, ABI, error code, the failing URL's domain and the raw error text, cut to 20 KB. It shall not contain full URLs of other tasks. | Must | T |
-| SRS-ERR-04 | **Report a problem** shall open the GitHub new-issue URL with the title and body pre-filled with the error log fields except the domain; nothing shall be sent without the user submitting the issue in the browser. | Should | D |
+| SRS-ERR-04 | **Report a problem** shall open the GitHub new-issue URL with the title and body pre-filled with the error log fields. It shall first ask which website it was and what the user tapped; both answers may stay empty. The website comes only from the user's answer, and only its host is written. Nothing shall leave the app until the user taps **GitHub draft**, **Share** or **Copy**; the address of a draft already holds the text, and the app shall say so. The address shall be at most 7,000 characters. | Should | D |
 
 ### 4.14 About (FR-16)
 
 | ID | Requirement | Pri. | Ver. |
 | --- | --- | --- | --- |
-| SRS-ABT-01 | About shall show app version, engine version, licence (GPL-3.0-or-later), a link to the repository and **Report a problem**. | Should | D |
+| SRS-ABT-01 | About shall show app version, engine version, licence (GPL-3.0-or-later), a link to the repository, **Report a problem** and **Suggest an idea**. | Should | D |
 | SRS-ABT-02 | About shall list the licences of all Dart packages and of the native components (youtubedl-android, yt-dlp, Python, aria2c, LAME, Opus). | Should | I |
+| SRS-ABT-03 | **Suggest an idea** shall ask what Straw should do and how it would help; only the first is required. It shall show the whole text, then offer to copy it, share it or open the GitHub new-issue URL with a title starting with "Idea:". The text shall hold the app version, no error history and no phone details. Nothing shall be sent without the user's action. | Should | T |
 
 ### 4.15 Deferred (FR-17)
 
@@ -465,7 +466,7 @@ All data is stored on the device. Nothing is synced. Each kind of data has one o
 | FR-13 Subtitles | SRS-SUB-01, 02, SRS-STO-05 |
 | FR-14 Settings | SRS-SET-01, 02, SRS-UI-01 |
 | FR-15 Clipboard detection | SRS-INP-05 |
-| FR-16 About | SRS-ABT-01, 02, SRS-ERR-04 |
+| FR-16 About | SRS-ABT-01–03, SRS-ERR-04 |
 | FR-17 Private folder | Deferred (4.15) |
 | FR-18 Languages | Removed; Straw is English only |
 | FR-19 App update | SRS-UPD-01–12, SRS-REL-01–05 |

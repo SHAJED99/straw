@@ -121,7 +121,7 @@ Downloads is one list with **In progress** and **Completed**; the Home and Libra
 | Library | Find and manage saved files | Grid/list toggle; thumbnail, file name, size, duration, date; search; sort (newest, oldest, name, size); filter (All, Video, Audio); long-press for multi-select delete/share | "Nothing downloaded yet." Missing files are removed from the list on refresh |
 | Player | Play saved files | media_kit player: play/pause, seek, ±10 s, speed 0.5–2×, subtitle on/off, fullscreen, rotate | Audio files show artwork and play in the background with media notification |
 | Settings | Defaults and behaviour | See Settings table below | — |
-| About | Open-source info | App version, engine version, licence (GPL-3.0), open-source licences list, GitHub link, **Report a problem** (opens GitHub Issues with version info prefilled) | — |
+| About | Open-source info | App version, engine version, licence (GPL-3.0), open-source licences list, GitHub link, **Report a problem** (asks which website it was and what the user tapped, shows the whole report, then shares it, copies it or opens GitHub Issues with it prefilled), **Suggest an idea** (asks what Straw should do and how it would help, shows the text, then offers the same three ways) | — |
 
 ## Feature requirements
 

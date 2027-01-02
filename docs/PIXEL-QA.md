@@ -24,6 +24,6 @@ At least one format or multi-video selection was offered on seven of the ten lau
 
 ## Reporting a problem
 
-In Settings, open **Report a problem**. Review the preview, then copy it into the support chat or choose an Android share destination. Add the site, what you tapped and what you expected. **GitHub draft** opens a browser with a shortened report. Review it before posting. **Clear history** removes the local event list. The currently selected failed task can still supply its error code until retried or removed.
+In Settings, open **Report a problem**. Answer the two questions and tap **Next**. Review the preview, then copy it into the support chat or choose an Android share destination. Add what you expected. **GitHub draft** opens a browser with a shortened report. Review it before posting. **Clear history** removes the local event list. The currently selected failed task can still supply its error code until retried or removed.
 
 History stores the last 20 events in the app's private preferences, shared by the main app and share sheet. It includes UTC timestamps, operation, error categories and available app frames. The preview adds app, engine and device information. There is no automatic upload. The separate **Copy error log** action contains more detail including the failing domain. Review it before sharing. OS process kills, native signals and some early startup crashes may leave no record.

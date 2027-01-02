@@ -14,4 +14,4 @@ Private tabs use an isolated WebView profile on supported devices. They do not s
 
 ## Clipboard and diagnostics
 
-Clipboard detection is optional and runs when Straw opens or resumes. Recent error reports are stored locally. Review any report before sharing it. Avoid posting private links, account details or screenshots that contain personal information. You can clear reports under **Settings → Report a problem**.
+Clipboard detection is optional and runs when Straw opens or resumes. Recent error reports are stored locally. **Report a problem** asks which website it was and what you tapped. You can leave both empty. If you paste a link, only the website's name goes in the report. **Suggest an idea** holds only your words and the Straw version. Review any report or idea before sharing it. **GitHub draft** opens GitHub with the text already in the address, so GitHub receives it then. It becomes public when you post it. Avoid posting private links, account details or screenshots that contain personal information. You can clear reports under **Settings → Report a problem → Next**.

@@ -49,8 +49,12 @@ object Diagnostics {
                         }
                         "read" -> return@setMethodCallHandler result.success(history())
                         "clear" -> prefs?.edit()?.clear()?.apply()
-                        "share", "shareApp" -> {
-                            val title = if (call.method == "shareApp") "Share Straw" else "Share Straw report"
+                        "share", "shareApp", "shareIdea" -> {
+                            val title = when (call.method) {
+                                "shareApp" -> "Share Straw"
+                                "shareIdea" -> "Share your idea"
+                                else -> "Share Straw report"
+                            }
                             val send = Intent(Intent.ACTION_SEND).setType("text/plain")
                                 .putExtra(Intent.EXTRA_TEXT, call.arguments as String)
                             context.startActivity(Intent.createChooser(send, title))
