@@ -2,9 +2,9 @@
 
 Last updated: 2027-01-03
 
-## Current work: v0.4.1, a small update with security fixes
+## Current work: v0.4.2, a fix for the Update button
 
-**Stable** [v0.4.1](https://github.com/SHAJED99/straw/releases/tag/v0.4.1) is the default Android download since 2027-01-02. [v0.4.0](https://github.com/SHAJED99/straw/releases/tag/v0.4.0), the first stable release with the browser, came out the day before. [v0.1.4](https://github.com/SHAJED99/straw/releases/tag/v0.1.4) on `stable/0.1` was the stable version before it. **Earlier experiment** [v0.2.0](https://github.com/SHAJED99/straw/releases/tag/v0.2.0) has the page viewer. Both are built from `main`. An update of the published v0.1.4 with the published v0.4.0 is still untested.
+**Stable** [v0.4.1](https://github.com/SHAJED99/straw/releases/tag/v0.4.1) is the default Android download since 2027-01-02. [v0.4.0](https://github.com/SHAJED99/straw/releases/tag/v0.4.0), the first stable release with the browser, came out the day before. [v0.1.4](https://github.com/SHAJED99/straw/releases/tag/v0.1.4) on `stable/0.1` was the stable version before it. **Earlier experiment** [v0.2.0](https://github.com/SHAJED99/straw/releases/tag/v0.2.0) has the page viewer. Both are built from `main`. v0.4.2 is being prepared and is not published yet. An update of the published v0.1.4 with the published v0.4.0 is still untested.
 
 ### Decisions and evidence
 
@@ -218,6 +218,7 @@ Legend: `[x]` done · `[ ]` outstanding · *(Should)* may slip to v1.1
 
 | Date | What changed |
 | --- | --- |
+| 2027-01-03 | Prepared v0.4.2 as the next stable release with the fix below. Notes are in `docs/release-notes/0.4.2.md`; they tell people on v0.4.0 and v0.4.1 how to reach the Update button. Analysis is clean and 98 Flutter tests pass. Still to do: sign with the release key, check the draft, publish. |
 | 2027-01-03 | Fixed a grey area in Settings where the **Update** button should be, seen on the Pixel 8 Pro with v0.4.0 when v0.4.1 was offered. The **What's new** row read the saved scroll position of the page as its own state and failed (`PageStorage`); it now has its own key, and so has the **Subtitles** row of a new download. A widget test repeats the fault and fails without the fix. v0.4.0 and v0.4.1 have the fault: there, close Straw completely, open it again and update from the card at the top of Downloads. Not released yet. |
 | 2027-01-02 | Published v0.4.1 as the latest stable release. The four APKs carry the certificate of the earlier releases and higher version codes than v0.4.0; the draft's files were downloaded again and matched before publishing. The latest-release API and redirect lead to v0.4.1. It is the first release whose files GitHub locks. Not tried: installing it over v0.4.0, **Official version** in Settings, and a private download's notification on a real phone. |
 | 2027-01-02 | Prepared v0.4.1 as the next stable release: the security fixes, the official-copy messages, **Report a problem** with questions and **Suggest an idea**. Notes are in `docs/release-notes/0.4.1.md`. On the owner's decision nothing was tested again for the release; the last results are in the rows below. Not tried: these changes in a signed release build or on a real phone. Still to do: sign with the release key, check the draft, publish. |
