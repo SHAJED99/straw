@@ -280,6 +280,7 @@
         <a href="https://github.com/SHAJED99/straw/blob/main/docs/PRIVACY.md">Privacy policy</a>
         <a href="https://github.com/SHAJED99/straw/blob/main/LICENSE">Licence</a>
       </div>
+      <p id="count-small" hidden></p>
       <p>Films in the pictures: <a href="https://commons.wikimedia.org/wiki/File:Caminandes_3_-_Llamigos_-_Blender_Animated_Short.webm">Caminandes 3: Llamigos</a>, Big Buck Bunny and Spring © Blender Foundation, <a href="https://creativecommons.org/licenses/by/3.0/">CC BY 3.0</a> and <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>. Ad blocking uses lists from <a href="https://easylist.to/">EasyList</a>.</p>
     </footer>
   </div>
@@ -300,8 +301,9 @@
       frame.focus();
     });
 
-    // Adds up the app files of every release on GitHub. The line stays hidden below 1,000 and when GitHub doesn't answer.
-    var SHOW_FROM = 1000;
+    // Adds up the app files of every release on GitHub. The number is small in the footer, and moves
+    // under the download button from 1,000 up. Nothing shows when GitHub doesn't answer.
+    var TOP_FROM = 1000;
     fetch('https://api.github.com/repos/SHAJED99/straw/releases?per_page=100')
       .then(function (reply) { if (!reply.ok) throw new Error(reply.status); return reply.json(); })
       .then(function (releases) {
@@ -309,9 +311,9 @@
         releases.forEach(function (release) {
           release.assets.forEach(function (file) { if (/\.apk$/.test(file.name)) total += file.download_count; });
         });
-        if (total < SHOW_FROM) return;
-        var line = document.getElementById('count');
-        line.textContent = total.toLocaleString('en') + ' downloads';
+        if (!total) return;
+        var top = total >= TOP_FROM, line = document.getElementById(top ? 'count' : 'count-small');
+        line.textContent = total.toLocaleString('en') + (top ? ' downloads' : total === 1 ? ' download so far' : ' downloads so far');
         line.hidden = false;
       })
       .catch(function () {});
