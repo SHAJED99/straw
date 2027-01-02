@@ -2,9 +2,9 @@
 
 Last updated: 2027-01-02
 
-## Current work: v0.4.0, the first stable release with the browser
+## Current work: v0.4.1, a small update with security fixes
 
-**Stable** [v0.4.0](https://github.com/SHAJED99/straw/releases/tag/v0.4.0) is the default Android download since 2027-01-01. [v0.1.4](https://github.com/SHAJED99/straw/releases/tag/v0.1.4) on `stable/0.1` was the stable version before it. **Earlier experiment** [v0.2.0](https://github.com/SHAJED99/straw/releases/tag/v0.2.0) has the page viewer. v0.4.0 is built from `main`. An update of the published v0.1.4 with the published v0.4.0 is still untested.
+**Stable** [v0.4.0](https://github.com/SHAJED99/straw/releases/tag/v0.4.0) is the default Android download since 2027-01-01. [v0.1.4](https://github.com/SHAJED99/straw/releases/tag/v0.1.4) on `stable/0.1` was the stable version before it. **Earlier experiment** [v0.2.0](https://github.com/SHAJED99/straw/releases/tag/v0.2.0) has the page viewer. v0.4.0 is built from `main`. v0.4.1 is being prepared from `main` and is not published yet. An update of the published v0.1.4 with the published v0.4.0 is still untested.
 
 ### Decisions and evidence
 
@@ -218,6 +218,7 @@ Legend: `[x]` done · `[ ]` outstanding · *(Should)* may slip to v1.1
 
 | Date | What changed |
 | --- | --- |
+| 2027-01-02 | Prepared v0.4.1 as the next stable release: the security fixes, the official-copy messages, **Report a problem** with questions and **Suggest an idea**. Notes are in `docs/release-notes/0.4.1.md`. On the owner's decision nothing was tested again for the release; the last results are in the rows below. Not tried: these changes in a signed release build or on a real phone. Still to do: sign with the release key, check the draft, publish. |
 | 2027-01-02 | Four fixes after a security check. File names that come from a site's video id are cleaned like titles, and before Android 10 no name can lead out of its folder. Service workers may load only what pages may. Notifications call a download from a private tab "Private download" and never show a full address (`tasks.secret`, Room v4; private files of older versions are recognised); a video without a title is called by its site. The helper for YouTube's scripts limits waiting connections and reconnects once for all. Codex reviewed twice; its findings are fixed. 97 Flutter tests, 261 JVM tests and 78 other device tests pass, and the browser suite on the Android 15 emulator. Not run on Android 8 or 9. |
 | 2027-01-02 | Checked everything public on GitHub for keys, passwords and personal details, with a second review by Codex: no key, password or token was ever published. `.gitignore` now keeps signing keys (`*.p12`, `*.jks` and others) out of the whole repository. |
 | 2027-01-02 | Straw tells everyone once where the official app is, and checks its own signature: **Official version** or **Not an official version** in Settings, and a banner that always stands on the start page of a copy signed by someone else. Nothing is blocked or reported, and a changed copy can leave the check out, so the download page has a new section "Is my copy official?" with the certificate's fingerprint. A release build with another key was walked through on the Android 15 emulator: popup once, banner at every start, light, dark and 200% text. The fingerprint equals the one of the published v0.4.0. Codex found a start that could hang when saving failed; fixed. **Official version** itself can be seen only on a signed build: check it on the next release. 97 Flutter tests and 258 JVM tests pass. Two new device tests check that the address bar never names a site before its page has come; both pass on the emulator. |
