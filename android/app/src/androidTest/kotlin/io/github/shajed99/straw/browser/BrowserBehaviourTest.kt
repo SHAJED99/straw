@@ -1793,6 +1793,44 @@ class NewBrowserTest : BrowserBehaviour() {
         waitFor("its page") { url() == "$site/two" }
     }
 
+    /** A page must not stand under the address of a site that is still on its way. */
+    @Test fun theAddressNeverNamesAPageThatHasNotCome() {
+        val bank = "https://bank.example.net/login"
+        val slow = CountDownLatch(1)
+        BrowserFixture.answer.let { before ->
+            BrowserFixture.answer = { url -> if (url == bank) slow.await(7, TimeUnit.SECONDS); before!!(url) }
+        }
+        pages[bank] = "<p id=bank>The bank</p>"
+        fun host() = main { (browser as BrowserWindow).bar.host }
+        open("/one")
+        js("location='$bank'")
+        repeat(4) {
+            SystemClock.sleep(500)
+            assertEquals("the old page stands there", "site.example.org", host())
+        }
+        slow.countDown()
+        waitFor("the bank") { host() == "bank.example.net" && js("!!document.querySelector('#bank')") == "true" }
+    }
+
+    /** The page that opened a window may fill it while the site is on its way. */
+    @Test fun aWindowFilledByAnotherPageDoesNotBearTheSitesAddress() {
+        val bank = "https://bank.example.net/login"
+        val slow = CountDownLatch(1)
+        BrowserFixture.answer.let { before ->
+            BrowserFixture.answer = { url -> if (url == bank) slow.await(7, TimeUnit.SECONDS); before!!(url) }
+        }
+        page("/one", "<div id=a onclick=\"w=window.open('$bank');setTimeout(()=>{try{w.document.write('<p id=fake>Your password?')}catch(e){}},800)\" style='padding:40px'>Open</div>")
+        open("/one")
+        tapPage("#a")
+        repeat(6) {
+            SystemClock.sleep(500)
+            val fake = js("!!document.querySelector('#fake')") == "true"
+            val host = main { (browser as BrowserWindow).bar.host }
+            if (fake) assertTrue("fake page under $host", host != "bank.example.net")
+        }
+        slow.countDown()
+    }
+
     @Test fun aWindowThePageFillsItselfIsShown() {
         ads(true)
         page("/one", "<div id=a onclick=\"w=window.open('');w.document.write('<p id=b>Ticket')\" style='padding:40px'>Print</div>")

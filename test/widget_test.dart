@@ -16,6 +16,15 @@ import 'package:straw/library.dart';
 import 'package:straw/data/models/app_settings.dart';
 import 'package:straw/data/models/library_models.dart';
 
+/// Accepts the rules, and the note about the official page that follows once.
+Future<void> agree(WidgetTester tester) async {
+  await tester.tap(find.text('I agree'));
+  await tester.pumpAndSettle();
+  if (find.text('Open official page').evaluate().isNotEmpty) {
+    await tester.tap(find.text('OK'));
+  }
+}
+
 class FakeApi extends StrawHostApi {
   int cancelledLookups = 0;
   @override
@@ -243,7 +252,7 @@ void main() {
       addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
       await tester.pumpWidget(const StrawApp());
       await tester.pumpAndSettle();
-      await tester.tap(find.text('I agree'));
+      await agree(tester);
       await tester.pumpAndSettle();
 
       expect(opens, 2);
@@ -346,7 +355,7 @@ void main() {
     addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
     await tester.pumpWidget(const StrawApp());
     await tester.pumpAndSettle();
-    await tester.tap(find.text('I agree'));
+    await agree(tester);
     await tester.pumpAndSettle();
     expect(done, greaterThan(0));
     expect(api.queued, hasLength(2));
@@ -452,7 +461,7 @@ void main() {
     addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
     await tester.pumpWidget(const StrawApp());
     await tester.pumpAndSettle();
-    await tester.tap(find.text('I agree'));
+    await agree(tester);
     await tester.pumpAndSettle();
     expect(api.queued, hasLength(1));
     expect(c.error.value, isEmpty);
@@ -501,7 +510,7 @@ void main() {
       await tester.pump(const Duration(seconds: 1));
       await tester.pump(const Duration(seconds: 1));
       await tester.ensureVisible(find.text('I agree'));
-      await tester.tap(find.text('I agree'));
+      await agree(tester);
       await tester.pump(const Duration(seconds: 1));
       await c.saveSettings(c.settings.value!.copyWith(theme: theme));
       for (final file in [1, 2]) {
@@ -703,7 +712,7 @@ void main() {
     addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
     await tester.pumpWidget(const StrawApp());
     await tester.pumpAndSettle();
-    await tester.tap(find.text('I agree'));
+    await agree(tester);
     await tester.pumpAndSettle();
 
     expect(replies[0]['title'], 'Two clips');
@@ -738,7 +747,7 @@ void main() {
       );
       await tester.pumpWidget(const StrawApp());
       await tester.pumpAndSettle();
-      await tester.tap(find.text('I agree'));
+      await agree(tester);
       await tester.pumpAndSettle();
       c.settings.value = c.settings.value!.copyWith(quickDownload: true);
       c.link.text = 'https://example.org/player';
@@ -783,7 +792,7 @@ void main() {
       addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
       await tester.pumpWidget(const StrawApp());
       await tester.pumpAndSettle();
-      await tester.tap(find.text('I agree'));
+      await agree(tester);
       await tester.pumpAndSettle();
       expect(calls, isEmpty);
       expect(find.text('Downloads'), findsOneWidget);
@@ -833,7 +842,7 @@ void main() {
       addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
       await tester.pumpWidget(const StrawApp());
       await tester.pumpAndSettle();
-      await tester.tap(find.text('I agree'));
+      await agree(tester);
       await tester.pumpAndSettle();
       expect(methods, ['home']);
       expect(find.text('Downloads'), findsOneWidget);
@@ -887,7 +896,7 @@ void main() {
       addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
       await tester.pumpWidget(const StrawApp(share: true));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('I agree'));
+      await agree(tester);
       await tester.pumpAndSettle();
       expect(opens, 0);
       c.settings.value = c.settings.value!.copyWith(quickDownload: true);
@@ -940,7 +949,7 @@ void main() {
       addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
       await tester.pumpWidget(const StrawApp(share: true));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('I agree'));
+      await agree(tester);
       await tester.pumpAndSettle();
       api.playlist = MediaInfo(
         kind: InfoKind.multi,
@@ -1025,7 +1034,7 @@ void main() {
     final messenger = tester.binding.defaultBinaryMessenger;
     messenger.setMockMethodCallHandler(Diagnostics.channel, (call) async {
       // Startup may record the test environment's simulated update failure.
-      if (call.method != 'record') calls.add(call);
+      if (!const ['record', 'origin'].contains(call.method)) calls.add(call);
       return null;
     });
     addTearDown(
@@ -1040,7 +1049,7 @@ void main() {
     );
     await tester.pumpWidget(const StrawApp());
     await tester.pumpAndSettle();
-    await tester.tap(find.text('I agree'));
+    await agree(tester);
     await tester.pumpAndSettle();
     Get.find<DownloadController>().inSettings.value = true;
     await tester.pumpAndSettle();
@@ -1070,7 +1079,7 @@ void main() {
     final calls = <MethodCall>[];
     final messenger = tester.binding.defaultBinaryMessenger;
     messenger.setMockMethodCallHandler(Diagnostics.channel, (call) async {
-      calls.add(call);
+      if (call.method != 'origin') calls.add(call);
       return call.method == 'read' ? 'Lookup HTTP 403' : null;
     });
     addTearDown(
@@ -1116,6 +1125,74 @@ void main() {
     await tester.pumpAndSettle();
   });
 
+  for (final origin in const ['official', 'other', '']) {
+    testWidgets('the official page is told once, for "$origin"', (
+      tester,
+    ) async {
+      final messenger = tester.binding.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(
+        Diagnostics.channel,
+        (call) async => call.method == 'origin' ? origin : null,
+      );
+      addTearDown(
+        () => messenger.setMockMethodCallHandler(Diagnostics.channel, null),
+      );
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(320, 640);
+      tester.platformDispatcher.textScaleFactorTestValue = 2;
+      addTearDown(tester.view.reset);
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      final db = AppDatabase(NativeDatabase.memory());
+      // A user of an earlier version: the rules are accepted already.
+      await db
+          .into(db.settingsEntries)
+          .insert(const SettingsEntry(key: 'notice.accepted', value: '1'));
+      final c = Get.put(
+        DownloadController(
+          FakeApi()..launch = 'downloads',
+          db,
+          const Stream.empty(),
+        ),
+      );
+      await tester.pumpWidget(const StrawApp());
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      expect(find.text('Open official page'), findsOneWidget);
+      expect(c.accepted.value, isFalse);
+      expect(
+        find.text('You have the official version.'),
+        origin == 'official' ? findsOneWidget : findsNothing,
+      );
+      expect(
+        find.text("This copy isn't the official version."),
+        origin == 'other' ? findsOneWidget : findsNothing,
+      );
+      await tester.tap(find.text('OK'));
+      await tester.pumpAndSettle();
+      expect(c.accepted.value, isTrue);
+      final kept = await db.select(db.settingsEntries).get();
+      expect(kept.map((r) => r.key), contains('notice.official'));
+      await c.tellOfficial();
+      await tester.pumpAndSettle();
+      expect(find.text('Open official page'), findsNothing);
+
+      await tester.pumpWidget(
+        const MaterialApp(home: Scaffold(body: OriginTile())),
+      );
+      expect(
+        find.text('Official version'),
+        origin == 'official' ? findsOneWidget : findsNothing,
+      );
+      expect(
+        find.text('Not an official version'),
+        origin == 'other' ? findsOneWidget : findsNothing,
+      );
+      await tester.pumpWidget(const SizedBox());
+      Get.delete<DownloadController>();
+      await tester.pumpAndSettle();
+    });
+  }
+
   testWidgets('the questions hold at 320 dp, 200% text and a keyboard', (
     tester,
   ) async {
@@ -1142,7 +1219,7 @@ void main() {
     final calls = <MethodCall>[];
     final messenger = tester.binding.defaultBinaryMessenger;
     messenger.setMockMethodCallHandler(Diagnostics.channel, (call) async {
-      if (call.method != 'record') calls.add(call);
+      if (!const ['record', 'origin'].contains(call.method)) calls.add(call);
       return call.method == 'read' ? 'Lookup HTTP 403' : null;
     });
     addTearDown(
@@ -1204,7 +1281,7 @@ void main() {
     );
     await tester.pumpWidget(const StrawApp());
     await tester.pumpAndSettle();
-    await tester.tap(find.text('I agree'));
+    await agree(tester);
     await tester.pumpAndSettle();
     expect(find.byType(Home), findsNothing);
     closed.complete('downloads');
@@ -1257,7 +1334,7 @@ void main() {
     );
     await tester.pumpWidget(const StrawApp());
     await tester.pumpAndSettle();
-    await tester.tap(find.text('I agree'));
+    await agree(tester);
     await tester.pumpAndSettle();
     await tester.tap(find.text('Add link'));
     await tester.pumpAndSettle();
@@ -1318,7 +1395,7 @@ void main() {
       );
       await tester.pumpWidget(const StrawApp(share: true));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('I agree'));
+      await agree(tester);
       await tester.pumpAndSettle();
       expect(find.byType(EnginePanel), findsNothing);
       expect(api.engineChecks, 0);
@@ -1373,7 +1450,7 @@ void main() {
       );
       await tester.pumpWidget(const StrawApp(share: true));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('I agree'));
+      await agree(tester);
       await tester.pumpAndSettle();
       expect(find.text('Download (0)').hitTestable(), findsOneWidget);
       await tester.tap(find.text('Select all'));
@@ -1419,7 +1496,7 @@ void main() {
         );
         await tester.pumpWidget(const StrawApp(share: true));
         await tester.pumpAndSettle();
-        await tester.tap(find.text('I agree'));
+        await agree(tester);
         await tester.pumpAndSettle();
         if (!early) {
           await tester.tap(find.textContaining('720p'));
@@ -1465,7 +1542,7 @@ void main() {
     );
     await tester.pumpWidget(const StrawApp());
     await tester.pumpAndSettle();
-    await tester.tap(find.text('I agree'));
+    await agree(tester);
     await tester.pumpAndSettle();
     expect(find.text('Update engine'), findsNothing, reason: 'one short line');
     await tester.tap(find.text('Refused video'));
@@ -1515,7 +1592,7 @@ void main() {
     );
     await tester.pumpWidget(const StrawApp());
     await tester.pumpAndSettle();
-    await tester.tap(find.text('I agree'));
+    await agree(tester);
     await tester.pumpAndSettle();
     return c;
   }
@@ -1561,7 +1638,7 @@ void main() {
     Get.put(DownloadController(api, db, const Stream<TaskEvent>.empty()));
     await tester.pumpWidget(const StrawApp());
     await tester.pumpAndSettle();
-    await tester.tap(find.text('I agree'));
+    await agree(tester);
     await tester.pumpAndSettle();
     expect(find.text('Downloads'), findsOneWidget);
     expect(find.text('File 1'), findsOneWidget);
@@ -1669,7 +1746,7 @@ void main() {
     addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
     await tester.pumpWidget(const StrawApp());
     await tester.pumpAndSettle();
-    await tester.tap(find.text('I agree'));
+    await agree(tester);
     await tester.pumpAndSettle();
     c.inSettings.value = true;
     await tester.pumpAndSettle();

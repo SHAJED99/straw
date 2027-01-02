@@ -80,6 +80,15 @@ abstract final class Diagnostics {
     }
   }
 
+  /// Who signed this copy, from OfficialCopy.kt. Empty when Android does not tell.
+  static Future<String> origin() async {
+    try {
+      return await channel.invokeMethod<String>('origin') ?? '';
+    } catch (_) {
+      return '';
+    }
+  }
+
   static Future<String> read() async =>
       await channel.invokeMethod<String>('read') ?? '';
   static Future<void> clear() => channel.invokeMethod<void>('clear');

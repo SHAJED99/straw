@@ -372,6 +372,9 @@ Task states and allowed transitions are those in the PRD state diagram.
 | SRS-ABT-01 | About shall show app version, engine version, licence (GPL-3.0-or-later), a link to the repository, **Report a problem** and **Suggest an idea**. | Should | D |
 | SRS-ABT-02 | About shall list the licences of all Dart packages and of the native components (youtubedl-android, yt-dlp, Python, aria2c, LAME, Opus). | Should | I |
 | SRS-ABT-03 | **Suggest an idea** shall ask what Straw should do and how it would help; only the first is required. It shall show the whole text, then offer to copy it, share it or open the GitHub new-issue URL with a title starting with "Idea:". The text shall hold the app version, no error history and no phone details. Nothing shall be sent without the user's action. | Should | T |
+| SRS-ABT-04 | About shall tell whether this copy is signed with the release certificate: **Official version**, **Test build** (debug builds) or **Not an official version** with a way to the official page. When Android gives no answer it shall show nothing. The check works offline and is reported to nobody. | Should | T |
+| SRS-ABT-05 | Once per installation, after the usage notice is accepted and before anything else, a popup shall name the official page. Users of an earlier version see it once too. The share sheet does not show it. | Should | T |
+| SRS-ABT-06 | In a copy that is not signed with the release certificate and is no debug build, the browser's start page shall show a banner with a way to the official page. It cannot be closed. Nothing is blocked. | Should | D |
 
 ### 4.15 Deferred (FR-17)
 
@@ -466,7 +469,7 @@ All data is stored on the device. Nothing is synced. Each kind of data has one o
 | FR-13 Subtitles | SRS-SUB-01, 02, SRS-STO-05 |
 | FR-14 Settings | SRS-SET-01, 02, SRS-UI-01 |
 | FR-15 Clipboard detection | SRS-INP-05 |
-| FR-16 About | SRS-ABT-01–03, SRS-ERR-04 |
+| FR-16 About | SRS-ABT-01–06, SRS-ERR-04 |
 | FR-17 Private folder | Deferred (4.15) |
 | FR-18 Languages | Removed; Straw is English only |
 | FR-19 App update | SRS-UPD-01–12, SRS-REL-01–05 |

@@ -13,6 +13,7 @@ import 'download_views.dart' show VersionRow;
 
 const repo = 'SHAJED99/straw';
 const website = 'https://github.com/$repo';
+const officialPage = 'https://shajed99.github.io/straw/';
 const dayMs = 86400000;
 
 String? checksum(String sums, String name) {

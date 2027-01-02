@@ -49,6 +49,7 @@ object Diagnostics {
                         }
                         "read" -> return@setMethodCallHandler result.success(history())
                         "clear" -> prefs?.edit()?.clear()?.apply()
+                        "origin" -> return@setMethodCallHandler result.success(OfficialCopy.origin(context)?.name?.lowercase().orEmpty())
                         "share", "shareApp", "shareIdea" -> {
                             val title = when (call.method) {
                                 "shareApp" -> "Share Straw"

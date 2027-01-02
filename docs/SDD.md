@@ -552,6 +552,7 @@ Main-engine start order:
 
 1. Open the database and load settings.
 2. If `acceptedNoticeVersion < kNoticeVersion`, show the notice; nothing else runs until it is accepted (SRS-ONB-01).
+   Then, once per installation, `tellOfficial()` names the official page (SRS-ABT-05, setting `notice.official`). `core/OfficialCopy.kt` compares the signer with the release certificate; the `origin` call of `straw/diagnostics` gives Flutter the answer, and `CopyWarning` is the banner on the start page (SRS-ABT-06).
 3. `native.configure(settings.toDownloadConfig())`.
 4. `library.importCompleted()`, then `library.removeMissing()`.
 5. `appUpdates.checkIfDue()` and `engine.checkIfDue()` in the background.
@@ -812,6 +813,7 @@ class GithubAsset with _$GithubAsset {
 | `engine.autoCheck` | bool | `true` |
 | `appUpdate.autoCheck` | bool | `true` |
 | `notice.accepted` | integer | `0` |
+| `notice.official` | `1` once the official page was named; not in `AppSettings` | absent |
 | `clipboard.dismissed` | URL | absent |
 
 ### 6.6 Repositories and services

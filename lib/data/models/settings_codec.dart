@@ -23,6 +23,9 @@ abstract final class SettingsCodec {
   static const engineAutoCheck = 'engine.autoCheck';
   static const appUpdateAutoCheck = 'appUpdate.autoCheck';
   static const noticeAccepted = 'notice.accepted';
+
+  /// Set once the user has seen where the official app is. Not a setting.
+  static const noticeOfficial = 'notice.official';
   static const clipboardDismissed = 'clipboard.dismissed';
 
   static AppSettings decode(Map<String, String> e) {

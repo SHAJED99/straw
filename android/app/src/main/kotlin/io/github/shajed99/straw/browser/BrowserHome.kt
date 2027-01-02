@@ -25,10 +25,12 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.graphics.drawable.toBitmap
 import io.github.shajed99.straw.R
+import io.github.shajed99.straw.core.OfficialCopy
 
 @Composable
 internal fun HomePage(w: BrowserWindow) {
@@ -58,6 +60,7 @@ internal fun HomePage(w: BrowserWindow) {
             }
             Spacer(Modifier.height(24.dp))
             if (secret) return@Column PrivateNotes()
+            CopyWarning(w)
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("Favourites", Modifier.weight(1f).semantics { heading() }, style = MaterialTheme.typography.titleSmall)
                 if (shown.isNotEmpty()) TextButton(onClick = { editing = !editing }, Modifier.heightIn(min = 48.dp)) {
@@ -99,6 +102,22 @@ internal fun HomePage(w: BrowserWindow) {
         }
     }
     form?.let { url -> FavouriteForm(w, url) { form = null } }
+}
+
+/** Always stands on the start page of a copy the Straw project did not sign (SRS-ABT-06). */
+@Composable
+private fun CopyWarning(w: BrowserWindow) {
+    val context = LocalContext.current
+    if (remember { OfficialCopy.origin(context) } != OfficialCopy.Origin.OTHER) return
+    val ink = MaterialTheme.colorScheme.onErrorContainer
+    Surface(Modifier.fillMaxWidth().padding(bottom = 20.dp), RoundedCornerShape(16.dp), MaterialTheme.colorScheme.errorContainer, ink) {
+        Column(Modifier.padding(start = 16.dp, top = 12.dp, end = 16.dp, bottom = 4.dp)) {
+            Text("This isn't the official Straw", fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.bodyLarge)
+            TextButton({ w.go(OfficialCopy.PAGE) }, Modifier.heightIn(min = 48.dp), contentPadding = PaddingValues(0.dp)) {
+                Text("Get the official app", color = ink, textDecoration = TextDecoration.Underline)
+            }
+        }
+    }
 }
 
 @Composable

@@ -12,6 +12,7 @@ import 'core/error_code.dart';
 import 'core/format_labels.dart';
 import 'core/error_log.dart';
 import 'app_updates.dart';
+import 'preferences.dart' show showOfficialNotice;
 import 'data/models/library_models.dart';
 import 'core/url_extractor.dart';
 import 'core/url_normaliser.dart';
@@ -33,6 +34,11 @@ class DownloadController extends GetxController
   final filter = LibraryFilter.all.obs;
   final loaded = false.obs;
   final accepted = false.obs;
+
+  /// Who signed this copy: 'official', 'test', 'other', or '' when unknown.
+  final origin = ''.obs;
+  bool _toldOfficial = false;
+  bool _agreeing = false;
   String? _pendingText;
   PlatformException? lastFailure;
 
@@ -93,19 +99,49 @@ class DownloadController extends GetxController
       settings.value = SettingsCodec.decode({
         for (final r in rows) r.key: r.value,
       });
+      _toldOfficial = rows.any((r) => r.key == SettingsCodec.noticeOfficial);
+      // Nothing waits for it: what shows it changes when the answer comes.
+      if (!sharing) Diagnostics.origin().then((o) => origin.value = o);
+      final agreed = settings.value!.acceptedNoticeVersion >= 1;
+      if (agreed) await tellOfficial();
       loaded.value = true;
-      if (settings.value!.acceptedNoticeVersion >= 1) await start();
+      if (agreed) await start();
     });
   }
 
+  /// Shown once, before anything else: where the official app is (SRS-ABT-05).
+  Future<void> tellOfficial() async {
+    if (sharing || _toldOfficial || !await showOfficialNotice(origin)) {
+      return;
+    }
+    _toldOfficial = true;
+    try {
+      await db
+          .into(db.settingsEntries)
+          .insertOnConflictUpdate(
+            const SettingsEntry(key: SettingsCodec.noticeOfficial, value: '1'),
+          );
+    } catch (e, stack) {
+      // Shown again next time. It must not keep Straw from starting.
+      Diagnostics.record('Official notice', e, stack);
+    }
+  }
+
   Future<void> agree() => guard(() async {
-    await db
-        .into(db.settingsEntries)
-        .insertOnConflictUpdate(
-          const SettingsEntry(key: SettingsCodec.noticeAccepted, value: '1'),
-        );
-    settings.value = settings.value!.copyWith(acceptedNoticeVersion: 1);
-    await start();
+    if (_agreeing) return;
+    _agreeing = true;
+    try {
+      await db
+          .into(db.settingsEntries)
+          .insertOnConflictUpdate(
+            const SettingsEntry(key: SettingsCodec.noticeAccepted, value: '1'),
+          );
+      settings.value = settings.value!.copyWith(acceptedNoticeVersion: 1);
+      await tellOfficial();
+      await start();
+    } finally {
+      _agreeing = false;
+    }
   });
 
   Future<void> start() async {

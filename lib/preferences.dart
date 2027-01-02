@@ -22,7 +22,10 @@ class Notice extends GetView<DownloadController> {
           child: Obx(() {
             final c = controller;
             if (!c.loaded.value && c.error.isEmpty) {
-              return const CircularProgressIndicator();
+              // Still while the note about the official page stands over it.
+              return c.settings.value == null
+                  ? const CircularProgressIndicator()
+                  : const SizedBox.shrink();
             }
             return Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -320,6 +323,74 @@ class ChoiceRow<T> extends StatelessWidget {
       if (chosen != null) onChosen(chosen.$1);
     },
   );
+}
+
+/// True when it was shown and closed.
+Future<bool> showOfficialNotice(RxString origin) async {
+  final context = Get.key.currentState?.overlay?.context;
+  if (context == null || !context.mounted) return false;
+  await showDialog<void>(
+    context: context,
+    barrierDismissible: false,
+    builder: (dialog) => AlertDialog(
+      title: const Text('Get Straw only from the official page'),
+      scrollable: true,
+      content: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Text(
+            'Straw is free. Copies from other websites may have been changed.',
+          ),
+          const SizedBox(height: 12),
+          const Text('The official page is\nshajed99.github.io/straw'),
+          Obx(
+            () => switch (origin.value) {
+              'official' => const Padding(
+                padding: EdgeInsets.only(top: 12),
+                child: Text('You have the official version.'),
+              ),
+              'other' => Padding(
+                padding: const EdgeInsets.only(top: 12),
+                child: Text(
+                  "This copy isn't the official version.",
+                  style: TextStyle(
+                    color: Theme.of(dialog).colorScheme.error,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+              _ => const SizedBox.shrink(),
+            },
+          ),
+        ],
+      ),
+      actions: [
+        TextButton(
+          onPressed: () {
+            Navigator.pop(dialog);
+            openOfficialPage();
+          },
+          child: const Text('Open official page'),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.pop(dialog),
+          child: const Text('OK'),
+        ),
+      ],
+    ),
+  );
+  return true;
+}
+
+Future<void> openOfficialPage() async {
+  try {
+    await launchUrl(
+      Uri.parse(officialPage),
+      mode: LaunchMode.externalApplication,
+    );
+  } catch (e, stack) {
+    Diagnostics.record('Official page', e, stack);
+  }
 }
 
 Future<void> copyLog(DownloadController c, [TaskSnapshot? task]) => c.guard(
@@ -637,10 +708,38 @@ class _IdeaQuestionsState extends State<IdeaQuestions> {
   );
 }
 
+/// Whether the Straw project signed this copy (SRS-ABT-04).
+class OriginTile extends GetView<DownloadController> {
+  const OriginTile({super.key});
+  @override
+  Widget build(BuildContext context) => Obx(() {
+    final colors = Theme.of(context).colorScheme;
+    return switch (controller.origin.value) {
+      'official' => ListTile(
+        title: const Text('Official version'),
+        subtitle: const Text('Signed by the Straw project'),
+        trailing: Icon(Icons.verified_outlined, color: colors.secondary),
+      ),
+      'test' => const ListTile(
+        title: Text('Test build'),
+        subtitle: Text('Not an official version'),
+      ),
+      'other' => ListTile(
+        title: const Text('Not an official version'),
+        subtitle: const Text('Get the official app'),
+        trailing: Icon(Icons.warning_amber_rounded, color: colors.error),
+        onTap: openOfficialPage,
+      ),
+      _ => const SizedBox.shrink(),
+    };
+  });
+}
+
 class AboutSection extends GetView<DownloadController> {
   const AboutSection({super.key});
   @override
   Widget build(BuildContext context) => Section('About', [
+    const OriginTile(),
     ListTile(
       title: const Text('Share Straw'),
       subtitle: const Text('Share the Android download page'),
@@ -648,7 +747,7 @@ class AboutSection extends GetView<DownloadController> {
         () => Diagnostics.channel.invokeMethod<void>(
           'shareApp',
           'Save videos to your gallery with Straw for Android. No ads.\n'
-              'https://shajed99.github.io/straw/',
+              '$officialPage',
         ),
       ),
     ),

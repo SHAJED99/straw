@@ -114,14 +114,14 @@ Downloads is one list with **In progress** and **Completed**; the Home and Libra
 
 | Screen | Purpose | Main elements | Empty / special states |
 | --- | --- | --- | --- |
-| First-launch notice | Get consent to the usage rules | Short text: download only content you own or have permission to save; no DRM or private content. **I agree** button | Shown once; app unusable until accepted |
+| First-launch notice | Get consent to the usage rules | Short text: download only content you own or have permission to save; no DRM or private content. **I agree** button, then once a popup that names the official page | Shown once; app unusable until accepted |
 | Share sheet (bottom sheet) | Turn a shared link into a download | Thumbnail, title, channel, duration; Video / Audio toggle; quality list with file size; subtitles row; **Download** | Loading skeleton; error state with reason and actions |
 | Multi-video sheet | Pick videos from a playlist, a post with several videos, or a channel | Title ("This post has 3 videos" for posts), count, item list with thumbnail, title, duration and checkbox, **Select all**, one quality choice for all, **Download (n)** | Items load 50 at a time while scrolling; unavailable items greyed out with the reason; channels start with nothing ticked |
 | Home | Paste links and watch active downloads | Link field + Paste + Get; clipboard banner; app update and engine update banners; active and queued tasks with progress, pause/resume/cancel | "Share a video from any app to Straw, or paste a link here." |
 | Library | Find and manage saved files | Grid/list toggle; thumbnail, file name, size, duration, date; search; sort (newest, oldest, name, size); filter (All, Video, Audio); long-press for multi-select delete/share | "Nothing downloaded yet." Missing files are removed from the list on refresh |
 | Player | Play saved files | media_kit player: play/pause, seek, ±10 s, speed 0.5–2×, subtitle on/off, fullscreen, rotate | Audio files show artwork and play in the background with media notification |
 | Settings | Defaults and behaviour | See Settings table below | — |
-| About | Open-source info | App version, engine version, licence (GPL-3.0), open-source licences list, GitHub link, **Report a problem** (asks which website it was and what the user tapped, shows the whole report, then shares it, copies it or opens GitHub Issues with it prefilled), **Suggest an idea** (asks what Straw should do and how it would help, shows the text, then offers the same three ways) | — |
+| About | Open-source info | App version, engine version, licence (GPL-3.0), open-source licences list, GitHub link, **Report a problem** (asks which website it was and what the user tapped, shows the whole report, then shares it, copies it or opens GitHub Issues with it prefilled), **Suggest an idea** (asks what Straw should do and how it would help, shows the text, then offers the same three ways), whether this copy is the **official version** | — |
 
 ## Feature requirements
 
