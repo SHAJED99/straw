@@ -72,6 +72,7 @@
     th, td { text-align:left; padding:11px 14px 11px 0; border-bottom:1px solid #ffffff1a; vertical-align:top }
     th { color:#a9f3d9; font-weight:600 }
     code { font:15px/1.5 ui-monospace,Consolas,monospace; color:#dffbf1 }
+    pre { margin:10px 0 14px; padding:12px 14px; background:#081615; border-radius:12px; white-space:pre-wrap; overflow-wrap:anywhere }
     details { border-bottom:1px solid #ffffff1a; padding:14px 0 }
     summary { cursor:pointer; font-weight:600 }
     details p { margin:10px 0 0; color:#d3e4df; max-width:720px }
@@ -91,6 +92,7 @@
       <nav aria-label="Page">
         <a href="#features">Features</a>
         <a href="#install">Install</a>
+        <a href="#official">Official copy</a>
         <a href="#questions">Questions</a>
         <a href="https://github.com/SHAJED99/straw">Source code</a>
       </nav>
@@ -240,6 +242,29 @@
               <tr><td><code>x86_64</code></td><td>Some Chromebooks and emulators</td><td>about 40 MB</td></tr>
             </tbody>
           </table>
+        </div>
+      </section>
+
+      <section id="official" aria-labelledby="real">
+        <h2 id="real">Is my copy official?</h2>
+        <p>Straw is free, and its code is open, so other people can make copies. A copy from another website may have been changed.</p>
+        <div class="grid">
+          <div class="card">
+            <h3>The easy way</h3>
+            <ul>
+              <li>Get Straw only from this page or from <a href="https://github.com/SHAJED99/straw/releases/latest">its GitHub releases</a>.</li>
+              <li>If you aren't sure about your copy, download it again from here and install it over the old one. Your files and settings stay.</li>
+              <li>If Android refuses to install it over the old one, your copy was probably signed by someone else. Uninstall that copy first. Saved videos stay on your phone, but its downloads list and settings are lost.</li>
+            </ul>
+          </div>
+          <div class="card">
+            <h3>The careful way</h3>
+            <p>Every official file is signed with the same key. Check a file on a computer with Android's <code>apksigner</code> tool:</p>
+            <pre><code>apksigner verify --print-certs straw.apk</code></pre>
+            <p>The certificate's SHA-256 digest must be exactly:</p>
+            <pre><code>5bd0e642fafe37b1dfccfe12e5ec57ddabc4e11d2235fa64dedef149f5871802</code></pre>
+            <p>If it's different, don't install the file.</p>
+          </div>
         </div>
       </section>
 
