@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:straw/core/diagnostics.dart';
+import 'package:straw/core/semver.dart';
 import 'package:straw/preferences.dart';
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -15,6 +16,7 @@ import 'package:straw/download_views.dart';
 import 'package:straw/library.dart';
 import 'package:straw/data/models/app_settings.dart';
 import 'package:straw/data/models/library_models.dart';
+import 'package:straw/data/models/update_models.dart';
 
 /// Accepts the rules, and the note about the official page that follows once.
 Future<void> agree(WidgetTester tester) async {
@@ -1851,6 +1853,41 @@ void main() {
       ),
       same(before),
     );
+    await leave(tester);
+  });
+
+  testWidgets('an update found after scrolling shows its news and button', (
+    tester,
+  ) async {
+    final db = AppDatabase(NativeDatabase.memory());
+    final c = await downloads(tester, FakeApi(), db);
+    c.inSettings.value = true;
+    await tester.pumpAndSettle();
+    await tester.drag(find.byType(ListView), const Offset(0, -300));
+    await tester.pumpAndSettle();
+    c.updates.offer.value = AppUpdateOffer(
+      version: SemVer.tryParse('9.0.0')!,
+      releaseNotes: 'Something new',
+      releaseUrl: 'https://example.org',
+      apkUrl: 'https://example.org/a.apk',
+    );
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    await tester.ensureVisible(find.text('Update'));
+    await tester.pumpAndSettle();
+    expect(find.text('Update').hitTestable(), findsOneWidget);
+    await tester.ensureVisible(find.text("What's new"));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text("What's new"));
+    await tester.pumpAndSettle();
+    expect(find.text('Something new'), findsOneWidget);
+    // The open row must not be read as the place of the page either.
+    c.inSettings.value = false;
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    c.inSettings.value = true;
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
     await leave(tester);
   });
 

@@ -554,6 +554,8 @@ class FormatPicker extends GetView<DownloadController> {
             ] else ...[
               if (media.subtitles.isNotEmpty)
                 ExpansionTile(
+                  // Without its own key it reads the page's scroll position as its state and fails.
+                  key: const PageStorageKey('subtitles'),
                   title: const Text('Subtitles'),
                   children: [
                     for (final s in media.subtitles)

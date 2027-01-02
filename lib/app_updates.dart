@@ -343,6 +343,8 @@ class UpdatePanel extends StatelessWidget {
       more: offer == null || offer.releaseNotes.isEmpty
           ? null
           : ExpansionTile(
+              // Without its own key it reads the page's scroll position as its state and fails.
+              key: const PageStorageKey('news'),
               title: const Text("What's new"),
               childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
               children: [Text(offer.releaseNotes)],
